@@ -12,3 +12,14 @@
 
 .source.cbcf-source{display:block;padding:0}.cbc-source-row{display:flex;align-items:center;gap:8px;padding:10px 12px}.cbc-source-row>span:nth-child(2){display:grid;gap:3px;flex:1}.cbc-source-row b{font-size:8px}.cbc-source-row small{font-size:7px;color:#9299a4}.cbc-source-row em{font-style:normal;font-size:7px;color:#a9771d}.cbc-bot{display:flex;align-items:center;gap:9px;padding:9px 12px 10px;background:linear-gradient(100deg,#fff8f4,#fff);border-top:1px solid #f3e7e1}.cbc-bot-copy{display:grid;gap:3px;min-width:0}.cbc-bot-copy b{font-size:8px}.cbc-bot-copy small{font-size:7px;color:#9299a4}.cbc-bot-copy .cbc-bot-status{font-size:7px;font-weight:800;letter-spacing:.07em;color:var(--orange)}
 @media(max-width:650px){.cbc-source-row{padding:9px 10px}.cbc-bot{padding:8px 10px}}
+
+/* Both: arte fornecida pelo usuário */
+.mascot{width:64px;height:64px;flex:0 0 64px;position:relative;margin-left:auto;display:grid;place-items:center}
+.mascot .both-logo{display:block;width:100%;height:100%;object-fit:contain;border-radius:50%;background:#fff;filter:drop-shadow(0 2px 3px #ff5a1f18)}
+.mascot-sleep .both-logo{animation:both-rest 3.4s ease-in-out infinite}
+.mascot-working .both-logo{animation:both-effort .38s ease-in-out infinite alternate;filter:drop-shadow(0 3px 5px #ff5a1f55)}
+.mascot .bot-z{right:-5px;top:-6px;font-size:10px;color:#f15a24;font-weight:900}
+@keyframes both-rest{0%,100%{transform:translateY(1px) scale(.98)}50%{transform:translateY(-2px) scale(1.02)}}
+@keyframes both-effort{from{transform:translate(-2px,0) rotate(-3deg) scale(1)}to{transform:translate(2px,-2px) rotate(3deg) scale(1.035)}}
+@media(max-width:650px){.mascot{width:52px;height:52px;flex-basis:52px}}
+@media(prefers-reduced-motion:reduce){.mascot .both-logo{animation:none!important}}
