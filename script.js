@@ -37,7 +37,7 @@
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
     customer: ["cliente", "nomecliente", "assinante", "nome", "titular"],
     operation: ["operacao", "tipooperacao", "tipodevenda"],
-    modality: ["modalidadedevenda", "descricao comercial", "descricao"],
+    modality: ["modalidadedevenda", "descricaocomercial", "descricao"],
     orderType: ["tipopedido"],
     saleId: ["numeropv", "iddopacote", "idpacote"],
     date: ["datapedido", "datadatransacao", "datadecriacao"],
