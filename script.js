@@ -27,7 +27,7 @@
     window.clearTimeout(themeTransitionTimer);
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
   const aliases = {
     gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
@@ -36,15 +36,20 @@
     seller: ["vendedor", "consultor", "nomedovendedor", "nomedoconsultor", "usuario", "operador"],
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
     customer: ["cliente", "nomecliente", "assinante", "nome", "titular"],
-    operation: ["operacao", "tipooperacao", "tipodevenda", "servico", "produto", "descricao"],
-    status: ["status", "situacao", "resultado", "andamento"]
+    operation: ["operacao", "tipooperacao", "tipodevenda"],
+    modality: ["modalidadedevenda", "descricao comercial", "descricao"],
+    orderType: ["tipopedido"],
+    saleId: ["numeropv", "iddopacote", "idpacote"],
+    date: ["datapedido", "datadatransacao", "datadecriacao"],
+    contract: ["numerodocontrato", "contrato"],
+    status: ["statusdetalhado", "statustimcapture", "status", "situacao", "resultado", "andamento"]
   };
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const clean = value => String(value ?? "").trim();
   const isIgnored = row => {
-    const op = normalize(row.operation);
-    return op.includes("trocadechip") || op.includes("chippag") || op.includes("chippre") || op.includes("prepagochip");
+    const op = [row.operation, row.modality, row.orderType].map(normalize).join(" ");
+    return op.includes("trocadechip") || op.includes("trcchip") || op.includes("chippag") || op.includes("chippre") || op.includes("prepagochip");
   };
   const getValue = (row, key) => clean(row[key]);
   const findColumn = (headers, kind) => {
@@ -83,8 +88,11 @@
       item.planKey = normalize(item.plan);
       return item;
     }).filter(item => Object.values(item.raw).some(value => clean(value) !== ""));
-    const valid = parsed.filter(item => !isIgnored(item) && item.gsmKey);
-    return { rows: valid, columns, totalRead: parsed.length, ignored: parsed.length - valid.length };
+    const ignoredRows = parsed.filter(isIgnored);
+    const candidates = parsed.filter(item => !isIgnored(item));
+    const valid = candidates.filter(item => item.gsmKey);
+    const pending = candidates.filter(item => !item.gsmKey);
+    return { rows: valid, pending, columns, totalRead: parsed.length, ignored: ignoredRows.length };
   }
   async function readFile(file) {
     if (!window.XLSX) throw new Error("A biblioteca de leitura do Excel não carregou. Atualize a página e tente novamente.");
@@ -287,8 +295,8 @@
     const button = $("#analyze-files");
     button.disabled = true;
     button.textContent = "Lendo relatórios...";
-    $("#import-status").textContent = "Both está conferindo os relatórios...";
-    updateMascot(true, "ANALISANDO...");
+    $("#import-status").textContent = "Lendo e organizando os relatórios localmente...";
+    updateMascot(true, "ANALISANDO ARQUIVOS...");
     try {
       const [datasysMatrix, thallesMatrix] = await Promise.all([readFile(state.datasysFile), readFile(state.thallesFile)]);
       const datasys = convertSheet(datasysMatrix, "Datasys");
@@ -296,14 +304,15 @@
       if (!datasys.rows.length || !thalles.rows.length) throw new Error("Não encontrei linhas com GSM nos dois relatórios. Verifique os cabeçalhos e o conteúdo dos arquivos.");
       state.datasys = datasys.rows;
       state.thalles = thalles.rows;
+      state.pendingRows = [...datasys.pending, ...thalles.pending];
       state.results = compareReports(datasys.rows, thalles.rows);
       state.analyzed = true;
-      $("#import-status").textContent = "Conferência concluída. Datasys: " + datasys.rows.length + " vendas · Thalles: " + thalles.rows.length + " registros · " + (datasys.ignored + thalles.ignored) + " registros de chip ignorados.";
-      $("#mapping-hint").textContent = "Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", status " + (thalles.columns.status || "não identificado") + ". A liberação só ocorre com status Green confirmado no Thalles e CBCF fidelizado quando houver plano ou aparelho. O cruzamento principal usa GSM; quando o GSM diverge, o IMEI permite reconhecer a mesma venda se estiver presente nos dois relatórios. Sem IMEI ou outro identificador comum, os registros são apontados como ausentes em cada relatório, pois não é seguro afirmar que pertencem à mesma venda.";
+      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros com GSM · Thalles: " + thalles.rows.length + " registros com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " operações de chip fora do escopo. A consulta CBCF pelo Both ainda depende da conexão autenticada.";
+      $("#mapping-hint").textContent = "Registros sem GSM são preservados separadamente como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local; a consulta CBCF pelo Both não está conectada nesta versão. Correspondências por GSM ainda precisam de validação por operação, data e identificadores do pedido antes de serem tratadas como divergência definitiva.";
       updateDashboard();
     } catch (error) {
       $("#import-status").textContent = "Não foi possível concluir: " + error.message;
-      updateMascot(false, "AGUARDANDO NAVEGADOR");
+      updateMascot(false, "CBCF NÃO CONECTADO");
     } finally {
       button.disabled = false;
       button.innerHTML = 'Conferir vendas <span aria-hidden="true">↗</span>';
