@@ -42,6 +42,7 @@
     saleId: ["numeropv", "iddopacote", "idpacote"],
     date: ["datapedido", "datadatransacao", "datadecriacao"],
     contract: ["numerodocontrato", "contrato"],
+    transactionId: ["numeroordemsiebel", "protocolo"],
     status: ["statusdetalhado", "statustimcapture", "status", "situacao", "resultado", "andamento"]
   };
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -89,6 +90,7 @@
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
       item.gsmKey = digits(item.gsm);
       item.imeiKey = digits(item.imei);
+      item.transactionKey = digits(item.transactionId);
       item.planKey = normalize(item.plan);
       return item;
     }).filter(item => Object.values(item.raw).some(value => clean(value) !== ""));
@@ -122,36 +124,42 @@
   $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
 
   function compareReports(datasys, thalles) {
-    // O GSM identifica o cliente, mas não identifica sozinho uma transação.
-    // Só vinculamos automaticamente quando há um candidato único ou um
-    // identificador adicional inequívoco. Todo vínculo continua provisório
-    // até a homologação das regras de operação, data, plano e CBCF.
+    // Número Ordem Siebel (Datasys) e Protocolo (Thalles) são o melhor
+    // identificador transacional encontrado. GSM é identificador de cliente,
+    // portanto não deve, sozinho, confirmar que duas linhas são a mesma venda.
+    const byTransaction = new Map();
+    thalles.forEach((row, index) => {
+      if (!row.transactionKey) return;
+      if (!byTransaction.has(row.transactionKey)) byTransaction.set(row.transactionKey, []);
+      byTransaction.get(row.transactionKey).push({ row, index });
+    });
+
+    const datasysTransactionCount = new Map();
+    datasys.forEach(row => {
+      if (row.transactionKey) datasysTransactionCount.set(row.transactionKey, (datasysTransactionCount.get(row.transactionKey) || 0) + 1);
+    });
     const byGsm = new Map();
     thalles.forEach((row, index) => {
+      if (!row.gsmKey) return;
       if (!byGsm.has(row.gsmKey)) byGsm.set(row.gsmKey, []);
       byGsm.get(row.gsmKey).push({ row, index });
     });
 
-    const datasysByGsm = new Map();
-    datasys.forEach(row => datasysByGsm.set(row.gsmKey, (datasysByGsm.get(row.gsmKey) || 0) + 1));
     const usedThalles = new Set();
     const results = [];
 
     datasys.forEach((sale, index) => {
-      const initialCandidates = byGsm.get(sale.gsmKey) || [];
-      const available = initialCandidates.filter(item => !usedThalles.has(item.index));
+      const transactionCandidates = sale.transactionKey ? (byTransaction.get(sale.transactionKey) || []) : [];
       let matched = null;
-      let matchType = "Sem candidato único — pendente de vínculo";
+      let matchType = "Sem identificador transacional comum — pendente de vínculo";
 
-      if (available.length === 1 && initialCandidates.length === 1 && (datasysByGsm.get(sale.gsmKey) || 0) === 1) {
-        matched = available[0];
-        matchType = "GSM único nas duas fontes — validação comercial pendente";
-      } else if (available.length > 1 && sale.imeiKey) {
-        const exactImei = available.filter(item => item.row.imeiKey && item.row.imeiKey === sale.imeiKey);
-        if (exactImei.length === 1) {
-          matched = exactImei[0];
-          matchType = "GSM + IMEI únicos — validação comercial pendente";
-        }
+      if (sale.transactionKey && datasysTransactionCount.get(sale.transactionKey) === 1 && transactionCandidates.length === 1) {
+        matched = transactionCandidates[0];
+        matchType = "Protocolo/Siebel único — validação de operação e campos pendente";
+      } else if (sale.transactionKey && (datasysTransactionCount.get(sale.transactionKey) > 1 || transactionCandidates.length > 1)) {
+        matchType = "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente";
+      } else if (sale.transactionKey && transactionCandidates.length === 0) {
+        matchType = "Protocolo/Siebel sem correspondência no Thalles";
       }
 
       const other = matched ? matched.row : null;
@@ -178,7 +186,8 @@
 
     thalles.forEach((sale, index) => {
       if (usedThalles.has(index)) return;
-      const sameGsmCount = (byGsm.get(sale.gsmKey) || []).length;
+      const sameTransactionCount = sale.transactionKey ? (byTransaction.get(sale.transactionKey) || []).length : 0;
+      const sameGsmCount = sale.gsmKey ? (byGsm.get(sale.gsmKey) || []).length : 0;
       results.push({
         id: "t" + index,
         provisional: true,
@@ -190,7 +199,7 @@
         plan: sale.plan,
         other: null,
         errors: [],
-        matchType: sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo" : "Registro sem par identificado no Datasys — pendente de validação",
+        matchType: sameTransactionCount > 1 ? "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente" : sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo transacional" : "Registro sem par identificado no Datasys — pendente de validação",
         cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
         greenConfirmed: normalize(sale.status).includes("green"),
         cbcf: sale.imeiKey || sale.planKey ? "pending" : "na",
