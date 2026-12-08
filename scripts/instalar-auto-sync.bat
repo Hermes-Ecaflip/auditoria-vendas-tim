@@ -11,18 +11,15 @@ if not exist "%SCRIPT%" (
   exit /b 1
 )
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""%SCRIPT%""');" ^
-  "$trigger = New-ScheduledTaskTrigger -AtLogOn;" ^
-  "$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration ([TimeSpan]::MaxValue);" ^
-  "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew;" ^
-  "Register-ScheduledTask -TaskName '%TASK%' -Action $action -Trigger @($trigger,$repeat) -Settings $settings -Description 'Busca atualizacoes do repositorio GitHub da Auditoria Telecel a cada minuto.' -Force | Out-Null"
-
+REM Usa SCHTASKS com recorrencia MINUTE, sem Duration XML limitado do PowerShell.
+REM A tarefa executa no contexto do usuario atual e nao precisa armazenar senha.
+schtasks.exe /Create /SC MINUTE /MO 1 /TN "%TASK%" /TR "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%SCRIPT%"\"" /F
 if errorlevel 1 (
   echo Nao foi possivel instalar a tarefa agendada.
   pause
   exit /b 1
 )
+
 echo Sincronizacao automatica instalada. O GitHub sera verificado a cada minuto.
 echo Se houver alteracoes locais, o pull sera pausado para proteger seus arquivos.
 pause
