@@ -74,6 +74,8 @@
     if (input.id === "thalles-file") state.thallesFile = file;
     $("#analyze-files").disabled = !(state.datasysFile && state.thallesFile);
     state.analyzed = false;
+    state.results = [];
+    updateDashboard();
     $("#import-status").textContent = state.datasysFile && state.thallesFile ? "Os dois arquivos foram selecionados. Pronto para conferir." : "Selecione os dois relatórios para iniciar a conferência.";
   }
   $("#datasys-file")?.addEventListener("change", event => updateFileLabel(event.target, "#datasys-file-name", 'label[for="datasys-file"]'));
