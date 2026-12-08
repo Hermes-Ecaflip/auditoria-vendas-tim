@@ -403,3 +403,13 @@ html.theme-animating body *::after{
  .topbar>.brand .brand-logo{width:184px!important;height:64px!important;flex-basis:184px}
  .footer-brand .brand-logo{width:132px!important;height:46px!important;flex-basis:132px}
 }
+
+/* Proporção correta da marca Grupo Telecel */
+.topbar>.brand{display:flex;align-items:center;justify-content:flex-start;min-width:142px;min-height:78px;overflow:visible}
+.topbar>.brand .brand-logo{display:block!important;width:142px!important;height:105px!important;max-width:none;flex:0 0 142px;object-fit:contain;object-position:left center;overflow:visible}
+.footer-brand .brand-logo{display:block!important;width:112px!important;height:83px!important;flex:0 0 112px;object-fit:contain;object-position:left center}
+@media(max-width:650px){
+ .topbar>.brand{min-width:118px;min-height:66px}
+ .topbar>.brand .brand-logo{width:118px!important;height:88px!important;flex-basis:118px}
+ .footer-brand .brand-logo{width:94px!important;height:70px!important;flex-basis:94px}
+}
