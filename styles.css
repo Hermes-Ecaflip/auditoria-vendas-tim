@@ -167,3 +167,72 @@ html,body{max-width:100%;overflow-x:hidden}
  .mobile-view-nav button.selected{background:#fff1eb;border-color:#ffd5c4;color:var(--orange)}
  .dash-main{min-width:0}
 }
+
+/* Correção de prioridade e apresentação dos controles de navegação */
+#conteudo .dashboard .dash-sidebar .side-link{
+  appearance:none!important;
+  -webkit-appearance:none!important;
+  display:flex!important;
+  align-items:center!important;
+  width:100%!important;
+  min-height:42px!important;
+  box-sizing:border-box!important;
+  padding:11px 10px!important;
+  margin:2px 0!important;
+  border:0!important;
+  border-left:2px solid transparent!important;
+  border-radius:7px!important;
+  background:transparent!important;
+  color:#bfc3cb!important;
+  font:600 9px var(--font)!important;
+  text-align:left!important;
+  cursor:pointer!important;
+}
+#conteudo .dashboard .dash-sidebar .side-link.selected{
+  background:#ffffff12!important;
+  border-left-color:var(--orange)!important;
+  color:#fff!important;
+}
+#conteudo .dashboard .dash-sidebar .side-link b{
+  margin-left:auto!important;
+  color:#fff!important;
+  background:var(--orange)!important;
+  border-radius:20px!important;
+  padding:3px 6px!important;
+  font-size:8px!important;
+}
+#conteudo .dashboard .mobile-view-nav{display:none!important}
+#conteudo .dashboard .view-panel[hidden]{display:none!important}
+#conteudo .dashboard .view-panel:not([hidden]){display:block!important}
+@media(max-width:650px){
+  #conteudo .dashboard .mobile-view-nav{
+    display:flex!important;
+    align-items:center!important;
+    gap:6px!important;
+    width:100%!important;
+    overflow-x:auto!important;
+    padding:0 0 12px!important;
+    margin:0 0 14px!important;
+    border-bottom:1px solid #eef0f3!important;
+    background:transparent!important;
+  }
+  #conteudo .dashboard .mobile-view-nav button{
+    appearance:none!important;
+    -webkit-appearance:none!important;
+    display:block!important;
+    flex:0 0 auto!important;
+    min-height:36px!important;
+    padding:9px 11px!important;
+    border:1px solid #e8eaee!important;
+    border-radius:8px!important;
+    background:#fff!important;
+    color:#68717d!important;
+    font:700 9px var(--font)!important;
+    white-space:nowrap!important;
+  }
+  #conteudo .dashboard .mobile-view-nav button.selected{
+    background:#fff1eb!important;
+    border-color:#ffd5c4!important;
+    color:var(--orange)!important;
+  }
+}
