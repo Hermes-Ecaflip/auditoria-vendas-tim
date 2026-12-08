@@ -118,58 +118,79 @@
   $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
 
   function compareReports(datasys, thalles) {
-    const thallesByGsm = new Map();
+    // O GSM identifica o cliente, mas não identifica sozinho uma transação.
+    // Só vinculamos automaticamente quando há um candidato único ou um
+    // identificador adicional inequívoco. Todo vínculo continua provisório
+    // até a homologação das regras de operação, data, plano e CBCF.
+    const byGsm = new Map();
     thalles.forEach((row, index) => {
-      if (!thallesByGsm.has(row.gsmKey)) thallesByGsm.set(row.gsmKey, []);
-      thallesByGsm.get(row.gsmKey).push({ row, index, used: false });
+      if (!byGsm.has(row.gsmKey)) byGsm.set(row.gsmKey, []);
+      byGsm.get(row.gsmKey).push({ row, index });
     });
-    const thallesByImei = new Map();
-    thalles.forEach((row, index) => {
-      if (row.imeiKey) thallesByImei.set(row.imeiKey, { row, index });
-    });
+
     const usedThalles = new Set();
     const results = [];
+
     datasys.forEach((sale, index) => {
-      const candidates = thallesByGsm.get(sale.gsmKey) || [];
-      const matched = candidates.find(candidate => !candidate.used);
-      let other = matched ? matched.row : null;
-      let matchType = matched ? "GSM correspondente" : "";
-      let errors = [];
-      if (matched) {
-        matched.used = true;
-        usedThalles.add(matched.index);
-        if (sale.phone && other.phone && digits(sale.phone) !== digits(other.phone)) errors.push("Telefone divergente");
-        if ((sale.imeiKey || other.imeiKey) && sale.imeiKey !== other.imeiKey) errors.push("IMEI divergente ou ausente");
-        if ((sale.planKey || other.planKey) && sale.planKey !== other.planKey) errors.push("Plano divergente ou ausente");
-      } else if (sale.imeiKey && thallesByImei.has(sale.imeiKey)) {
-        const found = thallesByImei.get(sale.imeiKey);
-        other = found.row;
-        usedThalles.add(found.index);
-        errors.push("GSM divergente");
-        if (sale.planKey && other.planKey && sale.planKey !== other.planKey) errors.push("Plano divergente");
-        if (sale.imeiKey && other.imeiKey && sale.imeiKey !== other.imeiKey) errors.push("IMEI divergente");
-      } else {
-        errors.push("Venda não localizada no Thalles");
+      const available = (byGsm.get(sale.gsmKey) || []).filter(item => !usedThalles.has(item.index));
+      let matched = null;
+      let matchType = "Sem candidato único — pendente de vínculo";
+
+      if (available.length === 1) {
+        matched = available[0];
+        matchType = "GSM único — validação comercial pendente";
+      } else if (available.length > 1 && sale.imeiKey) {
+        const exactImei = available.filter(item => item.row.imeiKey && item.row.imeiKey === sale.imeiKey);
+        if (exactImei.length === 1) {
+          matched = exactImei[0];
+          matchType = "GSM + IMEI únicos — validação comercial pendente";
+        }
       }
-      const cbcfRequired = Boolean(sale.imeiKey || sale.planKey);
+
+      const other = matched ? matched.row : null;
+      if (matched) usedThalles.add(matched.index);
+
       results.push({
-        id: "d" + index, provisional: true, gsm: sale.gsm || "Não informado", customer: sale.customer || (other && other.customer) || "Cliente não identificado",
-        seller: sale.seller || (other && other.seller) || "Não identificado", store: sale.store || (other && other.store) || "Não identificada",
-        imei: sale.imei, plan: sale.plan, other, errors, matchType, cbcfRequired,
+        id: "d" + index,
+        provisional: true,
+        gsm: sale.gsm || "Não informado",
+        customer: sale.customer || (other && other.customer) || "Cliente não identificado",
+        seller: sale.seller || (other && other.seller) || "Não identificado",
+        store: sale.store || (other && other.store) || "Não identificada",
+        imei: sale.imei,
+        plan: sale.plan,
+        other,
+        errors: [],
+        matchType,
+        cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
         greenConfirmed: Boolean(other && normalize(other.status).includes("green")),
-        cbcf: cbcfRequired ? "pending" : "na", source: "Datasys"
+        cbcf: sale.imeiKey || sale.planKey ? "pending" : "na",
+        source: "Datasys"
       });
     });
+
     thalles.forEach((sale, index) => {
-      if (!usedThalles.has(index)) results.push({
-        id: "t" + index, provisional: true, gsm: sale.gsm || "Não informado", customer: sale.customer || "Cliente não identificado",
-        seller: sale.seller || "Não identificado", store: sale.store || "Não identificada",
-        imei: sale.imei, plan: sale.plan, other: null, errors: ["Venda sem baixa no Datasys"],
-        matchType: "Registro exclusivo do Thalles", cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
+      if (usedThalles.has(index)) return;
+      const sameGsmCount = (byGsm.get(sale.gsmKey) || []).length;
+      results.push({
+        id: "t" + index,
+        provisional: true,
+        gsm: sale.gsm || "Não informado",
+        customer: sale.customer || "Cliente não identificado",
+        seller: sale.seller || "Não identificado",
+        store: sale.store || "Não identificada",
+        imei: sale.imei,
+        plan: sale.plan,
+        other: null,
+        errors: [],
+        matchType: sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo" : "Registro sem par identificado no Datasys — pendente de validação",
+        cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
         greenConfirmed: normalize(sale.status).includes("green"),
-        cbcf: sale.imeiKey || sale.planKey ? "pending" : "na", source: "Thalles"
+        cbcf: sale.imeiKey || sale.planKey ? "pending" : "na",
+        source: "Thalles"
       });
     });
+
     return results;
   }
   function updateMascot(working, message) {
