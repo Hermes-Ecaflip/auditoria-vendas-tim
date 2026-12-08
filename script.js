@@ -233,6 +233,13 @@
         return acc;
       }, {});
       const thallesGreenCount = otherRows.filter(row => normalize(row.status).includes("green")).length;
+      const thallesAllGreen = otherRows.length > 0 && thallesGreenCount === otherRows.length;
+      const thallesOperationSummary = thallesOperations.length
+        ? "operações Thalles: " + thallesOperations.join(", ")
+        : "operação Thalles não informada";
+      if (isGroup && otherRows.length) {
+        matchType += " — " + thallesOperationSummary + "; Green " + thallesGreenCount + "/" + otherRows.length;
+      }
       const displaySale = isGroup
         ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
         : sale;
@@ -260,8 +267,9 @@
         groupItemCount: groupDatasys.length,
         groupTransaction: isGroup ? sale.transactionKey : "",
         cbcfRequired: groupNeedsCbcf,
-        greenConfirmed: Boolean((other && normalize(other.status).includes("green")) ||
-          (isGroup && transactionCandidates.some(item => normalize(item.row.status).includes("green")))),
+        greenConfirmed: isGroup
+          ? thallesAllGreen
+          : Boolean(other && normalize(other.status).includes("green")),
         cbcf: groupNeedsCbcf ? "pending" : "na",
         source: "Datasys"
       });
