@@ -17,10 +17,15 @@
   let savedTheme = "light";
   try { savedTheme = localStorage.getItem("telecel-theme") || "light"; } catch (_) {}
   applyTheme(savedTheme);
+  let themeTransitionTimer;
   themeButton?.addEventListener("click", () => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    const root = document.documentElement;
+    const next = root.dataset.theme === "dark" ? "light" : "dark";
+    root.classList.add("theme-animating");
     applyTheme(next);
     try { localStorage.setItem("telecel-theme", next); } catch (_) {}
+    window.clearTimeout(themeTransitionTimer);
+    themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
   const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
   const aliases = {
