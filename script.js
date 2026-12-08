@@ -271,7 +271,7 @@
       const cbcf = row.cbcfRequired
         ? '<span class="status pending" title="A consulta será executada pelo Both quando a integração do navegador estiver conectada">Aguardando Both</span>'
         : '<span class="status good">Não aplicável</span>';
-      const check = row.provisional ? "Vínculo preliminar por GSM — validar PV, ID do pacote, operação e data" : row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
+      const check = row.provisional ? row.matchType : row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
       return '<tr class="sale-row"><td><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+'</small></td><td>'+escapeHtml(row.store)+'<small>'+escapeHtml(row.seller)+'</small></td><td><span class="status '+(row.errors.length?'bad':'good')+'">'+escapeHtml(check || "Conferido")+'</span></td><td>'+cbcf+'</td><td><span class="result-pill '+status.className+'">'+status.label+'</span></td></tr>';
     }).join("");
   }
@@ -328,7 +328,23 @@
       state.datasys = datasys.rows;
       state.thalles = thalles.rows;
       state.pendingRows = [...datasys.pending, ...thalles.pending];
-      state.results = compareReports(datasys.rows, thalles.rows);
+      state.results = compareReports(datasys.rows, thalles.rows).concat(state.pendingRows.map((row, index) => ({
+        id: "p" + index,
+        provisional: true,
+        gsm: "Não informado",
+        customer: row.customer || "Cliente não identificado",
+        seller: row.seller || "Não identificado",
+        store: row.store || "Não identificada",
+        imei: row.imei || "",
+        plan: row.plan || "",
+        other: null,
+        errors: [],
+        matchType: "Registro sem GSM — pendente de identificação",
+        cbcfRequired: Boolean(row.imeiKey || row.planKey),
+        greenConfirmed: normalize(row.status).includes("green"),
+        cbcf: "pending",
+        source: row.source
+      })));
       state.analyzed = true;
       $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " operações de chip fora do escopo. Os vínculos atuais são preliminares por GSM e não geram aprovação ou divergência definitiva. A consulta CBCF pelo Both ainda depende da conexão autenticada.";
       $("#mapping-hint").textContent = "Registros sem GSM são preservados separadamente como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local; a consulta CBCF pelo Both não está conectada nesta versão. Correspondências por GSM ainda precisam de validação por operação, data e identificadores do pedido antes de serem tratadas como divergência definitiva.";
