@@ -393,3 +393,13 @@ html.theme-animating body *::after{
  .topbar>.brand .brand-logo{width:184px;height:62px}
  .footer-brand .brand-logo{width:132px;height:46px}
 }
+
+/* Logo vetorial incorporada diretamente no HTML para evitar falha de carregamento */
+.topbar>.brand{display:flex;align-items:center;min-width:224px;min-height:72px;overflow:visible}
+.topbar>.brand .brand-logo{display:block!important;width:224px!important;height:78px!important;max-width:none;flex:0 0 224px;overflow:visible}
+.footer-brand .brand-logo{display:block!important;width:164px!important;height:57px!important;flex:0 0 164px}
+@media(max-width:650px){
+ .topbar>.brand{min-width:184px;min-height:62px}
+ .topbar>.brand .brand-logo{width:184px!important;height:64px!important;flex-basis:184px}
+ .footer-brand .brand-logo{width:132px!important;height:46px!important;flex-basis:132px}
+}
