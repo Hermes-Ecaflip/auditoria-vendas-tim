@@ -39,3 +39,10 @@
 @keyframes both-effort{from{transform:translate(-2px,0) rotate(-3deg) scale(1)}to{transform:translate(2px,-2px) rotate(3deg) scale(1.035)}}
 @media(max-width:650px){.cbc-bot{gap:10px!important;padding:9px 10px!important}.cbc-bot .mascot{width:54px!important;height:54px!important;min-width:54px!important;flex-basis:54px!important}}
 @media(prefers-reduced-motion:reduce){.cbc-bot .mascot .both-logo{animation:none!important}}
+
+/* Navegação da aplicação operacional */
+.workspace-label{display:inline-flex;align-items:center;gap:8px;padding:9px 12px;border-radius:30px;background:#eef8f2;color:#288057;font-size:8px;font-weight:800;letter-spacing:.09em;white-space:nowrap}
+.workspace-label i{width:6px;height:6px;background:#20a36b;border-radius:50%;box-shadow:0 0 0 4px #20a36b18}
+.manager-link{font-size:8px;color:#9299a4}
+.manager-link:hover{color:var(--orange)}
+@media(max-width:650px){.workspace-label{font-size:7px;padding:8px}.manager-link{font-size:8px}}
