@@ -1,6 +1,6 @@
 # Auditoria de Vendas TIM · Grupo Telecel
 
-Sistema de conferência diária das vendas das lojas Telecel, com cruzamento de informações do Datasys e Thalles e validação manual de fidelização pelo CBCF.
+Sistema de conferência diária das vendas das lojas Telecel, com cruzamento de informações do Datasys e Thalles e consulta automatizada de fidelização pelo Both no navegador autenticado.
 
 ## Acesso ao sistema
 
@@ -19,7 +19,7 @@ Centralizar a auditoria diária das vendas, identificar inconsistências que pos
 3. Cruzar os registros pelo GSM, considerando o Thalles como referência.
 4. Conferir IMEI quando houver aparelho e plano quando houver contratação.
 5. Sinalizar vendas existentes em apenas um dos sistemas.
-6. Registrar o resultado da consulta de fidelização no CBCF.
+6. Both acessa o CBCF pelo navegador com sessão autenticada e consulta a fidelização do plano e/ou aparelho.
 7. Acompanhar divergências, pendências e liberações por loja e vendedor.
 
 ## Regras principais
@@ -31,7 +31,7 @@ Centralizar a auditoria diária das vendas, identificar inconsistências que pos
 - Venda apenas no Thalles: verificar baixa no Datasys.
 - Green indica conclusão sem erro/fraude no Thalles, mas não substitui a consulta de fidelização CBCF.
 - Troca de chip e chip pré-pago são ignorados.
-- A liberação exige os campos aplicáveis conferidos, status Green e fidelização confirmada no CBCF.
+- A liberação exige os campos aplicáveis conferidos, status Green e fidelização confirmada no CBCF pelo Both.
 
 ## Operações contempladas
 
@@ -39,7 +39,7 @@ Ativação de plano controle, ativação pós-paga, migração de pré para pré
 
 ## Estado técnico
 
-A interface pública está em evolução. A leitura dos arquivos e o cruzamento inicial acontecem no navegador; os relatórios não são enviados a um servidor. O estado da auditoria é temporário e é perdido ao atualizar ou fechar a página. Não existe ainda backend, autenticação, persistência ou histórico compartilhado entre usuários.
+A interface pública está em evolução. A leitura dos arquivos e o cruzamento inicial acontecem no navegador; os relatórios não são enviados a um servidor. O estado da auditoria é temporário e é perdido ao atualizar ou fechar a página. A interface ainda não possui o serviço de automação do navegador CBCF. A integração deverá executar o Both em um navegador controlado com sessão autenticada, sem expor credenciais no front-end. Até essa integração ser instalada e homologada, o CBCF permanece como aguardando Both e nenhuma fidelização é presumida. Também faltam backend de operação, persistência e histórico compartilhado entre usuários.
 
 Os percentuais de erros e vendas liberadas são calculados sobre os registros carregados e classificados. Antes de uso operacional definitivo, os campos identificados automaticamente devem ser validados com os layouts oficiais completos de Datasys e Thalles e a lógica deve ser homologada com a equipe.
 
