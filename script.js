@@ -43,6 +43,7 @@
     date: ["datapedido", "datadatransacao", "datadecriacao"],
     contract: ["numerodocontrato", "contrato"],
     transactionId: ["numeroordemsiebel", "protocolo"],
+    accessorySerial: ["serialacessorio", "serialdoacessorio"],
     status: ["statusdetalhado", "statustimcapture", "status", "situacao", "resultado", "andamento"]
   };
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -91,6 +92,7 @@
       item.gsmKey = digits(item.gsm);
       item.imeiKey = digits(item.imei);
       item.transactionKey = digits(item.transactionId);
+      item.accessorySerialKey = normalize(item.accessorySerial);
       item.planKey = normalize(item.plan);
       return item;
     }).filter(item => Object.values(item.raw).some(value => clean(value) !== ""));
