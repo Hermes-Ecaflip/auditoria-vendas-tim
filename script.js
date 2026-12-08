@@ -30,6 +30,7 @@
   const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
   const aliases = {
     gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
+    portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
     imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie"],
     plan: ["plano", "nomeplano", "planocontratado", "pacote", "oferta"],
@@ -87,6 +88,40 @@
     return "Não classificada — análise manual";
   };
   const getValue = (row, key) => clean(row[key]);
+  const isPortability = item => normalize(item.modality || item.operation).includes("portabilidade");
+  const requiresPlanCheck = item => {
+    const label = normalize(item.modality || item.operation);
+    return ["ativacao","portabilidade","migracao","upgrade","trocadeplano","mudancadeplano"].some(term => label.includes(term));
+  };
+  const compareOperationFields = (datasysRows, thallesRows) => {
+    const gsmEntries = datasysRows.map(item => ({
+      value: isPortability(item) ? item.portedGsmKey : item.gsmKey,
+      kind: isPortability(item) ? "GSM Portado" : "GSM"
+    })).filter(item => item.value);
+    const thallesGsms = [...new Set(thallesRows.map(item => item.gsmKey).filter(Boolean))];
+    const dsGsms = [...new Set(gsmEntries.map(item => item.value))];
+    const gsmApplicable = gsmEntries.length > 0;
+    const gsmStatus = !thallesRows.length || !gsmApplicable || !thallesGsms.length
+      ? "sem dados"
+      : (dsGsms.length === thallesGsms.length && dsGsms.every(value => thallesGsms.includes(value)) ? "confere" : "diverge");
+    const planRows = datasysRows.filter(requiresPlanCheck);
+    const dsPlans = [...new Set(planRows.map(item => item.planKey).filter(Boolean))];
+    const thPlans = [...new Set(thallesRows.map(item => item.planKey).filter(Boolean))];
+    const planStatus = !planRows.length
+      ? "não aplicável"
+      : (!thallesRows.length || !dsPlans.length || !thPlans.length
+        ? "sem dados"
+        : (dsPlans.length === thPlans.length && dsPlans.every(value => thPlans.includes(value)) ? "confere" : "diverge"));
+    return {
+      gsmStatus,
+      gsmKind: [...new Set(gsmEntries.map(item => item.kind))].join(" / ") || "não aplicável",
+      gsmDatasysCount: dsGsms.length,
+      gsmThallesCount: thallesGsms.length,
+      planStatus,
+      planDatasysCount: dsPlans.length,
+      planThallesCount: thPlans.length
+    };
+  };
   const findColumn = (headers, kind) => {
     const normalized = headers.map(header => normalize(header));
     const choices = aliases[kind];
@@ -119,6 +154,7 @@
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
       item.gsmKey = digits(item.gsm);
+      item.portedGsmKey = digits(item.portedGsm);
       item.imeiKey = digits(item.imei);
       item.transactionKey = digits(item.transactionId);
       item.accessorySerialKey = normalize(item.accessorySerial);
@@ -245,13 +281,17 @@
         acc[status] = (acc[status] || 0) + 1;
         return acc;
       }, {});
+      const fieldChecks = compareOperationFields(groupDatasys, otherRows);
       const thallesGreenCount = otherRows.filter(row => normalize(row.status).includes("green")).length;
       const thallesAllGreen = otherRows.length > 0 && thallesGreenCount === otherRows.length;
       const thallesOperationSummary = thallesOperations.length
         ? "operações Thalles: " + thallesOperations.join(", ")
         : "operação Thalles não informada";
-      if (isGroup && otherRows.length) {
-        matchType += " — " + thallesOperationSummary + "; Green " + thallesGreenCount + "/" + otherRows.length;
+      const fieldSummary = "GSM (" + fieldChecks.gsmKind + "): " + fieldChecks.gsmStatus +
+        "; plano: " + fieldChecks.planStatus;
+      if (otherRows.length) {
+        matchType += " — " + fieldSummary;
+        if (isGroup) matchType += "; " + thallesOperationSummary + "; Green " + thallesGreenCount + "/" + otherRows.length;
       }
       const displaySale = isGroup
         ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
@@ -275,6 +315,7 @@
         thallesOperations,
         thallesStatuses,
         thallesGreenCount,
+        fieldChecks,
         errors: [],
         matchType,
         groupItemCount: groupDatasys.length,
@@ -489,7 +530,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados",Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
