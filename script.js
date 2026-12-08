@@ -118,6 +118,7 @@
         id: "d" + index, gsm: sale.gsm || "Não informado", customer: sale.customer || (other && other.customer) || "Cliente não identificado",
         seller: sale.seller || (other && other.seller) || "Não identificado", store: sale.store || (other && other.store) || "Não identificada",
         imei: sale.imei, plan: sale.plan, other, errors, matchType, cbcfRequired,
+        greenConfirmed: Boolean(other && normalize(other.status).includes("green")),
         cbcf: cbcfRequired ? "pending" : "na", source: "Datasys"
       });
     });
@@ -127,6 +128,7 @@
         seller: sale.seller || "Não identificado", store: sale.store || "Não identificada",
         imei: sale.imei, plan: sale.plan, other: null, errors: ["Venda sem baixa no Datasys"],
         matchType: "Registro exclusivo do Thalles", cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
+        greenConfirmed: normalize(sale.status).includes("green"),
         cbcf: sale.imeiKey || sale.planKey ? "pending" : "na", source: "Thalles"
       });
     });
@@ -164,6 +166,7 @@
   function resultState(row) {
     if (row.errors.length) return { label: "Divergente", className: "error", released: false };
     if (row.cbcf === "no") return { label: "Não fidelizado", className: "error", released: false };
+    if (!row.greenConfirmed) return { label: "Aguardando Green", className: "pending", released: false };
     if (row.cbcfRequired && row.cbcf !== "yes") return { label: "Aguardando CBCF", className: "pending", released: false };
     return { label: "Liberada", className: "ok", released: true };
   }
@@ -178,7 +181,7 @@
       const cbcf = row.cbcfRequired
         ? '<select class="sales-cbcf" data-cbcf="'+row.id+'" aria-label="Resultado CBCF para '+escapeHtml(row.gsm)+'"><option value="pending" '+(row.cbcf==="pending"?'selected':'')+'>Pendente</option><option value="yes" '+(row.cbcf==="yes"?'selected':'')+'>Fidelizado</option><option value="no" '+(row.cbcf==="no"?'selected':'')+'>Não fidelizado</option></select>'
         : '<span class="status good">Não aplicável</span>';
-      const check = row.errors.length ? row.errors.join(" · ") : row.matchType;
+      const check = row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
       return '<tr class="sale-row"><td><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+'</small></td><td>'+escapeHtml(row.store)+'<small>'+escapeHtml(row.seller)+'</small></td><td><span class="status '+(row.errors.length?'bad':'good')+'">'+escapeHtml(check || "Conferido")+'</span></td><td>'+cbcf+'</td><td><span class="result-pill '+status.className+'">'+status.label+'</span></td></tr>';
     }).join("");
     tbody.querySelectorAll("[data-cbcf]").forEach(select => select.addEventListener("change", event => {
@@ -196,7 +199,7 @@
     setMetric("#metric-total", String(total), state.analyzed ? "Registros após exclusões" : "Aguardando relatórios");
     setMetric("#metric-release", percent(released) + "%", released + " vendas liberadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
-    setMetric("#metric-pending", String(pending), "Aguardando CBCF ou análise");
+    setMetric("#metric-pending", String(pending), "Aguardando Green ou CBCF");
     const kpis = $(".dash-kpis");
     if (kpis) {
       const cards = kpis.querySelectorAll("article");
@@ -234,7 +237,7 @@
       state.results = compareReports(datasys.rows, thalles.rows);
       state.analyzed = true;
       $("#import-status").textContent = "Conferência concluída. Datasys: " + datasys.rows.length + " vendas · Thalles: " + thalles.rows.length + " registros · " + (datasys.ignored + thalles.ignored) + " registros de chip ignorados.";
-      $("#mapping-hint").textContent = "Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ".";
+      $("#mapping-hint").textContent = "Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", status " + (thalles.columns.status || "não identificado") + ". A liberação exige status Green quando identificado e CBCF fidelizado quando houver plano ou aparelho.");
       updateDashboard();
     } catch (error) {
       $("#import-status").textContent = "Não foi possível concluir: " + error.message;
