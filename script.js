@@ -1,5 +1,27 @@
 (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
+  const themeButton = $("#theme-toggle");
+  function applyTheme(theme) {
+    const dark = theme === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    if (themeButton) {
+      themeButton.setAttribute("aria-pressed", String(dark));
+      themeButton.setAttribute("aria-label", dark ? "Ativar tema claro" : "Ativar tema escuro");
+      const icon = themeButton.querySelector(".theme-toggle-icon");
+      const label = themeButton.querySelector(".theme-toggle-label");
+      if (icon) icon.textContent = dark ? "☀" : "☾";
+      if (label) label.textContent = dark ? "Claro" : "Escuro";
+    }
+  }
+  let savedTheme = "light";
+  try { savedTheme = localStorage.getItem("telecel-theme") || "light"; } catch (_) {}
+  applyTheme(savedTheme);
+  themeButton?.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    try { localStorage.setItem("telecel-theme", next); } catch (_) {}
+  });
   const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
   const aliases = {
     gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
