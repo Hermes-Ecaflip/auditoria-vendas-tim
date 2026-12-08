@@ -101,8 +101,8 @@
         matched.used = true;
         usedThalles.add(matched.index);
         if (sale.phone && other.phone && digits(sale.phone) !== digits(other.phone)) errors.push("Telefone divergente");
-        if (sale.imeiKey && other.imeiKey && sale.imeiKey !== other.imeiKey) errors.push("IMEI divergente");
-        if (sale.planKey && other.planKey && sale.planKey !== other.planKey) errors.push("Plano divergente");
+        if ((sale.imeiKey || other.imeiKey) && sale.imeiKey !== other.imeiKey) errors.push("IMEI divergente ou ausente");
+        if ((sale.planKey || other.planKey) && sale.planKey !== other.planKey) errors.push("Plano divergente ou ausente");
       } else if (sale.imeiKey && thallesByImei.has(sale.imeiKey)) {
         const found = thallesByImei.get(sale.imeiKey);
         other = found.row;
