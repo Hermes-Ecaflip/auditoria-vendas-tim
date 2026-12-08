@@ -109,6 +109,7 @@
     if (input.id === "thalles-file") state.thallesFile = file;
     $("#analyze-files").disabled = !(state.datasysFile && state.thallesFile);
     state.analyzed = false;
+    state.pendingRows = [];
     state.results = [];
     updateDashboard();
     $("#import-status").textContent = state.datasysFile && state.thallesFile ? "Os dois arquivos foram selecionados. Pronto para conferir." : "Selecione os dois relatórios para iniciar a conferência.";
@@ -178,7 +179,7 @@
     bot.classList.toggle("mascot-sleep", !working);
     bot.setAttribute("aria-label", working ? "Both está trabalhando na conferência" : "Both está aguardando conexão com o navegador");
     const status = $("#bot-status");
-    if (status) status.textContent = message || (working ? "TRABALHANDO..." : "AGUARDANDO NAVEGADOR");
+    if (status) status.textContent = message || (working ? "TRABALHANDO..." : "CBCF NÃO CONECTADO");
   }
   function setMetric(id, value, note) {
     const node = $(id);
@@ -288,7 +289,7 @@
     if (stateLabel) stateLabel.textContent = state.analyzed ? "DADOS IMPORTADOS" : "AGUARDANDO ARQUIVOS";
     const count = $("#sidebar-error-count");
     if (count) count.textContent = String(errors);
-    updateMascot(false, "AGUARDANDO NAVEGADOR");
+    updateMascot(false, "CBCF NÃO CONECTADO");
   }
   async function analyze() {
     if (!state.datasysFile || !state.thallesFile) return;
