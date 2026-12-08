@@ -181,16 +181,11 @@
     tbody.innerHTML = state.results.map(row => {
       const status = resultState(row);
       const cbcf = row.cbcfRequired
-        ? '<select class="sales-cbcf" data-cbcf="'+row.id+'" aria-label="Resultado CBCF para '+escapeHtml(row.gsm)+'"><option value="pending" '+(row.cbcf==="pending"?'selected':'')+'>Pendente</option><option value="yes" '+(row.cbcf==="yes"?'selected':'')+'>Fidelizado</option><option value="no" '+(row.cbcf==="no"?'selected':'')+'>Não fidelizado</option></select>'
+        ? '<span class="status pending" title="A consulta será executada pelo Both quando a integração do navegador estiver conectada">Aguardando Both</span>'
         : '<span class="status good">Não aplicável</span>';
       const check = row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
       return '<tr class="sale-row"><td><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+'</small></td><td>'+escapeHtml(row.store)+'<small>'+escapeHtml(row.seller)+'</small></td><td><span class="status '+(row.errors.length?'bad':'good')+'">'+escapeHtml(check || "Conferido")+'</span></td><td>'+cbcf+'</td><td><span class="result-pill '+status.className+'">'+status.label+'</span></td></tr>';
     }).join("");
-    tbody.querySelectorAll("[data-cbcf]").forEach(select => select.addEventListener("change", event => {
-      const row = state.results.find(item => item.id === event.target.dataset.cbcf);
-      if (row) row.cbcf = event.target.value;
-      updateDashboard();
-    }));
   }
   function updateDashboard() {
     const total = state.results.length;
@@ -226,7 +221,7 @@
     if (stateLabel) stateLabel.textContent = state.analyzed ? "DADOS IMPORTADOS" : "AGUARDANDO ARQUIVOS";
     const count = $(".side-link[href='#ocorrencias'] b");
     if (count) count.textContent = String(errors);
-    updateMascot(false, "DESCANSANDO");
+    updateMascot(false, "AGUARDANDO NAVEGADOR");
   }
   async function analyze() {
     if (!state.datasysFile || !state.thallesFile) return;
@@ -249,7 +244,7 @@
       updateDashboard();
     } catch (error) {
       $("#import-status").textContent = "Não foi possível concluir: " + error.message;
-      updateMascot(false, "DESCANSANDO");
+      updateMascot(false, "AGUARDANDO NAVEGADOR");
     } finally {
       button.disabled = false;
       button.innerHTML = 'Conferir vendas <span aria-hidden="true">↗</span>';
