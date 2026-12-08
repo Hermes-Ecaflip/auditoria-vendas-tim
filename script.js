@@ -302,15 +302,24 @@
   $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:""};["store","seller","status"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});renderRows();updateChart(filteredResults());});
 
 
-  const navLinks = document.querySelectorAll(".topnav a");
-  const sections = [...document.querySelectorAll("main section[id]")];
-  if ("IntersectionObserver" in window && navLinks.length) {
-    const observer = new IntersectionObserver(entries => entries.forEach(entry => {
-      if (entry.isIntersecting) navLinks.forEach(link => link.classList.toggle("active", link.hash === "#" + entry.target.id));
-    }), { rootMargin: "-25% 0px -65% 0px" });
-    sections.forEach(section => observer.observe(section));
+  function activateView(view) {
+    document.querySelectorAll("[data-view-panel]").forEach(panel => {
+      const active = panel.dataset.viewPanel === view;
+      panel.hidden = !active;
+      panel.classList.toggle("active", active);
+    });
+    document.querySelectorAll("[data-view]").forEach(button => {
+      const active = button.dataset.view === view;
+      button.classList.toggle("selected", active);
+      if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+    });
+    const panel = document.querySelector("[data-view-panel=" + String.fromCharCode(34) + view + String.fromCharCode(34) + "]");
+    if (panel) { panel.setAttribute("tabindex", "-1"); panel.focus({preventScroll:true}); }
   }
-  const today = $("#today-label");
+  document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => activateView(button.dataset.view)));
+  const topMap = Object.fromEntries([["#vendas","overview"],["#ocorrencias","divergencias"],["#fontes","fontes"],["#processo","conferencia"]]);
+  document.querySelectorAll(".topnav a").forEach(link => link.addEventListener("click", event => { const view = topMap[link.getAttribute("href")]; if (view) { event.preventDefault(); activateView(view); } }));
+    const today = $("#today-label");
   if (today) today.textContent = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(new Date()).toLocaleUpperCase("pt-BR");
   updateDashboard();
 })();
