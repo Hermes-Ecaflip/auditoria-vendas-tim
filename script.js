@@ -157,7 +157,11 @@
         matched = transactionCandidates[0];
         matchType = "Protocolo/Siebel único — validação de operação e campos pendente";
       } else if (sale.transactionKey && (datasysTransactionCount.get(sale.transactionKey) > 1 || transactionCandidates.length > 1)) {
-        matchType = "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente";
+        // O protocolo representa um grupo: não duplicar a operação do Thalles
+        // como outra venda. Os registros de ambos os lados ficam representados
+        // pelo grupo, sem afirmar correspondência individual entre os itens.
+        transactionCandidates.forEach(item => usedThalles.add(item.index));
+        matchType = "Grupo de protocolo — operação e itens acessórios pendentes de conciliação";
       } else if (sale.transactionKey && transactionCandidates.length === 0) {
         matchType = "Protocolo/Siebel sem correspondência no Thalles";
       }
