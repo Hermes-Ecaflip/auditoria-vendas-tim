@@ -318,3 +318,32 @@ html,body{max-width:100%;overflow-x:hidden}
  .theme-toggle-label{display:none}
  .theme-toggle{width:30px;padding:0}
 }
+
+/* Transição suave entre os temas claro e escuro */
+html.theme-animating,
+html.theme-animating body,
+html.theme-animating body *,
+html.theme-animating body *::before,
+html.theme-animating body *::after{
+  transition:
+    background-color 480ms cubic-bezier(.22,.61,.36,1),
+    color 380ms cubic-bezier(.22,.61,.36,1),
+    border-color 480ms cubic-bezier(.22,.61,.36,1),
+    box-shadow 480ms cubic-bezier(.22,.61,.36,1),
+    fill 380ms cubic-bezier(.22,.61,.36,1),
+    stroke 380ms cubic-bezier(.22,.61,.36,1) !important;
+}
+.theme-toggle-icon{
+  display:inline-block;
+  transform-origin:center;
+  transition:transform 520ms cubic-bezier(.2,.8,.2,1), opacity 220ms ease;
+}
+.theme-toggle:active .theme-toggle-icon{transform:rotate(-24deg) scale(.82)}
+@media(prefers-reduced-motion:reduce){
+  html.theme-animating,
+  html.theme-animating body,
+  html.theme-animating body *,
+  html.theme-animating body *::before,
+  html.theme-animating body *::after,
+  .theme-toggle-icon{transition:none!important}
+}
