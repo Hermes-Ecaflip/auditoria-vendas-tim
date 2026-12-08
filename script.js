@@ -438,15 +438,54 @@
     };
   }
 
+  function normalizeCbcfContract(record) {
+    const source = record || {};
+    const normalizeFidelity = item => ({
+      category: clean(item.category), benefitType: clean(item.benefitType),
+      reason: clean(item.reason), createdAt: clean(item.createdAt),
+      expiresAt: clean(item.expiresAt), discountValue: clean(item.discountValue),
+      status: clean(item.status), penaltyValue: clean(item.penaltyValue),
+      penaltyMethod: clean(item.penaltyMethod)
+    });
+    return {
+      clientRecordId: clean(source.clientRecordId),
+      contractCode: clean(source.contractCode), gsm: clean(source.gsm),
+      serviceType: clean(source.serviceType), plan: clean(source.plan),
+      contractStatus: clean(source.contractStatus),
+      currentTabChecked: source.currentTabChecked === true,
+      terminatedTabChecked: source.terminatedTabChecked === true,
+      currentFidelities: Array.isArray(source.currentFidelities) ? source.currentFidelities.map(normalizeFidelity) : [],
+      terminatedFidelities: Array.isArray(source.terminatedFidelities) ? source.terminatedFidelities.map(normalizeFidelity) : []
+    };
+  }
+
+  function mergeCbcfPersonSearch(snapshot, searchResult) {
+    const base = snapshot || {};
+    const records = Array.isArray(searchResult && searchResult.contracts) ? searchResult.contracts : [];
+    const contracts = records.map(normalizeCbcfContract);
+    const relatedGsms = [...new Set(contracts.map(item => digits(item.gsm)).filter(Boolean))];
+    return {
+      ...base,
+      personSearchPerformed: true,
+      personSearchStatus: "completed",
+      contracts: [...(Array.isArray(base.contracts) ? base.contracts.map(normalizeCbcfContract) : []), ...contracts],
+      relatedGsms: [...new Set([...(base.relatedGsms || []).map(digits), ...relatedGsms].filter(Boolean))],
+      personSearchAt: clean(searchResult && searchResult.searchedAt)
+    };
+  }
+
   function evaluateCbcfForSale(snapshot, sale) {
     const contracts = Array.isArray(snapshot && snapshot.contracts) ? snapshot.contracts : [];
-    const saleGsm = digits(sale && (sale.gsm || sale.portedGsm));
+    // A busca CBCF usa o GSM efetivo da linha auditada, não o GSM portado por aproximação.
+    const saleGsm = digits(sale && sale.gsm);
     const saleContract = digits(sale && sale.contract);
     if (!saleGsm) return { status: "pending", label: "GSM da venda não identificado", contract: null };
     const candidates = contracts.filter(contract => {
       const contractGsm = digits(contract.gsm);
       const contractCode = digits(contract.contractCode);
-      return contractGsm === saleGsm && (!saleContract || !contractCode || contractCode === saleContract);
+      if (contractGsm !== saleGsm) return false;
+      if (saleContract) return Boolean(contractCode && contractCode === saleContract);
+      return true;
     });
     if (!candidates.length) return { status: "pending", label: "Contrato exato não localizado no CBCF", contract: null };
     if (candidates.length > 1) return { status: "pending", label: "Mais de um contrato compatível — análise necessária", contract: null };
