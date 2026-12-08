@@ -251,7 +251,7 @@
     updateChart(filteredResults());
     const stateLabel = $("#table-state");
     if (stateLabel) stateLabel.textContent = state.analyzed ? "DADOS IMPORTADOS" : "AGUARDANDO ARQUIVOS";
-    const count = $(".side-link[href='#ocorrencias'] b");
+    const count = $("#sidebar-error-count");
     if (count) count.textContent = String(errors);
     updateMascot(false, "AGUARDANDO NAVEGADOR");
   }
