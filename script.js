@@ -128,17 +128,20 @@
       byGsm.get(row.gsmKey).push({ row, index });
     });
 
+    const datasysByGsm = new Map();
+    datasys.forEach(row => datasysByGsm.set(row.gsmKey, (datasysByGsm.get(row.gsmKey) || 0) + 1));
     const usedThalles = new Set();
     const results = [];
 
     datasys.forEach((sale, index) => {
-      const available = (byGsm.get(sale.gsmKey) || []).filter(item => !usedThalles.has(item.index));
+      const initialCandidates = byGsm.get(sale.gsmKey) || [];
+      const available = initialCandidates.filter(item => !usedThalles.has(item.index));
       let matched = null;
       let matchType = "Sem candidato único — pendente de vínculo";
 
-      if (available.length === 1) {
+      if (available.length === 1 && initialCandidates.length === 1 && (datasysByGsm.get(sale.gsmKey) || 0) === 1) {
         matched = available[0];
-        matchType = "GSM único — validação comercial pendente";
+        matchType = "GSM único nas duas fontes — validação comercial pendente";
       } else if (available.length > 1 && sale.imeiKey) {
         const exactImei = available.filter(item => item.row.imeiKey && item.row.imeiKey === sale.imeiKey);
         if (exactImei.length === 1) {
