@@ -153,7 +153,7 @@
       }
       const cbcfRequired = Boolean(sale.imeiKey || sale.planKey);
       results.push({
-        id: "d" + index, gsm: sale.gsm || "Não informado", customer: sale.customer || (other && other.customer) || "Cliente não identificado",
+        id: "d" + index, provisional: true, gsm: sale.gsm || "Não informado", customer: sale.customer || (other && other.customer) || "Cliente não identificado",
         seller: sale.seller || (other && other.seller) || "Não identificado", store: sale.store || (other && other.store) || "Não identificada",
         imei: sale.imei, plan: sale.plan, other, errors, matchType, cbcfRequired,
         greenConfirmed: Boolean(other && normalize(other.status).includes("green")),
@@ -162,7 +162,7 @@
     });
     thalles.forEach((sale, index) => {
       if (!usedThalles.has(index)) results.push({
-        id: "t" + index, gsm: sale.gsm || "Não informado", customer: sale.customer || "Cliente não identificado",
+        id: "t" + index, provisional: true, gsm: sale.gsm || "Não informado", customer: sale.customer || "Cliente não identificado",
         seller: sale.seller || "Não identificado", store: sale.store || "Não identificada",
         imei: sale.imei, plan: sale.plan, other: null, errors: ["Venda sem baixa no Datasys"],
         matchType: "Registro exclusivo do Thalles", cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
@@ -204,7 +204,7 @@
 
   function categoryOf(row) {
     const result = resultState(row);
-    return result.released ? "released" : (row.errors.length || row.cbcf === "no") ? "error" : "pending";
+    return result.released ? "released" : result.className === "error" ? "error" : "pending";
   }
   function filteredResults() {
     return state.results.filter(row => (!state.filters.store || row.store === state.filters.store) && (!state.filters.seller || row.seller === state.filters.seller) && (!state.filters.status || categoryOf(row) === state.filters.status));
@@ -230,6 +230,7 @@
     $("#filter-count").textContent="Mostrando "+total+" de "+state.results.length+" vendas";
   }
   function resultState(row) {
+    if (row.provisional) return { label: "Pendente de vínculo", className: "pending", released: false };
     if (row.errors.length) return { label: "Divergente", className: "error", released: false };
     if (row.cbcf === "no") return { label: "Não fidelizado", className: "error", released: false };
     if (!row.greenConfirmed) return { label: "Aguardando Green", className: "pending", released: false };
@@ -249,13 +250,13 @@
       const cbcf = row.cbcfRequired
         ? '<span class="status pending" title="A consulta será executada pelo Both quando a integração do navegador estiver conectada">Aguardando Both</span>'
         : '<span class="status good">Não aplicável</span>';
-      const check = row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
+      const check = row.provisional ? "Vínculo preliminar por GSM — validar PV, ID do pacote, operação e data" : row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
       return '<tr class="sale-row"><td><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+'</small></td><td>'+escapeHtml(row.store)+'<small>'+escapeHtml(row.seller)+'</small></td><td><span class="status '+(row.errors.length?'bad':'good')+'">'+escapeHtml(check || "Conferido")+'</span></td><td>'+cbcf+'</td><td><span class="result-pill '+status.className+'">'+status.label+'</span></td></tr>';
     }).join("");
   }
   function updateDashboard() {
     const total = state.results.length;
-    const errors = state.results.filter(row => row.errors.length || row.cbcf === "no").length;
+    const errors = state.results.filter(row => categoryOf(row) === "error").length;
     const released = state.results.filter(row => resultState(row).released).length;
     const pending = total - errors - released;
     const percent = value => total ? Math.round(value / total * 100) : 0;
@@ -308,7 +309,7 @@
       state.pendingRows = [...datasys.pending, ...thalles.pending];
       state.results = compareReports(datasys.rows, thalles.rows);
       state.analyzed = true;
-      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros com GSM · Thalles: " + thalles.rows.length + " registros com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " operações de chip fora do escopo. A consulta CBCF pelo Both ainda depende da conexão autenticada.";
+      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " operações de chip fora do escopo. Os vínculos atuais são preliminares por GSM e não geram aprovação ou divergência definitiva. A consulta CBCF pelo Both ainda depende da conexão autenticada.";
       $("#mapping-hint").textContent = "Registros sem GSM são preservados separadamente como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local; a consulta CBCF pelo Both não está conectada nesta versão. Correspondências por GSM ainda precisam de validação por operação, data e identificadores do pedido antes de serem tratadas como divergência definitiva.";
       updateDashboard();
     } catch (error) {
