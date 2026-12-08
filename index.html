@@ -60,13 +60,29 @@
           <div class="side-bottom"><span class="avatar">TC</span><span><b>Auditoria diária</b><small>Grupo Telecel</small></span></div>
         </aside>
         <div class="dash-main">
-          <div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><button class="outline-button" id="export">↓ Exportar auditoria</button></div>
+          <div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button></div></div>
           <div class="dash-kpis">
             <article><small>Total de vendas</small><b>0</b><span class="neutral">Aguardando relatórios</span></article>
             <article><small>Liberação</small><b class="green-text">0%</b><span class="positive">0 vendas liberadas</span></article>
             <article><small>Percentual de erros</small><b class="red-text">0%</b><span class="negative">0 vendas com erro</span></article>
             <article><small>Pendentes</small><b class="amber-text">0%</b><span class="neutral">0 aguardando conferência</span></article>
           </div>
+          <section class="inner-panel audit-chart-panel">
+            <div class="inner-heading"><div><h4>Panorama das vendas</h4><p>Distribuição conforme o resultado da auditoria</p></div><span class="count-tag" id="chart-total">0 vendas</span></div>
+            <div class="chart-content"><div class="donut-chart" id="audit-donut"><div><b id="chart-center-total">0</b><small>VENDAS</small></div></div><div class="chart-legend">
+              <div><i class="legend-dot released"></i><span>Liberadas / tudo certo</span><b id="chart-released">0 · 0%</b></div>
+              <div><i class="legend-dot errors"></i><span>Com erro / divergência</span><b id="chart-errors">0 · 0%</b></div>
+              <div><i class="legend-dot pending"></i><span>Pendentes / aguardando</span><b id="chart-pending">0 · 0%</b></div>
+            </div></div>
+          </section>
+          <section class="inner-panel filter-panel">
+            <div class="inner-heading"><div><h4>Filtrar resultados</h4><p>Filtre por loja, vendedor e situação</p></div><button type="button" class="text-button" id="clear-filters">Limpar filtros</button></div>
+            <div class="filter-controls">
+              <label>Loja<select id="filter-store"><option value="">Todas as lojas</option></select></label>
+              <label>Vendedor<select id="filter-seller"><option value="">Todos os vendedores</option></select></label>
+              <label>Resultado<select id="filter-status"><option value="">Todos os resultados</option><option value="released">Liberadas / tudo certo</option><option value="error">Com erro</option><option value="pending">Pendentes</option></select></label>
+            </div><p class="filter-count" id="filter-count">Mostrando 0 de 0 vendas</p>
+          </section>
           <div class="dash-lower">
             <section class="inner-panel" id="ocorrencias">
               <div class="inner-heading"><div><h4>Pontos de atenção</h4><p>Ocorrências encontradas nos arquivos importados</p></div><span class="count-tag" id="issue-count">0 itens</span></div>
