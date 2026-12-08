@@ -57,6 +57,18 @@
     // da análise da transação; sem vínculo comprovado, permanece pendente.
     return op.includes("trocadetecnologiaesim") || op.includes("esim");
   };
+  const classifyDatasysItem = item => {
+    const stock = normalize(item.raw["Grupo Estoque"] || "");
+    const type = normalize(item.raw["Tipo Produto"] || "");
+    const label = normalize(item.modality || item.operation);
+    if (stock.includes("chip") || type === "ch") return "chip";
+    if (stock.includes("aparelho") || type === "ap") return "aparelho";
+    if (stock.includes("acessorio") || type === "ac") return "acessorio";
+    if (stock.includes("servico") || type === "sv") return "servico";
+    if (stock.includes("seguro") || stock.includes("garantia") || type === "se") return "seguro/garantia";
+    if (label.includes("fibra") || label.includes("ultrafibra")) return "fibra";
+    return "outros";
+  };
   const classifyPrimaryOperation = rows => {
     const normalized = rows.map(row => normalize(row.modality || row.operation)).filter(Boolean);
     const rules = [
@@ -186,28 +198,28 @@
       } else if (isGroup) {
         processedGroups.add(sale.transactionKey);
         transactionCandidates.forEach(item => usedThalles.add(item.index));
-        const serialEvidence = groupDatasys.filter(item => {
+        // Serial Datasys só é comparado com o campo equivalente no Thalles:
+        // aparelho (AP) ↔ IMEI; acessório (AC) ↔ Serial Acessório.
+        // Chips, serviços e seguros não entram nesta comparação.
+        const serialEvidenceByType = groupDatasys.reduce((acc, item) => {
+          const itemClass = classifyDatasysItem(item);
+          if (itemClass !== "aparelho" && itemClass !== "acessorio") return acc;
           const serial = normalize(item.imei);
-          return serial && transactionCandidates.some(candidate =>
-            serial === normalize(candidate.row.imei) ||
-            serial === candidate.row.accessorySerialKey
+          if (!serial) return acc;
+          const found = transactionCandidates.some(candidate => itemClass === "aparelho"
+            ? serial === normalize(candidate.row.imei)
+            : serial === candidate.row.accessorySerialKey
           );
-        }).length;
+          if (found) acc[itemClass] = (acc[itemClass] || 0) + 1;
+          return acc;
+        }, {});
+        const serialEvidence = Object.values(serialEvidenceByType).reduce((sum, count) => sum + count, 0);
         const gsmEvidence = groupDatasys.filter(item =>
           item.gsmKey && transactionCandidates.some(candidate => candidate.row.gsmKey === item.gsmKey)
         ).length;
         const itemTypes = [...new Set(groupDatasys.map(item => normalize(item.modality || item.operation)).filter(Boolean))];
         const itemClasses = groupDatasys.reduce((acc, item) => {
-          const stock = normalize(item.raw["Grupo Estoque"] || "");
-          const type = normalize(item.raw["Tipo Produto"] || "");
-          const label = normalize(item.modality || item.operation);
-          let key = "outros";
-          if (stock.includes("chip") || type === "ch") key = "chip";
-          else if (stock.includes("aparelho") || type === "ap") key = "aparelho";
-          else if (stock.includes("acessorio") || type === "ac") key = "acessorio";
-          else if (stock.includes("servico") || type === "sv") key = "servico";
-          else if (stock.includes("seguro") || stock.includes("garantia") || type === "se") key = "seguro/garantia";
-          else if (label.includes("fibra") || label.includes("ultrafibra")) key = "fibra";
+          const key = classifyDatasysItem(item);
           acc[key] = (acc[key] || 0) + 1;
           return acc;
         }, {});
@@ -215,7 +227,8 @@
         const primaryOperation = classifyPrimaryOperation(groupDatasys);
         matchType = "Grupo de protocolo — principal: " + primaryOperation + " (" + groupDatasys.length + " linhas: " + itemSummary + "; " + itemTypes.length +
           " modalidades) — " +
-          (serialEvidence ? serialEvidence + " item(ns) com serial coincidente; " : "sem serial coincidente; ") +
+          (serialEvidence ? serialEvidence + " serial(is) coincidente(s) por tipo (" +
+            Object.entries(serialEvidenceByType).map(([type, count]) => type + ": " + count).join(", ") + "); " : "sem serial coincidente por tipo de item; ") +
           gsmEvidence + " linha(s) com GSM coincidente — validação pendente";
       } else if (sale.transactionKey && transactionCandidates.length === 0) {
         matchType = "Protocolo/Siebel sem correspondência no Thalles";
