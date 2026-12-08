@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ff5a1f">
+  <title>Visão para gestão | Auditoria de Vendas TIM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .management-hero{padding:68px max(7vw,24px);background:linear-gradient(115deg,#fff 48%,#fff6f1);display:grid;grid-template-columns:1fr .7fr;align-items:center;gap:35px}
+    .management-hero h1{font:800 clamp(35px,5vw,56px)/1.12 var(--display);letter-spacing:-.05em;margin:0}
+    .management-hero h1 em{color:var(--orange);font-style:normal}
+    .management-hero p{max-width:650px;color:#727b88;line-height:1.8;font-size:13px}
+    .management-card{padding:25px;background:white;border:1px solid #eee2dc;border-radius:16px;box-shadow:0 20px 50px #2929290c}
+    .management-card strong{font:800 34px var(--display)}
+    .management-card small{display:block;color:#838b96;font-size:10px;line-height:1.6}
+    .management-section{padding:55px max(7vw,24px);max-width:1350px;margin:auto}
+    .management-section h2{font:800 25px var(--display);letter-spacing:-.04em}
+    .management-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px}
+    .management-item{border:1px solid #e9ebef;border-radius:12px;padding:20px}
+    .management-item b{display:block;font:800 14px var(--display);margin-bottom:8px}
+    .management-item p{font-size:10px;color:#7b8490;line-height:1.7;margin:0}
+    .management-note{background:#fff7f2;border:1px solid #ffe1d3;border-radius:10px;padding:15px 18px;color:#8f4b2f;font-size:10px;line-height:1.65;margin-top:25px}
+    .back-link{display:inline-flex;margin-top:16px;color:var(--orange);font-weight:800;font-size:11px}
+    @media(max-width:700px){.management-hero{grid-template-columns:1fr;padding:45px 22px}.management-grid{grid-template-columns:1fr}.management-section{padding:40px 22px}}
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="Voltar ao sistema">
+      <span class="brand-symbol">T</span><span class="brand-copy"><strong>GRUPO <b>TELECEL</b></strong><small>INTELIGÊNCIA OPERACIONAL</small></span>
+    </a>
+    <a class="button button-quiet" href="index.html">← Voltar ao sistema</a>
+  </header>
+  <main id="conteudo">
+    <section class="management-hero">
+      <div>
+        <p class="kicker">APRESENTAÇÃO INSTITUCIONAL · OPERAÇÃO TIM</p>
+        <h1>Auditoria de vendas.<br><em>Mais controle, menos falhas.</em></h1>
+        <p>Uma plataforma para apoiar a conferência diária das vendas das lojas, identificar divergências entre sistemas e acompanhar pendências que podem comprometer o reconhecimento da venda pela TIM.</p>
+        <a class="button button-primary" href="index.html">Acessar sistema operacional ↗</a>
+      </div>
+      <aside class="management-card">
+        <p class="kicker">FLUXO INTEGRADO</p>
+        <strong>Datasys + Thalles + CBCF</strong>
+        <small>Relatórios de caixa e de pacotes cruzados pelo GSM, com conferência de IMEI, plano, status Green e fidelização.</small>
+      </aside>
+    </section>
+    <section class="management-section">
+      <p class="kicker">VISÃO GERAL</p>
+      <h2>O que a solução entrega</h2>
+      <div class="management-grid">
+        <article class="management-item"><b>Conferência entre sistemas</b><p>Identifica vendas presentes em apenas uma fonte e compara os dados das vendas encontradas nos dois relatórios.</p></article>
+        <article class="management-item"><b>Prevenção de perdas</b><p>Aponta divergências de GSM, IMEI, plano, ausência de baixa e falta de fidelização que precisam de correção.</p></article>
+        <article class="management-item"><b>Gestão diária</b><p>Organiza as ocorrências por loja e vendedor para facilitar o acompanhamento e a resolução.</p></article>
+      </div>
+    </section>
+    <section class="management-section">
+      <p class="kicker">PROCESSO DE AUDITORIA</p>
+      <h2>Três fontes, verificações complementares</h2>
+      <div class="management-grid">
+        <article class="management-item"><b>01 · Datasys</b><p>Confirma a venda lançada no caixa e os dados de loja, vendedor, GSM e produto.</p></article>
+        <article class="management-item"><b>02 · Thalles</b><p>Referência principal do GSM e da validação de plano, IMEI e conclusão do processo. Green indica processo concluído sem erro ou fraude.</p></article>
+        <article class="management-item"><b>03 · CBCF</b><p>Consulta manual da fidelização do plano e/ou aparelho. Uma venda Green não é considerada liberada sem a fidelização aplicável.</p></article>
+      </div>
+      <div class="management-note">Esta página é material de apresentação. A rotina operacional acontece na tela principal do sistema. Os percentuais só são calculados após a importação e a classificação dos relatórios; a versão atual ainda precisa de homologação dos layouts oficiais e de uma etapa de backend para persistência e acesso multiusuário.</div>
+      <a class="back-link" href="index.html">← Voltar para a auditoria diária</a>
+    </section>
+  </main>
+  <footer class="footer"><a class="brand footer-brand" href="index.html"><span class="brand-symbol">T</span><span class="brand-copy"><strong>GRUPO <b>TELECEL</b></strong><small>INTELIGÊNCIA OPERACIONAL</small></span></a><span>Auditoria de Vendas TIM · Visão para gestão</span></footer>
+</body>
+</html>
