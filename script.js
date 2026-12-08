@@ -302,24 +302,33 @@
   $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:""};["store","seller","status"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});renderRows();updateChart(filteredResults());});
 
 
+  const validViews = ["overview", "divergencias", "fontes", "conferencia"];
   function activateView(view) {
+    if (!validViews.includes(view)) return;
     document.querySelectorAll("[data-view-panel]").forEach(panel => {
-      const active = panel.dataset.viewPanel === view;
+      const active = panel.getAttribute("data-view-panel") === view;
       panel.hidden = !active;
       panel.classList.toggle("active", active);
     });
-    document.querySelectorAll("[data-view]").forEach(button => {
-      const active = button.dataset.view === view;
+    document.querySelectorAll("button[data-view]").forEach(button => {
+      const active = button.getAttribute("data-view") === view;
       button.classList.toggle("selected", active);
-      if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
     });
-    const panel = document.querySelector("[data-view-panel=" + String.fromCharCode(34) + view + String.fromCharCode(34) + "]");
-    if (panel) { panel.setAttribute("tabindex", "-1"); panel.focus({preventScroll:true}); }
   }
-  document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => activateView(button.dataset.view)));
-  const topMap = Object.fromEntries([["#vendas","overview"],["#ocorrencias","divergencias"],["#fontes","fontes"],["#processo","conferencia"]]);
-  document.querySelectorAll(".topnav a").forEach(link => link.addEventListener("click", event => { const view = topMap[link.getAttribute("href")]; if (view) { event.preventDefault(); activateView(view); } }));
-    const today = $("#today-label");
+  document.addEventListener("click", event => {
+    const button = event.target.closest("button[data-view]");
+    if (button) { event.preventDefault(); activateView(button.getAttribute("data-view")); return; }
+    const link = event.target.closest(".topnav a");
+    if (link) {
+      const map = {"#vendas":"overview","#ocorrencias":"divergencias","#fontes":"fontes","#processo":"conferencia"};
+      const view = map[link.getAttribute("href")];
+      if (view) { event.preventDefault(); activateView(view); }
+    }
+  });
+  activateView("overview");
+      const today = $("#today-label");
   if (today) today.textContent = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(new Date()).toLocaleUpperCase("pt-BR");
   updateDashboard();
 })();
