@@ -141,9 +141,9 @@
     if (!bot) return;
     bot.classList.toggle("mascot-working", working);
     bot.classList.toggle("mascot-sleep", !working);
-    bot.setAttribute("aria-label", working ? "Both está trabalhando na conferência" : "Both está descansando");
+    bot.setAttribute("aria-label", working ? "Both está trabalhando na conferência" : "Both está aguardando conexão com o navegador");
     const status = $("#bot-status");
-    if (status) status.textContent = message || (working ? "TRABALHANDO..." : "DESCANSANDO");
+    if (status) status.textContent = message || (working ? "TRABALHANDO..." : "AGUARDANDO NAVEGADOR");
   }
   function setMetric(id, value, note) {
     const node = $(id);
@@ -169,7 +169,7 @@
     if (row.errors.length) return { label: "Divergente", className: "error", released: false };
     if (row.cbcf === "no") return { label: "Não fidelizado", className: "error", released: false };
     if (!row.greenConfirmed) return { label: "Aguardando Green", className: "pending", released: false };
-    if (row.cbcfRequired && row.cbcf !== "yes") return { label: "Aguardando CBCF", className: "pending", released: false };
+    if (row.cbcfRequired && row.cbcf !== "yes") return { label: "Aguardando Both", className: "pending", released: false };
     return { label: "Liberada", className: "ok", released: true };
   }
   function renderRows() {
@@ -196,7 +196,7 @@
     setMetric("#metric-total", String(total), state.analyzed ? "Registros após exclusões" : "Aguardando relatórios");
     setMetric("#metric-release", percent(released) + "%", released + " vendas liberadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
-    setMetric("#metric-pending", String(pending), "Aguardando Green ou CBCF");
+    setMetric("#metric-pending", String(pending), "Aguardando Green ou consulta do Both");
     const heroRate = $("#hero-release-rate");
     if (heroRate) heroRate.innerHTML = percent(released) + "<small>%</small>";
     const heroBar = $("#hero-release-bar");
