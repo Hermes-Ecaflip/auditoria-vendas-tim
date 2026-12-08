@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ff5a1f">
+  <meta name="description" content="Demonstração do sistema de auditoria de vendas TIM do Grupo Telecel.">
+  <title>Auditoria de Vendas TIM | Grupo Telecel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Grupo Telecel — início">
+      <span class="brand-symbol" aria-hidden="true">T</span>
+      <span class="brand-copy"><strong>GRUPO <b>TELECEL</b></strong><small>INTELIGÊNCIA OPERACIONAL</small></span>
+    </a>
+    <nav class="topnav" aria-label="Navegação principal">
+      <a class="active" href="#visao-geral">Visão geral</a>
+      <a href="#vendas">Vendas</a>
+      <a href="#processo">Como funciona</a>
+    </nav>
+    <span class="preview-pill"><i></i> DEMONSTRAÇÃO</span>
+  </header>
+
+  <main id="conteudo">
+    <section class="hero" id="visao-geral">
+      <div class="hero-copy">
+        <p class="kicker"><span></span> OPERAÇÃO TIM · GRUPO TELECEL</p>
+        <h1>Controle de vendas.<br><em>Clareza em cada detalhe.</em></h1>
+        <p class="hero-lead">Uma visão centralizada para conferir vendas, identificar divergências e acompanhar pendências entre Datasys, Thalles e CBCF.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#vendas">Explorar painel <span aria-hidden="true">↗</span></a>
+          <a class="button button-quiet" href="https://github.com/Hermes-Ecaflip/auditoria-vendas-tim" target="_blank" rel="noreferrer">Conhecer o projeto <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="hero-footnote"><span class="pulse"></span> Interface demonstrativa · Dados fictícios</div>
+      </div>
+      <div class="hero-art" aria-label="Resumo visual de auditoria">
+        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+        <div class="art-card">
+          <div class="art-card-top"><span>RESUMO DA OPERAÇÃO</span><span class="live-tag">PREVIEW</span></div>
+          <div class="art-number">98,4<small>%</small></div>
+          <div class="art-caption">Índice de conformidade ilustrativo</div>
+          <div class="bar-track"><span></span></div>
+          <div class="art-divider"></div>
+          <div class="art-stats"><div><b>248</b><small>Vendas analisadas</small></div><div><b>32</b><small>Pontos de atenção</small></div></div>
+        </div>
+        <div class="floating-chip chip-top"><span class="chip-check">✓</span> Dados cruzados</div>
+        <div class="floating-chip chip-bottom"><span class="chip-alert">!</span> Pendências identificadas</div>
+        <div class="orange-disc"></div>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="Indicadores demonstrativos">
+      <article class="metric"><span class="metric-icon icon-orange">▤</span><div><small>VENDAS ANALISADAS</small><strong>248</strong><span>no período demonstrativo</span></div></article>
+      <article class="metric"><span class="metric-icon icon-green">✓</span><div><small>SEM DIVERGÊNCIAS</small><strong>196</strong><span>79% das vendas de exemplo</span></div></article>
+      <article class="metric"><span class="metric-icon icon-red">!</span><div><small>COM DIVERGÊNCIAS</small><strong>32</strong><span>exigem análise ou correção</span></div></article>
+      <article class="metric"><span class="metric-icon icon-amber">◷</span><div><small>AGUARDANDO CONFERÊNCIA</small><strong>20</strong><span>inclui validação do CBCF</span></div></article>
+    </section>
+
+    <section class="section-block" id="vendas">
+      <div class="section-heading">
+        <div><p class="kicker">ACOMPANHAMENTO OPERACIONAL</p><h2>Visão geral das vendas</h2><p>Exemplo de como as informações e ocorrências serão apresentadas à equipe.</p></div>
+        <div class="date-select">◷ <span>Últimos 7 dias</span>⌄</div>
+      </div>
+      <div class="dashboard">
+        <aside class="dash-sidebar">
+          <div class="dash-brand"><span class="mini-mark">T</span><span>TELECEL<small>AUDITORIA TIM</small></span></div>
+          <p class="side-label">MENU PRINCIPAL</p>
+          <a class="side-link selected" href="#vendas"><span>▦</span> Visão geral</a>
+          <a class="side-link" href="#ocorrencias"><span>◈</span> Divergências <b>32</b></a>
+          <a class="side-link" href="#fontes"><span>⇄</span> Fontes de dados</a>
+          <a class="side-link" href="#processo"><span>✓</span> Conferência</a>
+          <div class="side-bottom"><span class="avatar">BT</span><span><b>Equipe Telecel</b><small>Perfil demonstrativo</small></span></div>
+        </aside>
+        <div class="dash-main">
+          <div class="dash-welcome"><div><span>TERÇA-FEIRA, 08 DE DEZEMBRO</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><button class="outline-button" id="export">↓ Exportar exemplo</button></div>
+          <div class="dash-kpis">
+            <article><small>Total de vendas</small><b>248</b><span class="neutral">● período selecionado</span></article>
+            <article><small>Conferidas</small><b class="green-text">196</b><span class="positive">↑ sem divergências</span></article>
+            <article><small>Divergentes</small><b class="red-text">32</b><span class="negative">! requerem atenção</span></article>
+            <article><small>Pendentes</small><b class="amber-text">20</b><span class="neutral">◷ em acompanhamento</span></article>
+          </div>
+          <div class="dash-lower">
+            <section class="inner-panel" id="ocorrencias">
+              <div class="inner-heading"><div><h4>Pontos de atenção</h4><p>Ocorrências encontradas na demonstração</p></div><span class="count-tag">32 itens</span></div>
+              <div class="issue"><span class="issue-symbol red">!</span><span><b>GSM divergente</b><small>Número diferente entre Datasys e Thalles</small></span><strong>12</strong></div>
+              <div class="issue"><span class="issue-symbol red">↗</span><span><b>Venda não localizada no Thalles</b><small>Registro presente no Datasys</small></span><strong>8</strong></div>
+              <div class="issue"><span class="issue-symbol amber">＋</span><span><b>Sem baixa no Datasys</b><small>Venda localizada no Thalles</small></span><strong>5</strong></div>
+              <div class="issue"><span class="issue-symbol amber">⌁</span><span><b>Fidelização não confirmada</b><small>Consulta manual necessária no CBCF</small></span><strong>7</strong></div>
+            </section>
+            <section class="inner-panel" id="fontes">
+              <div class="inner-heading"><div><h4>Fontes de conferência</h4><p>Origem das informações</p></div></div>
+              <div class="source"><span class="file-icon excel">XLS</span><span><b>Datasys</b><small>Vendas e registros de caixa</small></span><em>Excel</em></div>
+              <div class="source"><span class="file-icon csv">CSV</span><span><b>Thalles</b><small>Pacotes, GSM e contratos</small></span><em>CSV</em></div>
+              <div class="source"><span class="file-icon web">WEB</span><span><b>CBCF</b><small>Consulta de fidelização</small></span><em class="manual">Manual</em></div>
+              <div class="source-note">Troca de chip e chip pré-pago não entram na auditoria.</div>
+            </section>
+          </div>
+          <section class="inner-panel sample-table">
+            <div class="inner-heading"><div><h4>Exemplo de conferência</h4><p>Visualização ilustrativa de vendas e seus resultados</p></div><span class="sample-label">DADOS FICTÍCIOS</span></div>
+            <div class="table-wrap"><table><thead><tr><th>CLIENTE / GSM</th><th>LOJA / VENDEDOR</th><th>VALIDAÇÃO</th><th>CBCF</th><th>RESULTADO</th></tr></thead><tbody>
+              <tr><td><b>Mariana Costa</b><small>61 99364-4768</small></td><td>Planaltina<small>Roberta Lima</small></td><td><span class="status bad">GSM divergente</span></td><td><span class="status wait">Não consultado</span></td><td><span class="tag danger">Divergente</span></td></tr>
+              <tr><td><b>João Pedro</b><small>61 99876-5432</small></td><td>JK Shopping<small>Lucas Martins</small></td><td><span class="status good">Green · dados conferidos</span></td><td><span class="status wait">Aguardando</span></td><td><span class="tag warning">Pendente</span></td></tr>
+              <tr><td><b>Ana Clara</b><small>61 99123-4567</small></td><td>Corumbá<small>Camila Souza</small></td><td><span class="status bad">IMEI divergente</span></td><td><span class="status good">Aparelho fidelizado</span></td><td><span class="tag danger">Divergente</span></td></tr>
+            </tbody></table></div>
+          </section>
+        </div>
+      </div>
+      <p class="disclaimer">Esta tela é uma prévia de apresentação. Os indicadores, lojas, vendedores e vendas são fictícios e não representam dados reais da operação.</p>
+    </section>
+
+    <section class="process-section" id="processo">
+      <div class="section-heading centered"><div><p class="kicker">LÓGICA DA AUDITORIA</p><h2>Três fontes. Uma visão integrada.</h2><p>Cada etapa tem uma responsabilidade específica na conferência.</p></div></div>
+      <div class="process-grid">
+        <article class="process-card"><span class="process-number">01</span><div class="process-icon">▤</div><h3>Datasys</h3><p>Confirma se a venda foi registrada no caixa, com vendedor, loja e dados do produto.</p><small>RELATÓRIO EXCEL</small></article>
+        <article class="process-card featured"><span class="process-number">02</span><div class="process-icon">⇄</div><h3>Thalles</h3><p>Referência para o GSM e conferência de plano, IMEI e situação do processo.</p><small>RELATÓRIO CSV</small></article>
+        <article class="process-card"><span class="process-number">03</span><div class="process-icon">✓</div><h3>CBCF</h3><p>Verifica se plano e/ou aparelho estão efetivamente fidelizados.</p><small>CONSULTA MANUAL</small></article>
+      </div>
+      <div class="rule-strip"><b>Regras centrais</b><span>GSM deve corresponder</span><span>IMEI quando houver aparelho</span><span>Plano quando contratado</span><span>Green não substitui fidelização</span></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a class="brand footer-brand" href="#"><span class="brand-symbol">T</span><span class="brand-copy"><strong>GRUPO <b>TELECEL</b></strong><small>INTELIGÊNCIA OPERACIONAL</small></span></a>
+    <span>Auditoria de Vendas TIM · Front-end demonstrativo</span>
+    <a href="https://github.com/Hermes-Ecaflip/auditoria-vendas-tim" target="_blank" rel="noreferrer">Repositório GitHub ↗</a>
+  </footer>
+  <script src="script.js"></script>
+</body>
+</html>
