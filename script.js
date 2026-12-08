@@ -233,7 +233,7 @@
     const button = $("#analyze-files");
     button.disabled = true;
     button.textContent = "Lendo relatórios...";
-    $("#import-status").textContent = "O robô está trabalhando: lendo e cruzando os arquivos.";
+    $("#import-status").textContent = "Both está conferindo os relatórios...";
     updateMascot(true, "ANALISANDO...");
     try {
       const [datasysMatrix, thallesMatrix] = await Promise.all([readFile(state.datasysFile), readFile(state.thallesFile)]);
@@ -282,5 +282,7 @@
     }), { rootMargin: "-25% 0px -65% 0px" });
     sections.forEach(section => observer.observe(section));
   }
+  const today = $("#today-label");
+  if (today) today.textContent = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(new Date()).toLocaleUpperCase("pt-BR");
   updateDashboard();
 })();
