@@ -19,41 +19,15 @@
       <span class="brand-copy"><strong>GRUPO <b>TELECEL</b></strong><small>INTELIGÊNCIA OPERACIONAL</small></span>
     </a>
     <nav class="topnav" aria-label="Navegação principal">
-      <a class="active" href="#visao-geral">Visão geral</a>
-      <a href="#vendas">Vendas</a>
-      <a href="#processo">Como funciona</a>
+      <a class="active" href="#vendas">Visão geral</a>
+      <a href="#ocorrencias">Divergências</a>
+      <a href="#fontes">Fontes</a>
+      <a href="#processo">Conferência</a>
     </nav>
-    <span class="preview-pill"><i></i> DEMONSTRAÇÃO</span>
+    <span class="workspace-label"><i></i> AMBIENTE OPERACIONAL</span>
   </header>
 
   <main id="conteudo">
-    <section class="hero" id="visao-geral">
-      <div class="hero-copy">
-        <p class="kicker"><span></span> OPERAÇÃO TIM · GRUPO TELECEL</p>
-        <h1>Controle de vendas.<br><em>Clareza em cada detalhe.</em></h1>
-        <p class="hero-lead">Uma visão centralizada para conferir vendas, identificar divergências e acompanhar pendências entre Datasys, Thalles e CBCF.</p>
-        <div class="hero-actions">
-          <a class="button button-primary" href="#vendas">Explorar painel <span aria-hidden="true">↗</span></a>
-          <a class="button button-quiet" href="https://github.com/Hermes-Ecaflip/auditoria-vendas-tim" target="_blank" rel="noreferrer">Conhecer o projeto <span aria-hidden="true">↗</span></a>
-        </div>
-        <div class="hero-footnote"><span class="pulse"></span> Importação local · Arquivos não enviados ao servidor</div>
-      </div>
-      <div class="hero-art" aria-label="Resumo visual de auditoria">
-        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
-        <div class="art-card">
-          <div class="art-card-top"><span>RESUMO DA OPERAÇÃO</span><span class="live-tag">PREVIEW</span></div>
-          <div class="art-number" id="hero-release-rate">0<small>%</small></div>
-          <div class="art-caption">Percentual de vendas liberadas</div>
-          <div class="bar-track"><span id="hero-release-bar"></span></div>
-          <div class="art-divider"></div>
-          <div class="art-stats"><div><b id="hero-total">0</b><small>Vendas analisadas</small></div><div><b id="hero-errors">0%</b><small>Percentual de erros</small></div></div>
-        </div>
-        <div class="floating-chip chip-top"><span class="chip-check">✓</span> Dados cruzados</div>
-        <div class="floating-chip chip-bottom"><span class="chip-alert">!</span> Pendências identificadas</div>
-        <div class="orange-disc"></div>
-      </div>
-    </section>
-
     <section class="metrics" aria-label="Indicadores calculados da auditoria" id="indicadores">
       <article class="metric"><span class="metric-icon icon-orange">▤</span><div><small>VENDAS ANALISADAS</small><strong id="metric-total">0</strong><span id="metric-total-note">Aguardando relatórios</span></div></article>
       <article class="metric"><span class="metric-icon icon-green">✓</span><div><small>VENDAS LIBERADAS</small><strong id="metric-release">0%</strong><span id="metric-release-note">Após validação e CBCF</span></div></article>
@@ -63,7 +37,7 @@
 
     <section class="section-block" id="vendas">
       <div class="section-heading">
-        <div><p class="kicker">ACOMPANHAMENTO OPERACIONAL</p><h2>Visão geral das vendas</h2><p>Exemplo de como as informações e ocorrências serão apresentadas à equipe.</p></div>
+        <div><p class="kicker">CONTROLE DIÁRIO</p><h2>Auditoria de vendas</h2><p>Importe os relatórios e acompanhe a conferência diária das lojas.</p></div>
         <div class="date-select">◷ <span>Últimos 7 dias</span>⌄</div>
       </div>
       <section class="import-workspace" aria-labelledby="import-title">
@@ -83,12 +57,12 @@
           <a class="side-link" href="#ocorrencias"><span>◈</span> Divergências <b>32</b></a>
           <a class="side-link" href="#fontes"><span>⇄</span> Fontes de dados</a>
           <a class="side-link" href="#processo"><span>✓</span> Conferência</a>
-          <div class="side-bottom"><span class="avatar">BT</span><span><b>Equipe Telecel</b><small>Perfil demonstrativo</small></span></div>
+          <div class="side-bottom"><span class="avatar">TC</span><span><b>Auditoria diária</b><small>Grupo Telecel</small></span></div>
         </aside>
         <div class="dash-main">
-          <div class="dash-welcome"><div><span>TERÇA-FEIRA, 08 DE DEZEMBRO</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><button class="outline-button" id="export">↓ Exportar auditoria</button></div>
+          <div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><button class="outline-button" id="export">↓ Exportar auditoria</button></div>
           <div class="dash-kpis">
-            <article><small>Total de vendas</small><b>248</b><span class="neutral">● período selecionado</span></article>
+            <article><small>Total de vendas</small><b>0</b><span class="neutral">Aguardando relatórios</span></article>
             <article><small>Liberação</small><b class="green-text">0%</b><span class="positive">0 vendas liberadas</span></article>
             <article><small>Percentual de erros</small><b class="red-text">0%</b><span class="negative">0 vendas com erro</span></article>
             <article><small>Pendentes</small><b class="amber-text">0%</b><span class="neutral">0 aguardando conferência</span></article>
@@ -115,21 +89,10 @@
       <p class="disclaimer">Após importar os relatórios, os resultados exibidos são calculados a partir dos arquivos selecionados. O processamento ocorre localmente no navegador; nenhum arquivo é enviado ao servidor.</p>
     </section>
 
-    <section class="process-section" id="processo">
-      <div class="section-heading centered"><div><p class="kicker">LÓGICA DA AUDITORIA</p><h2>Três fontes. Uma visão integrada.</h2><p>Cada etapa tem uma responsabilidade específica na conferência.</p></div></div>
-      <div class="process-grid">
-        <article class="process-card"><span class="process-number">01</span><div class="process-icon">▤</div><h3>Datasys</h3><p>Confirma se a venda foi registrada no caixa, com vendedor, loja e dados do produto.</p><small>RELATÓRIO EXCEL</small></article>
-        <article class="process-card featured"><span class="process-number">02</span><div class="process-icon">⇄</div><h3>Thalles</h3><p>Referência para o GSM e conferência de plano, IMEI e situação do processo.</p><small>RELATÓRIO CSV</small></article>
-        <article class="process-card"><span class="process-number">03</span><div class="process-icon">✓</div><h3>CBCF</h3><p>Verifica se plano e/ou aparelho estão efetivamente fidelizados.</p><small>CONSULTA MANUAL</small></article>
-      </div>
-      <div class="rule-strip"><b>Regras centrais</b><span>GSM deve corresponder</span><span>IMEI quando houver aparelho</span><span>Plano quando contratado</span><span>Green não substitui fidelização</span></div>
-    </section>
-  </main>
-
   <footer class="footer">
     <a class="brand footer-brand" href="#"><span class="brand-symbol">T</span><span class="brand-copy"><strong>GRUPO <b>TELECEL</b></strong><small>INTELIGÊNCIA OPERACIONAL</small></span></a>
-    <span>Auditoria de Vendas TIM · Front-end demonstrativo</span>
-    <a href="https://github.com/Hermes-Ecaflip/auditoria-vendas-tim" target="_blank" rel="noreferrer">Repositório GitHub ↗</a>
+    <span>Auditoria de Vendas TIM · Grupo Telecel</span>
+    <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="script.js"></script>
