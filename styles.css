@@ -151,3 +151,19 @@ html,body{max-width:100%;overflow-x:hidden}
   .donut-chart{width:90px;height:90px;min-width:90px;flex-basis:90px}
   .export-actions{grid-template-columns:1fr 1fr}
 }
+
+/* Menu lateral controla telas internas, não âncoras de rolagem */
+.side-link{width:100%;border:0;background:transparent;text-align:left;font-family:var(--font);cursor:pointer}
+.side-link:focus-visible,.mobile-view-nav button:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.view-panel[hidden]{display:none!important}
+.view-panel{min-width:0;animation:view-enter .18s ease-out}
+@keyframes view-enter{from{opacity:.5;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.mobile-view-nav{display:none}
+@media(max-width:650px){
+ .dashboard{grid-template-columns:minmax(0,1fr)}
+ .mobile-view-nav{display:flex;gap:6px;overflow-x:auto;padding:0 0 12px;margin:0 0 14px;border-bottom:1px solid #eef0f3;scrollbar-width:none}
+ .mobile-view-nav::-webkit-scrollbar{display:none}
+ .mobile-view-nav button{flex:0 0 auto;border:1px solid #e8eaee;background:#fff;color:#68717d;border-radius:8px;padding:9px 11px;font:700 9px var(--font);white-space:nowrap}
+ .mobile-view-nav button.selected{background:#fff1eb;border-color:#ffd5c4;color:var(--orange)}
+ .dash-main{min-width:0}
+}
