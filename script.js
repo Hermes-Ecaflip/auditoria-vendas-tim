@@ -189,7 +189,7 @@
   }
   function renderIssues() {
     const counts = new Map();
-    state.results.forEach(row => row.errors.forEach(error => counts.set(error, (counts.get(error) || 0) + 1)));
+    state.results.forEach(row => { if (!row.provisional) row.errors.forEach(error => counts.set(error, (counts.get(error) || 0) + 1)); });
     const container = $("#issue-list");
     const entries = [...counts.entries()].sort((a,b) => b[1]-a[1]);
     $("#issue-count").textContent = state.results.reduce((sum,row)=>sum+row.errors.length,0) + " ocorrências";
