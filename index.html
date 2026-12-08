@@ -42,11 +42,11 @@
         <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
         <div class="art-card">
           <div class="art-card-top"><span>RESUMO DA OPERAÇÃO</span><span class="live-tag">PREVIEW</span></div>
-          <div class="art-number">98,4<small>%</small></div>
-          <div class="art-caption">Índice de conformidade ilustrativo</div>
-          <div class="bar-track"><span></span></div>
+          <div class="art-number" id="hero-release-rate">0<small>%</small></div>
+          <div class="art-caption">Percentual de vendas liberadas</div>
+          <div class="bar-track"><span id="hero-release-bar"></span></div>
           <div class="art-divider"></div>
-          <div class="art-stats"><div><b>248</b><small>Vendas analisadas</small></div><div><b>32</b><small>Pontos de atenção</small></div></div>
+          <div class="art-stats"><div><b id="hero-total">0</b><small>Vendas analisadas</small></div><div><b id="hero-errors">0%</b><small>Percentual de erros</small></div></div>
         </div>
         <div class="floating-chip chip-top"><span class="chip-check">✓</span> Dados cruzados</div>
         <div class="floating-chip chip-bottom"><span class="chip-alert">!</span> Pendências identificadas</div>
@@ -86,12 +86,12 @@
           <div class="side-bottom"><span class="avatar">BT</span><span><b>Equipe Telecel</b><small>Perfil demonstrativo</small></span></div>
         </aside>
         <div class="dash-main">
-          <div class="dash-welcome"><div><span>TERÇA-FEIRA, 08 DE DEZEMBRO</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><button class="outline-button" id="export">↓ Exportar exemplo</button></div>
+          <div class="dash-welcome"><div><span>TERÇA-FEIRA, 08 DE DEZEMBRO</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><button class="outline-button" id="export">↓ Exportar auditoria</button></div>
           <div class="dash-kpis">
             <article><small>Total de vendas</small><b>248</b><span class="neutral">● período selecionado</span></article>
-            <article><small>Conferidas</small><b class="green-text">196</b><span class="positive">↑ sem divergências</span></article>
-            <article><small>Divergentes</small><b class="red-text">32</b><span class="negative">! requerem atenção</span></article>
-            <article><small>Pendentes</small><b class="amber-text">20</b><span class="neutral">◷ em acompanhamento</span></article>
+            <article><small>Liberação</small><b class="green-text">0%</b><span class="positive">0 vendas liberadas</span></article>
+            <article><small>Percentual de erros</small><b class="red-text">0%</b><span class="negative">0 vendas com erro</span></article>
+            <article><small>Pendentes</small><b class="amber-text">0%</b><span class="neutral">0 aguardando conferência</span></article>
           </div>
           <div class="dash-lower">
             <section class="inner-panel" id="ocorrencias">
