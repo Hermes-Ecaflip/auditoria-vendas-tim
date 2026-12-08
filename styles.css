@@ -413,3 +413,13 @@ html.theme-animating body *::after{
  .topbar>.brand .brand-logo{width:118px!important;height:88px!important;flex-basis:118px}
  .footer-brand .brand-logo{width:94px!important;height:70px!important;flex-basis:94px}
 }
+
+/* Refinamento do cabeçalho para acomodar a marca sem cortes */
+.topbar{height:92px!important;padding-top:6px;padding-bottom:6px}
+.topbar>.brand{min-width:124px!important;min-height:80px!important}
+.topbar>.brand .brand-logo{width:124px!important;height:92px!important;flex-basis:124px!important;object-fit:contain!important}
+@media(max-width:650px){
+ .topbar{height:82px!important;padding-top:5px;padding-bottom:5px}
+ .topbar>.brand{min-width:108px!important;min-height:70px!important}
+ .topbar>.brand .brand-logo{width:108px!important;height:80px!important;flex-basis:108px!important}
+}
