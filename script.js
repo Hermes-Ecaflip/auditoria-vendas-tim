@@ -148,22 +148,27 @@
     });
 
     const usedThalles = new Set();
+    const processedGroups = new Set();
     const results = [];
 
     datasys.forEach((sale, index) => {
       const transactionCandidates = sale.transactionKey ? (byTransaction.get(sale.transactionKey) || []) : [];
+      const isGroup = Boolean(sale.transactionKey &&
+        (datasysTransactionCount.get(sale.transactionKey) > 1 || transactionCandidates.length > 1));
+      if (isGroup && processedGroups.has(sale.transactionKey)) return;
+
       let matched = null;
       let matchType = "Sem identificador transacional comum — pendente de vínculo";
+      const groupDatasys = isGroup
+        ? datasys.filter(item => item.transactionKey === sale.transactionKey)
+        : [sale];
 
-      if (sale.transactionKey && datasysTransactionCount.get(sale.transactionKey) === 1 && transactionCandidates.length === 1) {
+      if (sale.transactionKey && !isGroup && datasysTransactionCount.get(sale.transactionKey) === 1 && transactionCandidates.length === 1) {
         matched = transactionCandidates[0];
         matchType = "Protocolo/Siebel único — validação de operação e campos pendente";
-      } else if (sale.transactionKey && (datasysTransactionCount.get(sale.transactionKey) > 1 || transactionCandidates.length > 1)) {
-        // O protocolo representa um grupo: não duplicar a operação do Thalles
-        // como outra venda. Os registros de ambos os lados ficam representados
-        // pelo grupo, sem afirmar correspondência individual entre os itens.
+      } else if (isGroup) {
+        processedGroups.add(sale.transactionKey);
         transactionCandidates.forEach(item => usedThalles.add(item.index));
-        const groupDatasys = datasys.filter(item => item.transactionKey === sale.transactionKey);
         const serialEvidence = groupDatasys.filter(item => {
           const serial = normalize(item.imei);
           return serial && transactionCandidates.some(candidate =>
@@ -174,31 +179,42 @@
         const gsmEvidence = groupDatasys.filter(item =>
           item.gsmKey && transactionCandidates.some(candidate => candidate.row.gsmKey === item.gsmKey)
         ).length;
-        matchType = "Grupo de protocolo — " +
+        const itemTypes = [...new Set(groupDatasys.map(item => normalize(item.modality || item.operation)).filter(Boolean))];
+        matchType = "Grupo de protocolo (" + groupDatasys.length + " itens; " + itemTypes.length +
+          " descrições de operação) — " +
           (serialEvidence ? serialEvidence + " item(ns) com serial coincidente; " : "sem serial coincidente; ") +
-          gsmEvidence + " linha(s) com GSM coincidente — validação dos itens pendente";
+          gsmEvidence + " linha(s) com GSM coincidente — validação pendente";
       } else if (sale.transactionKey && transactionCandidates.length === 0) {
         matchType = "Protocolo/Siebel sem correspondência no Thalles";
       }
 
-      const other = matched ? matched.row : null;
+      const other = matched ? matched.row : (isGroup && transactionCandidates.length === 1 ? transactionCandidates[0].row : null);
       if (matched) usedThalles.add(matched.index);
+      const displaySale = isGroup
+        ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
+        : sale;
+      const groupNeedsCbcf = isGroup
+        ? groupDatasys.some(item => item.imeiKey || item.planKey)
+        : Boolean(sale.imeiKey || sale.planKey);
 
       results.push({
         id: "d" + index,
         provisional: true,
-        gsm: sale.gsm || "Não informado",
-        customer: sale.customer || (other && other.customer) || "Cliente não identificado",
-        seller: sale.seller || (other && other.seller) || "Não identificado",
-        store: sale.store || (other && other.store) || "Não identificada",
-        imei: sale.imei,
-        plan: sale.plan,
+        gsm: displaySale.gsm || "Não informado",
+        customer: displaySale.customer || (other && other.customer) || "Cliente não identificado",
+        seller: displaySale.seller || (other && other.seller) || "Não identificado",
+        store: displaySale.store || (other && other.store) || "Não identificada",
+        imei: groupDatasys.map(item => item.imei).find(Boolean) || "",
+        plan: groupDatasys.map(item => item.plan).find(Boolean) || (other && other.plan) || "",
         other,
         errors: [],
         matchType,
-        cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
-        greenConfirmed: Boolean(other && normalize(other.status).includes("green")),
-        cbcf: sale.imeiKey || sale.planKey ? "pending" : "na",
+        groupItemCount: groupDatasys.length,
+        groupTransaction: isGroup ? sale.transactionKey : "",
+        cbcfRequired: groupNeedsCbcf,
+        greenConfirmed: Boolean((other && normalize(other.status).includes("green")) ||
+          (isGroup && transactionCandidates.some(item => normalize(item.row.status).includes("green")))),
+        cbcf: groupNeedsCbcf ? "pending" : "na",
         source: "Datasys"
       });
     });
