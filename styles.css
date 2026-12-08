@@ -236,3 +236,85 @@ html,body{max-width:100%;overflow-x:hidden}
     color:var(--orange)!important;
   }
 }
+
+/* Rodapé compacto e alternância de tema */
+.footer{padding:12px max(6vw,24px);min-height:54px;gap:10px}
+.footer-brand .brand-symbol{width:26px;height:26px;font-size:16px}
+.footer-brand .brand-copy strong{font-size:9px}
+.footer-brand .brand-copy small{font-size:5px}
+.footer>span,.footer>a:last-child{font-size:7px}
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;border:1px solid #e7e9ed;border-radius:8px;background:#fff;color:#515966;font:700 9px var(--font);cursor:pointer;white-space:nowrap;transition:background .18s,border-color .18s,color .18s}
+.theme-toggle:hover{border-color:var(--orange);color:var(--orange)}
+.theme-toggle-icon{font-size:15px;line-height:1}
+:root[data-theme="dark"] body{background:#171a21;color:#edf0f5}
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .metric,
+:root[data-theme="dark"] .import-workspace,
+:root[data-theme="dark"] .dashboard,
+:root[data-theme="dark"] .inner-panel,
+:root[data-theme="dark"] .process-card,
+:root[data-theme="dark"] .art-card,
+:root[data-theme="dark"] .floating-chip,
+:root[data-theme="dark"] .date-select,
+:root[data-theme="dark"] .outline-button,
+:root[data-theme="dark"] .upload-card{background:#222630!important;color:#edf0f5!important;border-color:#353b48!important}
+:root[data-theme="dark"] .section-block,
+:root[data-theme="dark"] .process-section{background:#191d25!important}
+:root[data-theme="dark"] .dash-main{background:#20242d}
+:root[data-theme="dark"] .section-heading h2,
+:root[data-theme="dark"] .dash-welcome h3,
+:root[data-theme="dark"] .inner-heading h4,
+:root[data-theme="dark"] .dash-kpis b,
+:root[data-theme="dark"] .metric strong,
+:root[data-theme="dark"] .brand-copy strong,
+:root[data-theme="dark"] .upload-copy b,
+:root[data-theme="dark"] .source b,
+:root[data-theme="dark"] .issue b{color:#f1f3f7}
+:root[data-theme="dark"] .brand-copy small,
+:root[data-theme="dark"] .metric small,
+:root[data-theme="dark"] .metric div span,
+:root[data-theme="dark"] .section-heading p:not(.kicker),
+:root[data-theme="dark"] .dash-welcome p,
+:root[data-theme="dark"] .inner-heading p,
+:root[data-theme="dark"] .source small,
+:root[data-theme="dark"] .disclaimer,
+:root[data-theme="dark"] .footer>span,
+:root[data-theme="dark"] .footer>a:last-child,
+:root[data-theme="dark"] .filter-count,
+:root[data-theme="dark"] .upload-copy small{color:#aab2c0}
+:root[data-theme="dark"] .filter-controls select,
+:root[data-theme="dark"] .theme-toggle{background:#292f3a!important;color:#edf0f5!important;border-color:#414957!important}
+:root[data-theme="dark"] .filter-controls label{color:#c2c9d4}
+:root[data-theme="dark"] th,
+:root[data-theme="dark"] .count-tag,
+:root[data-theme="dark"] .sample-label,
+:root[data-theme="dark"] .source-note,
+:root[data-theme="dark"] .mapping-hint{background:#292f3a!important;color:#b8c0cc!important}
+:root[data-theme="dark"] td,
+:root[data-theme="dark"] .source,
+:root[data-theme="dark"] .issue,
+:root[data-theme="dark"] .inner-heading,
+:root[data-theme="dark"] .filter-controls{border-color:#353b48!important}
+:root[data-theme="dark"] .footer{background:#171a21;border-color:#303642}
+:root[data-theme="dark"] .footer-brand .brand-copy strong{color:#f1f3f7}
+:root[data-theme="dark"] .side-link{color:#c2c9d4}
+:root[data-theme="dark"] .mobile-view-nav button{background:#252b35!important;color:#c6ced9!important;border-color:#414957!important}
+:root[data-theme="dark"] .mobile-view-nav button.selected{background:#3b2a25!important;color:#ff9b76!important;border-color:#75442f!important}
+:root[data-theme="dark"] .upload-card{background:#252b35!important}
+:root[data-theme="dark"] .footer .brand-symbol{color:#fff}
+@media(max-width:650px){
+ .footer{padding:10px 14px;min-height:0;gap:8px;flex-wrap:nowrap}
+ .footer-brand{gap:6px}
+ .footer>span{order:initial;width:auto;font-size:6px;text-align:center;flex:1}
+ .footer>a:last-child{font-size:6px;white-space:nowrap}
+ .footer-brand .brand-symbol{width:23px;height:23px;flex-basis:23px}
+ .footer-brand .brand-copy strong{font-size:8px}
+ .footer-brand .brand-copy small{font-size:4px;letter-spacing:.1em}
+ .theme-toggle{min-height:30px;padding:0 8px;gap:4px;font-size:8px}
+ .workspace-label{margin-left:auto}
+}
+@media(max-width:380px){
+ .footer>span{display:none}
+ .theme-toggle-label{display:none}
+ .theme-toggle{width:30px;padding:0}
+}
