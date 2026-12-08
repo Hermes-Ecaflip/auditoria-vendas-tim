@@ -180,8 +180,23 @@
           item.gsmKey && transactionCandidates.some(candidate => candidate.row.gsmKey === item.gsmKey)
         ).length;
         const itemTypes = [...new Set(groupDatasys.map(item => normalize(item.modality || item.operation)).filter(Boolean))];
-        matchType = "Grupo de protocolo (" + groupDatasys.length + " itens; " + itemTypes.length +
-          " descrições de operação) — " +
+        const itemClasses = groupDatasys.reduce((acc, item) => {
+          const stock = normalize(item.raw["Grupo Estoque"] || "");
+          const type = normalize(item.raw["Tipo Produto"] || "");
+          const label = normalize(item.modality || item.operation);
+          let key = "outros";
+          if (stock.includes("chip") || type === "ch") key = "chip";
+          else if (stock.includes("aparelho") || type === "ap") key = "aparelho";
+          else if (stock.includes("acessorio") || type === "ac") key = "acessorio";
+          else if (stock.includes("servico") || type === "sv") key = "servico";
+          else if (stock.includes("seguro") || stock.includes("garantia") || type === "se") key = "seguro/garantia";
+          else if (label.includes("fibra") || label.includes("ultrafibra")) key = "fibra";
+          acc[key] = (acc[key] || 0) + 1;
+          return acc;
+        }, {});
+        const itemSummary = Object.entries(itemClasses).map(([key, count]) => count + " " + key).join(", ");
+        matchType = "Grupo de protocolo (" + groupDatasys.length + " linhas: " + itemSummary + "; " + itemTypes.length +
+          " modalidades) — " +
           (serialEvidence ? serialEvidence + " item(ns) com serial coincidente; " : "sem serial coincidente; ") +
           gsmEvidence + " linha(s) com GSM coincidente — validação pendente";
       } else if (sale.transactionKey && transactionCandidates.length === 0) {
