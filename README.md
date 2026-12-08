@@ -25,7 +25,7 @@ O **Auditoria de Vendas TIM** é um projeto independente criado para apoiar a ro
 
 A proposta é reunir em uma única interface as informações necessárias para identificar vendas ausentes, inconsistências cadastrais, divergências de produto e pendências de contrato ou fidelização. O objetivo é reduzir conferências manuais repetitivas e facilitar o acompanhamento por loja e vendedor.
 
-> **Estado atual:** este repositório contém a primeira versão do front-end. Os indicadores, nomes e registros apresentados na demonstração são fictícios e servem exclusivamente para apresentar a interface. Não há integração operacional com os sistemas da TIM nesta etapa.
+> **Estado atual:** front-end com importação local de arquivos e cruzamento inicial no navegador. Os arquivos selecionados não são enviados a um servidor. A página pública não armazena os relatórios e não possui backend, login ou banco de dados. Os resultados dependem dos cabeçalhos identificados automaticamente e precisam ser validados com os relatórios oficiais antes de qualquer uso operacional.
 
 ## Demonstração
 
@@ -87,6 +87,27 @@ A primeira versão utiliza tecnologias web nativas:
 - GitHub Pages para publicação da demonstração.
 
 A estrutura foi pensada para evoluir com a integração de uma API e uma camada de persistência, sem misturar a apresentação visual com as regras de auditoria.
+
+## Como testar a importação
+
+1. Abra a [demonstração pública](https://hermes-ecaflip.github.io/auditoria-vendas-tim/).
+2. Selecione o relatório completo do Datasys em formato `.xls` ou `.xlsx`.
+3. Selecione o relatório completo do Thalles em formato `.csv`.
+4. Clique em **Conferir vendas**.
+5. Revise as divergências e selecione o resultado da consulta CBCF em cada venda que tenha plano ou aparelho.
+6. Acompanhe os indicadores de erros, liberação e pendências. É possível exportar o resultado apresentado em CSV.
+
+### Critérios do indicador de liberação
+
+- A venda precisa ser localizada no cruzamento dos relatórios.
+- GSM, IMEI (quando houver aparelho) e plano (quando houver contratação) precisam corresponder.
+- O status **Green** deve estar confirmado no Thalles.
+- Quando houver plano ou aparelho, o CBCF precisa ser marcado manualmente como **Fidelizado**.
+- Uma consulta CBCF marcada como **Não fidelizado** conta como erro; uma consulta pendente não é liberada.
+
+**Limite importante do cruzamento:** o sistema usa GSM como chave principal. Quando o GSM diverge, tenta reconhecer a mesma venda pelo IMEI. Se não houver IMEI nem outro identificador comum, não é possível afirmar com segurança que dois registros com números diferentes pertencem à mesma venda; nesses casos, eles aparecem como ausentes no relatório oposto. Os nomes das colunas são identificados automaticamente e ainda precisam ser validados para os layouts oficiais.
+
+**Percentuais:** erro = registros com divergência ou não fidelizados ÷ total de registros auditados. Liberação = registros aprovados ÷ total de registros auditados. Pendências ficam fora das vendas liberadas. Como os dados são processados apenas no navegador, atualizar ou fechar a página limpa a sessão e exige importar os arquivos novamente.
 
 ## Executar localmente
 
