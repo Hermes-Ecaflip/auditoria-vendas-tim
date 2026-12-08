@@ -141,9 +141,9 @@
     if (!bot) return;
     bot.classList.toggle("mascot-working", working);
     bot.classList.toggle("mascot-sleep", !working);
-    bot.setAttribute("aria-label", working ? "Robô Telecel trabalhando na conferência" : "Robô Telecel dormindo enquanto aguarda a consulta");
+    bot.setAttribute("aria-label", working ? "Both está trabalhando na conferência" : "Both está descansando");
     const status = $("#bot-status");
-    if (status) status.textContent = message || (working ? "ANALISANDO..." : "EM ESPERA");
+    if (status) status.textContent = message || (working ? "TRABALHANDO..." : "DESCANSANDO");
   }
   function setMetric(id, value, note) {
     const node = $(id);
@@ -226,7 +226,7 @@
     if (stateLabel) stateLabel.textContent = state.analyzed ? "DADOS IMPORTADOS" : "AGUARDANDO ARQUIVOS";
     const count = $(".side-link[href='#ocorrencias'] b");
     if (count) count.textContent = String(errors);
-    updateMascot(false, "EM ESPERA");
+    updateMascot(false, "DESCANSANDO");
   }
   async function analyze() {
     if (!state.datasysFile || !state.thallesFile) return;
@@ -249,7 +249,7 @@
       updateDashboard();
     } catch (error) {
       $("#import-status").textContent = "Não foi possível concluir: " + error.message;
-      updateMascot(false, "AGUARDANDO");
+      updateMascot(false, "DESCANSANDO");
     } finally {
       button.disabled = false;
       button.innerHTML = 'Conferir vendas <span aria-hidden="true">↗</span>';
