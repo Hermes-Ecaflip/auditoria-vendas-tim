@@ -200,6 +200,12 @@
     setMetric("#metric-release", percent(released) + "%", released + " vendas liberadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
     setMetric("#metric-pending", String(pending), "Aguardando Green ou CBCF");
+    const heroRate = $("#hero-release-rate");
+    if (heroRate) heroRate.innerHTML = percent(released) + "<small>%</small>";
+    const heroBar = $("#hero-release-bar");
+    if (heroBar) heroBar.style.width = percent(released) + "%";
+    if ($("#hero-total")) $("#hero-total").textContent = String(total);
+    if ($("#hero-errors")) $("#hero-errors").textContent = percent(errors) + "%";
     const kpis = $(".dash-kpis");
     if (kpis) {
       const cards = kpis.querySelectorAll("article");
@@ -208,7 +214,7 @@
       cards.forEach((card,index) => {
         const value = card.querySelector("b");
         const note = card.querySelector("span");
-        if (value) value.textContent = index === 0 ? String(values[index]) : percent(values[index]) + "%";
+        if (value) value.textContent = (index === 0 || index === 3) ? String(values[index]) : percent(values[index]) + "%";
         if (note) note.textContent = values[index] + " " + captions[index];
       });
     }
@@ -237,7 +243,7 @@
       state.results = compareReports(datasys.rows, thalles.rows);
       state.analyzed = true;
       $("#import-status").textContent = "Conferência concluída. Datasys: " + datasys.rows.length + " vendas · Thalles: " + thalles.rows.length + " registros · " + (datasys.ignored + thalles.ignored) + " registros de chip ignorados.";
-      $("#mapping-hint").textContent = "Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", status " + (thalles.columns.status || "não identificado") + ". A liberação exige status Green quando identificado e CBCF fidelizado quando houver plano ou aparelho.");
+      $("#mapping-hint").textContent = "Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", status " + (thalles.columns.status || "não identificado") + ". A liberação só ocorre com status Green confirmado no Thalles e CBCF fidelizado quando houver plano ou aparelho. O cruzamento principal usa GSM; quando o GSM diverge, o IMEI permite reconhecer a mesma venda se estiver presente nos dois relatórios. Sem IMEI ou outro identificador comum, os registros são apontados como ausentes em cada relatório, pois não é seguro afirmar que pertencem à mesma venda.");
       updateDashboard();
     } catch (error) {
       $("#import-status").textContent = "Não foi possível concluir: " + error.message;
