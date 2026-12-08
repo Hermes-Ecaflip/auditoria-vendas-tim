@@ -161,7 +161,20 @@
         // como outra venda. Os registros de ambos os lados ficam representados
         // pelo grupo, sem afirmar correspondência individual entre os itens.
         transactionCandidates.forEach(item => usedThalles.add(item.index));
-        matchType = "Grupo de protocolo — operação e itens acessórios pendentes de conciliação";
+        const groupDatasys = datasys.filter(item => item.transactionKey === sale.transactionKey);
+        const serialEvidence = groupDatasys.filter(item => {
+          const serial = normalize(item.imei);
+          return serial && transactionCandidates.some(candidate =>
+            serial === normalize(candidate.row.imei) ||
+            serial === candidate.row.accessorySerialKey
+          );
+        }).length;
+        const gsmEvidence = groupDatasys.filter(item =>
+          item.gsmKey && transactionCandidates.some(candidate => candidate.row.gsmKey === item.gsmKey)
+        ).length;
+        matchType = "Grupo de protocolo — " +
+          (serialEvidence ? serialEvidence + " item(ns) com serial coincidente; " : "sem serial coincidente; ") +
+          gsmEvidence + " linha(s) com GSM coincidente — validação dos itens pendente";
       } else if (sale.transactionKey && transactionCandidates.length === 0) {
         matchType = "Protocolo/Siebel sem correspondência no Thalles";
       }
@@ -366,7 +379,7 @@
         source: row.source
       })));
       state.analyzed = true;
-      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " operações de chip fora do escopo. Os vínculos atuais são preliminares por GSM e não geram aprovação ou divergência definitiva. A consulta CBCF pelo Both ainda depende da conexão autenticada.";
+      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " registros de E-SIM fora do escopo. As trocas de chip permanecem para análise quando vinculadas a outra operação. Os vínculos atuais são preliminares por GSM e não geram aprovação ou divergência definitiva. A consulta CBCF pelo Both ainda depende da conexão autenticada.";
       $("#mapping-hint").textContent = "Registros sem GSM são preservados separadamente como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local; a consulta CBCF pelo Both não está conectada nesta versão. Correspondências por GSM ainda precisam de validação por operação, data e identificadores do pedido antes de serem tratadas como divergência definitiva.";
       updateDashboard();
     } catch (error) {
