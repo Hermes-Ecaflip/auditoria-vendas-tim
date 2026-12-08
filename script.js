@@ -359,6 +359,39 @@
 
     return results;
   }
+  // Interpreta o retrato CBCF de um contrato sem confundir histórico com vigência.
+  // currentChecked/terminatedChecked só devem ser true após abrir e ler cada aba.
+  function classifyCbcfSnapshot(snapshot) {
+    const current = Array.isArray(snapshot.current) ? snapshot.current : [];
+    const terminated = Array.isArray(snapshot.terminated) ? snapshot.terminated : [];
+    const currentChecked = snapshot.currentChecked === true;
+    const terminatedChecked = snapshot.terminatedChecked === true;
+    const activeEntries = current.filter(item => normalize(item.status || "ativa") === "ativa");
+    const historyEntries = terminated.length;
+    if (!currentChecked || !terminatedChecked) {
+      return {
+        status: "pending",
+        label: "Não consultado",
+        history: historyEntries ? "Histórico encontrado" : "Histórico ainda não verificado",
+        complete: false
+      };
+    }
+    if (activeEntries.length) {
+      return {
+        status: "yes",
+        label: "Fidelizado",
+        history: historyEntries ? "Também possui histórico terminado" : "Sem histórico terminado",
+        complete: true
+      };
+    }
+    return {
+      status: "no",
+      label: "Não fidelizado",
+      history: historyEntries ? "Possui fidelizações terminadas" : "Nenhuma fidelização encontrada",
+      complete: true
+    };
+  }
+
   function updateMascot(working, message) {
     const bot = $("#cbc-bot");
     if (!bot) return;
