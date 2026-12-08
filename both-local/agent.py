@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from playwright.async_api import BrowserContext, Page, async_playwright
+
+ROOT = Path(__file__).resolve().parent
+PROFILE_DIR = ROOT / ".both-profile"
+CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
+
+app = FastAPI(title="Both Local Agent", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+        "https://hermes-ecaflip.github.io",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+_playwright = None
+_context: BrowserContext | None = None
+_page: Page | None = None
+_lock = asyncio.Lock()
+_state: dict[str, Any] = {
+    "browser": "stopped",
+    "cbcfsession": "not_started",
+    "message": "Agente local iniciado; navegador ainda não aberto.",
+}
+
+
+async def _close_browser() -> None:
+    global _context, _playwright, _page
+    if _context:
+        await _context.close()
+    if _playwright:
+        await _playwright.stop()
+    _context = None
+    _playwright = None
+    _page = None
+    _state.update(browser="stopped", cbcfsession="not_started")
+
+
+@app.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "service": "both-local-agent", "version": app.version}
+
+
+@app.get("/api/cbcf/status")
+async def cbcf_status() -> dict[str, Any]:
+    if _page and not _page.is_closed():
+        try:
+            current_url = _page.url
+            title = await _page.title()
+            on_cbcf = "cbcf.timbrasil.com.br" in current_url.lower()
+            _state["cbcfsession"] = "portal_open" if on_cbcf else "browser_open"
+            _state["message"] = "Portal CBCF aberto. A autenticação e a validade da sessão devem ser confirmadas no próprio portal." if on_cbcf else "Navegador aberto; portal CBCF ainda não está na página atual."
+            return {
+                **_state,
+                "url": current_url,
+                "title": title,
+                "authenticated": None,
+                "authenticated_note": "O agente não presume autenticação apenas porque o portal abriu.",
+            }
+        except Exception:
+            pass
+    return dict(_state)
+
+
+@app.post("/api/cbcf/start")
+async def start_cbcf() -> dict[str, Any]:
+    global _playwright, _context, _page
+    async with _lock:
+        if _page and not _page.is_closed():
+            await _page.goto(CBCF_URL, wait_until="domcontentloaded")
+            return {"ok": True, "message": "CBCF aberto no navegador controlado.", "url": _page.url}
+        try:
+            _playwright = await async_playwright().start()
+            PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+            _context = await _playwright.chromium.launch_persistent_context(
+                user_data_dir=str(PROFILE_DIR),
+                headless=False,
+                viewport={"width": 1440, "height": 950},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            _page = _context.pages[0] if _context.pages else await _context.new_page()
+            await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+            _state.update(
+                browser="running",
+                cbcfsession="portal_open",
+                message="CBCF aberto. Faça login diretamente na janela do navegador, se solicitado.",
+            )
+            return {
+                "ok": True,
+                "message": "Navegador do Both aberto. Entre no CBCF diretamente nele, se solicitado.",
+                "url": _page.url,
+            }
+        except Exception as exc:
+            await _close_browser()
+            raise HTTPException(status_code=500, detail=f"Não foi possível abrir o navegador: {type(exc).__name__}: {exc}")
+
+
+@app.get("/api/cbcf/inspect")
+async def inspect_cbcf() -> dict[str, Any]:
+    """Retorna somente estrutura de interface; nunca lê campos preenchidos ou dados de clientes."""
+    if not _page or _page.is_closed():
+        raise HTTPException(status_code=409, detail="Abra o CBCF pelo botão Conectar Both primeiro.")
+    try:
+        url = _page.url
+        title = await _page.title()
+        structure = await _page.evaluate("""() => ({
+          headings: [...document.querySelectorAll('h1,h2,h3,h4')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 40),
+          labels: [...document.querySelectorAll('label')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 80),
+          buttons: [...document.querySelectorAll('button,input[type=button],input[type=submit],a')].map(e => ({
+            tag: e.tagName.toLowerCase(),
+            text: (e.innerText || e.value || e.getAttribute('aria-label') || '').trim().slice(0, 100),
+            id: e.id || '',
+            name: e.getAttribute('name') || '',
+            role: e.getAttribute('role') || ''
+          })).slice(0, 100),
+          fields: [...document.querySelectorAll('input,select,textarea')].map(e => ({
+            tag: e.tagName.toLowerCase(),
+            type: e.getAttribute('type') || '',
+            id: e.id || '',
+            name: e.getAttribute('name') || '',
+            placeholder: e.getAttribute('placeholder') || '',
+            ariaLabel: e.getAttribute('aria-label') || ''
+          })).slice(0, 100)
+        })""")
+        return {"ok": True, "url": url, "title": title, "structure": structure}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Falha ao inspecionar interface: {type(exc).__name__}: {exc}")
+
+
+@app.post("/api/cbcf/stop")
+async def stop_cbcf() -> dict[str, Any]:
+    async with _lock:
+        await _close_browser()
+    _state["message"] = "Navegador do Both encerrado."
+    return {"ok": True, "message": _state["message"]}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("agent:app", host="127.0.0.1", port=8765, reload=False)
