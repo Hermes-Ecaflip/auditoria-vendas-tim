@@ -347,3 +347,34 @@ html.theme-animating body *::after{
   html.theme-animating body *::after,
   .theme-toggle-icon{transition:none!important}
 }
+
+/* Correções de componentes que ainda mantinham cores do tema claro */
+:root[data-theme="dark"] .cbc-bot{
+  background:linear-gradient(100deg,#29242a,#252a34)!important;
+  border-top-color:#3b3540!important;
+}
+:root[data-theme="dark"] .cbc-bot-copy b{color:#f1f3f7!important}
+:root[data-theme="dark"] .cbc-bot-copy small{color:#b8c0cc!important}
+:root[data-theme="dark"] .cbc-bot-status{color:#ff8a5b!important}
+:root[data-theme="dark"] .donut-chart:before{background:#222630!important}
+:root[data-theme="dark"] .donut-chart b{color:#f1f3f7!important}
+:root[data-theme="dark"] .donut-chart small{color:#aab2c0!important}
+:root[data-theme="dark"] .chart-legend>div{color:#b8c0cc!important}
+:root[data-theme="dark"] .chart-legend b{color:#edf0f5!important}
+:root[data-theme="dark"] .filter-controls select{
+  background:#292f3a!important;
+  color:#edf0f5!important;
+  border-color:#414957!important;
+  color-scheme:dark;
+}
+:root[data-theme="dark"] .text-button{color:#ff956e}
+:root[data-theme="dark"] .import-controls p{color:#b8c0cc}
+:root[data-theme="dark"] .mapping-hint{border:1px solid #353b48}
+:root[data-theme="dark"] .cbc-source-row em{color:#ffad70}
+:root[data-theme="dark"] .file-icon.excel{background:#20392f;color:#8cddb0}
+:root[data-theme="dark"] .file-icon.csv{background:#29334d;color:#b4c4ff}
+:root[data-theme="dark"] .file-icon.web{background:#432d27;color:#ffad8a}
+:root[data-theme="dark"] .privacy-note{background:#20392f;color:#a8e0bd}
+:root[data-theme="dark"] .upload-card.is-ready{background:#203329!important;border-color:#47785b!important}
+:root[data-theme="dark"] .upload-card.is-ready .upload-action{background:#294c38;color:#a8e0bd}
+:root[data-theme="dark"] .source-note{border-top:1px solid #353b48}
