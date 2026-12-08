@@ -221,8 +221,18 @@
         matchType = "Protocolo/Siebel sem correspondência no Thalles";
       }
 
+      const otherRows = isGroup
+        ? transactionCandidates.map(item => item.row)
+        : (matched ? [matched.row] : []);
       const other = matched ? matched.row : (isGroup && transactionCandidates.length === 1 ? transactionCandidates[0].row : null);
       if (matched) usedThalles.add(matched.index);
+      const thallesOperations = [...new Set(otherRows.map(row => clean(row.operation)).filter(Boolean))];
+      const thallesStatuses = otherRows.reduce((acc, row) => {
+        const status = clean(row.status) || "Não informado";
+        acc[status] = (acc[status] || 0) + 1;
+        return acc;
+      }, {});
+      const thallesGreenCount = otherRows.filter(row => normalize(row.status).includes("green")).length;
       const displaySale = isGroup
         ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
         : sale;
@@ -240,6 +250,11 @@
         imei: groupDatasys.map(item => item.imei).find(Boolean) || "",
         plan: groupDatasys.map(item => item.plan).find(Boolean) || (other && other.plan) || "",
         other,
+        otherRows,
+        thallesRowCount: otherRows.length,
+        thallesOperations,
+        thallesStatuses,
+        thallesGreenCount,
         errors: [],
         matchType,
         groupItemCount: groupDatasys.length,
@@ -266,6 +281,11 @@
         imei: sale.imei,
         plan: sale.plan,
         other: null,
+        otherRows: [sale],
+        thallesRowCount: 1,
+        thallesOperations: clean(sale.operation) ? [clean(sale.operation)] : [],
+        thallesStatuses: { [clean(sale.status) || "Não informado"]: 1 },
+        thallesGreenCount: normalize(sale.status).includes("green") ? 1 : 0,
         errors: [],
         matchType: sameTransactionCount > 1 ? "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente" : sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo transacional" : "Registro sem par identificado no Datasys — pendente de validação",
         cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
@@ -448,7 +468,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
