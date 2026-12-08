@@ -50,6 +50,26 @@
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const clean = value => String(value ?? "").trim();
+  const parseDateOnly = value => {
+    if (!value) return "";
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      return [value.getFullYear(), String(value.getMonth()+1).padStart(2,"0"), String(value.getDate()).padStart(2,"0")].join("-");
+    }
+    const text = clean(value);
+    let match = text.match(/^(\\d{1,2})[\\/.\\-](\\d{1,2})[\\/.\\-](\\d{4})/);
+    if (match) return [match[3],match[2].padStart(2,"0"),match[1].padStart(2,"0")].join("-");
+    match = text.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+    if (match) return match[1]+"-"+match[2]+"-"+match[3];
+    return "";
+  };
+  const evaluateFidelizationAtSaleDate = (saleDate, fidelity) => {
+    const sale = parseDateOnly(saleDate);
+    const start = parseDateOnly(fidelity && (fidelity.createdAt || fidelity.startDate));
+    const end = parseDateOnly(fidelity && (fidelity.expiresAt || fidelity.endDate));
+    if (!sale || !start || !end) return { status: "indeterminate", label: "Período não comprovado" };
+    if (sale < start || sale > end) return { status: "not_active", label: "Fora da vigência na data da venda" };
+    return { status: "active", label: "Vigente na data da venda" };
+  };
   const isIgnored = row => {
     const op = [row.operation, row.modality, row.orderType].map(normalize).join(" ");
     // E-SIM fica fora do escopo. Trocas de chip não são descartadas nesta
@@ -153,7 +173,7 @@
       headers.forEach((header, index) => raw[header] = values[index] ?? "");
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
-      item.gsmKey = digits(item.gsm);
+      item.saleDateISO = parseDateOnly(item.date);\n      item.gsmKey = digits(item.gsm);
       item.portedGsmKey = digits(item.portedGsm);
       item.imeiKey = digits(item.imei);
       item.transactionKey = digits(item.transactionId);
@@ -304,6 +324,7 @@
         id: "d" + index,
         provisional: true,
         gsm: displaySale.gsm || "Não informado",
+        saleDate: displaySale.saleDateISO || "",
         customer: displaySale.customer || (other && other.customer) || "Cliente não identificado",
         seller: displaySale.seller || (other && other.seller) || "Não identificado",
         store: displaySale.store || (other && other.store) || "Não identificada",
@@ -346,6 +367,7 @@
         id: "t" + index,
         provisional: true,
         gsm: sale.gsm || "Não informado",
+        saleDate: sale.saleDateISO || "",
         customer: sale.customer || "Cliente não identificado",
         seller: sale.seller || "Não identificado",
         store: sale.store || "Não identificada",
@@ -581,7 +603,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados",Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável","CPF consultado":row.cbcfSnapshot&&row.cbcfSnapshot.relatedGsms.length?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":"Aguardando datas da fidelização",Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável","CPF consultado":row.cbcfSnapshot&&row.cbcfSnapshot.relatedGsms.length?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
