@@ -1,6 +1,6 @@
 (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
-  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], results: [], analyzed: false };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
   const aliases = {
     gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
@@ -165,6 +165,34 @@
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[char]));
   }
+
+  function categoryOf(row) {
+    const result = resultState(row);
+    return result.released ? "released" : (row.errors.length || row.cbcf === "no") ? "error" : "pending";
+  }
+  function filteredResults() {
+    return state.results.filter(row => (!state.filters.store || row.store === state.filters.store) && (!state.filters.seller || row.seller === state.filters.seller) && (!state.filters.status || categoryOf(row) === state.filters.status));
+  }
+  function populateFilters() {
+    [["#filter-store","store","Todas as lojas"],["#filter-seller","seller","Todos os vendedores"]].forEach(([selector,key,placeholder]) => {
+      const select=$(selector); if(!select) return;
+      const values=[...new Set(state.results.map(row=>row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+      const previous=state.filters[key];
+      select.innerHTML='<option value="">'+placeholder+'</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'">'+escapeHtml(value)+'</option>').join("");
+      select.value=values.includes(previous)?previous:""; state.filters[key]=select.value;
+    });
+  }
+  function updateChart(rows) {
+    const total=rows.length, released=rows.filter(row=>categoryOf(row)==="released").length, errors=rows.filter(row=>categoryOf(row)==="error").length, pending=total-released-errors;
+    const pct=value=>total?Math.round(value/total*100):0, a=pct(released), b=pct(errors);
+    const donut=$("#audit-donut");
+    if(donut) donut.style.background=total?'conic-gradient(#168454 0% '+a+'%, #c83f42 '+a+'% '+(a+b)+'%, #d99b2b '+(a+b)+'% 100%)':'conic-gradient(#eceef1 0% 100%)';
+    $("#chart-center-total").textContent=total; $("#chart-total").textContent=total+" vendas";
+    $("#chart-released").textContent=released+" · "+pct(released)+"%";
+    $("#chart-errors").textContent=errors+" · "+pct(errors)+"%";
+    $("#chart-pending").textContent=pending+" · "+pct(pending)+"%";
+    $("#filter-count").textContent="Mostrando "+total+" de "+state.results.length+" vendas";
+  }
   function resultState(row) {
     if (row.errors.length) return { label: "Divergente", className: "error", released: false };
     if (row.cbcf === "no") return { label: "Não fidelizado", className: "error", released: false };
@@ -178,7 +206,9 @@
       tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Nenhuma venda encontrada para exibir.</td></tr>';
       return;
     }
-    tbody.innerHTML = state.results.map(row => {
+    const visibleRows = filteredResults();
+    if (!visibleRows.length) { tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Nenhuma venda corresponde aos filtros selecionados.</td></tr>'; return; }
+    tbody.innerHTML = visibleRows.map(row => {
       const status = resultState(row);
       const cbcf = row.cbcfRequired
         ? '<span class="status pending" title="A consulta será executada pelo Both quando a integração do navegador estiver conectada">Aguardando Both</span>'
@@ -215,8 +245,10 @@
         if (note) note.textContent = values[index] + " " + captions[index];
       });
     }
+    populateFilters();
     renderRows();
     renderIssues();
+    updateChart(filteredResults());
     const stateLabel = $("#table-state");
     if (stateLabel) stateLabel.textContent = state.analyzed ? "DADOS IMPORTADOS" : "AGUARDANDO ARQUIVOS";
     const count = $(".side-link[href='#ocorrencias'] b");
@@ -252,22 +284,23 @@
   }
   $("#analyze-files")?.addEventListener("click", analyze);
 
-  $("#export")?.addEventListener("click", () => {
-    if (!state.results.length) {
-      $("#import-status").textContent = "Importe os relatórios antes de exportar a auditoria.";
-      return;
-    }
-    const rows = [["GSM","Cliente","Loja","Vendedor","Divergências","CBCF","Resultado"]];
-    state.results.forEach(row => {
-      const result = resultState(row);
-      rows.push([row.gsm,row.customer,row.store,row.seller,row.errors.join(" | "),row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Pendente"}[row.cbcf]):"Não aplicável",result.label]);
-    });
-    const csv = rows.map(row => row.map(value => '"' + String(value ?? "").replace(/"/g,'""') + '"').join(";")).join("\r\n");
-    const blob = new Blob(["\ufeff" + csv], { type:"text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href=url; link.download="auditoria-vendas-telecel.csv"; document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
-  });
+
+  function exportExcel(mode) {
+    if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
+    const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
+    if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
+    sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
+    XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
+    XLSX.writeFile(workbook,"auditoria-vendas-telecel-"+mode+".xlsx");
+  }
+  $("#export-full")?.addEventListener("click",()=>exportExcel("full"));
+  $("#export-errors")?.addEventListener("click",()=>exportExcel("errors"));
+  $("#export-released")?.addEventListener("click",()=>exportExcel("released"));
+  ["store","seller","status"].forEach(key=>$("#filter-"+key)?.addEventListener("change",event=>{state.filters[key]=event.target.value;renderRows();updateChart(filteredResults());}));
+  $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:""};["store","seller","status"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});renderRows();updateChart(filteredResults());});
+
 
   const navLinks = document.querySelectorAll(".topnav a");
   const sections = [...document.querySelectorAll("main section[id]")];
