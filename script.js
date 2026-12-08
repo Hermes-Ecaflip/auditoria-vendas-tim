@@ -57,6 +57,23 @@
     // da análise da transação; sem vínculo comprovado, permanece pendente.
     return op.includes("trocadetecnologiaesim") || op.includes("esim");
   };
+  const classifyPrimaryOperation = rows => {
+    const normalized = rows.map(row => normalize(row.modality || row.operation)).filter(Boolean);
+    const rules = [
+      ["Portabilidade Controle", value => value.includes("portabilidadecontrole")],
+      ["Portabilidade Pós", value => value.includes("portabilidadepos")],
+      ["Portabilidade Dependente Família", value => value.includes("portabilidadedependentefamilia")],
+      ["Ativação Controle", value => value.includes("ativacaocontrole")],
+      ["Ativação Pós", value => value.includes("ativacaopos")],
+      ["Migração Pré-Pós", value => value.includes("migracao")],
+      ["Ativação Pré", value => value.includes("ativacaopre")],
+      ["Dependente Família", value => value.includes("dependentefamilia")]
+    ];
+    for (const [label, test] of rules) if (normalized.some(test)) return label + " (modalidade Datasys)";
+    if (normalized.length && normalized.every(value => value.includes("vendadeacessorio"))) return "Venda de acessório";
+    if (normalized.length && normalized.every(value => value.includes("trocadechip"))) return "Troca de chip isolada";
+    return "Não classificada — análise manual";
+  };
   const getValue = (row, key) => clean(row[key]);
   const findColumn = (headers, kind) => {
     const normalized = headers.map(header => normalize(header));
@@ -195,7 +212,8 @@
           return acc;
         }, {});
         const itemSummary = Object.entries(itemClasses).map(([key, count]) => count + " " + key).join(", ");
-        matchType = "Grupo de protocolo (" + groupDatasys.length + " linhas: " + itemSummary + "; " + itemTypes.length +
+        const primaryOperation = classifyPrimaryOperation(groupDatasys);
+        matchType = "Grupo de protocolo — principal: " + primaryOperation + " (" + groupDatasys.length + " linhas: " + itemSummary + "; " + itemTypes.length +
           " modalidades) — " +
           (serialEvidence ? serialEvidence + " item(ns) com serial coincidente; " : "sem serial coincidente; ") +
           gsmEvidence + " linha(s) com GSM coincidente — validação pendente";
