@@ -49,7 +49,11 @@
   const clean = value => String(value ?? "").trim();
   const isIgnored = row => {
     const op = [row.operation, row.modality, row.orderType].map(normalize).join(" ");
-    return op.includes("trocadechip") || op.includes("trcchip") || op.includes("chippag") || op.includes("chippre") || op.includes("prepagochip");
+    // E-SIM fica fora do escopo. Trocas de chip não são descartadas nesta
+    // etapa: podem ser acessórias a migração, mudança de plano ou venda de
+    // aparelho/acessório. A classificação como isolada ou vinculada depende
+    // da análise da transação; sem vínculo comprovado, permanece pendente.
+    return op.includes("trocadetecnologiaesim") || op.includes("esim");
   };
   const getValue = (row, key) => clean(row[key]);
   const findColumn = (headers, kind) => {
