@@ -50,17 +50,24 @@
         <div class="mapping-hint" id="mapping-hint">A leitura identifica automaticamente colunas de GSM, telefone, IMEI, plano, vendedor e loja. Se os cabeçalhos forem diferentes, será necessário ajustar o mapeamento em uma próxima etapa.</div>
       </section>
       <div class="dashboard">
-        <aside class="dash-sidebar">
+        <aside class="dash-sidebar" aria-label="Menu principal">
           <div class="dash-brand"><span class="mini-mark">T</span><span>TELECEL<small>AUDITORIA TIM</small></span></div>
           <p class="side-label">MENU PRINCIPAL</p>
-          <a class="side-link selected" href="#vendas"><span>▦</span> Visão geral</a>
-          <a class="side-link" href="#ocorrencias"><span>◈</span> Divergências <b>32</b></a>
-          <a class="side-link" href="#fontes"><span>⇄</span> Fontes de dados</a>
-          <a class="side-link" href="#processo"><span>✓</span> Conferência</a>
+          <button class="side-link selected" type="button" data-view="overview"><span>▦</span> Visão geral</button>
+          <button class="side-link" type="button" data-view="divergencias"><span>◈</span> Divergências <b id="sidebar-error-count">0</b></button>
+          <button class="side-link" type="button" data-view="fontes"><span>⇄</span> Fontes de dados</button>
+          <button class="side-link" type="button" data-view="conferencia"><span>✓</span> Conferência</button>
           <div class="side-bottom"><span class="avatar">TC</span><span><b>Auditoria diária</b><small>Grupo Telecel</small></span></div>
         </aside>
         <div class="dash-main">
-          <div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button></div></div>
+          <nav class="mobile-view-nav" aria-label="Seções da auditoria">
+            <button type="button" class="selected" data-view="overview">Visão geral</button>
+            <button type="button" data-view="divergencias">Divergências</button>
+            <button type="button" data-view="fontes">Fontes</button>
+            <button type="button" data-view="conferencia">Conferência</button>
+          </nav>
+          <section class="view-panel active" data-view-panel="overview">
+<div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button></div></div>
           <div class="dash-kpis">
             <article><small>Total de vendas</small><b>0</b><span class="neutral">Aguardando relatórios</span></article>
             <article><small>Liberação</small><b class="green-text">0%</b><span class="positive">0 vendas liberadas</span></article>
@@ -83,20 +90,22 @@
               <label>Resultado<select id="filter-status"><option value="">Todos os resultados</option><option value="released">Liberadas / tudo certo</option><option value="error">Com erro</option><option value="pending">Pendentes</option></select></label>
             </div><p class="filter-count" id="filter-count">Mostrando 0 de 0 vendas</p>
           </section>
-          <div class="dash-lower">
-            <section class="inner-panel" id="ocorrencias">
+          </section>
+          <section class="view-panel" data-view-panel="divergencias" hidden>
+<section class="inner-panel" id="ocorrencias">
               <div class="inner-heading"><div><h4>Pontos de atenção</h4><p>Ocorrências encontradas nos arquivos importados</p></div><span class="count-tag" id="issue-count">0 itens</span></div>
               <div id="issue-list"><div class="empty-state">Importe os relatórios para visualizar as divergências.</div></div>
-            </section>
-            <section class="inner-panel" id="fontes">
+          </section>
+          <section class="view-panel" data-view-panel="fontes" hidden>
+<section class="inner-panel" id="fontes">
               <div class="inner-heading"><div><h4>Fontes de conferência</h4><p>Origem das informações</p></div></div>
               <div class="source"><span class="file-icon excel">XLS</span><span><b>Datasys</b><small>Vendas e registros de caixa</small></span><em>Excel</em></div>
               <div class="source"><span class="file-icon csv">CSV</span><span><b>Thalles</b><small>Pacotes, GSM e contratos</small></span><em>CSV</em></div>
               <div class="source cbcf-source"><div class="cbc-source-row"><span class="file-icon web">WEB</span><span><b>CBCF</b><small>Consulta automatizada pelo Both no navegador autenticado</small></span><em class="pending">Automação</em></div><div class="cbc-bot"><div class="mascot mascot-sleep" id="cbc-bot" role="img" aria-label="Both aguardando conexão com o navegador"><img class="both-logo" src="./both.svg" alt="Both" width="64" height="64" decoding="async"><span class="bot-z">Zzz</span></div><span class="cbc-bot-copy"><b>Both</b><small>Assistente de conferência</small><small class="cbc-bot-status" id="bot-status">AGUARDANDO NAVEGADOR</small></span></div></div>
               <div class="source-note">Troca de chip e chip pré-pago não entram na auditoria.</div>
-            </section>
-          </div>
-          <section class="inner-panel sample-table">
+          </section>
+          <section class="view-panel" data-view-panel="conferencia" hidden>
+<section class="inner-panel sample-table">
             <div class="inner-heading"><div><h4>Conferência das vendas</h4><p>Acompanhe a consulta automática de fidelização realizada pelo Both</p></div><span class="sample-label" id="table-state">AGUARDANDO ARQUIVOS</span></div>
             <div class="table-wrap"><table><thead><tr><th>GSM / CLIENTE</th><th>VENDEDOR / LOJA</th><th>CRUZAMENTO</th><th>CBCF · BOTH</th><th>RESULTADO</th></tr></thead><tbody id="sales-rows"><tr><td colspan="5" class="table-empty">Adicione os relatórios Datasys e Thalles para começar.</td></tr></tbody></table></div>
           </section>
