@@ -22,6 +22,7 @@ app.add_middleware(
         "http://127.0.0.1:5500",
         "http://localhost:5500",
         "https://hermes-ecaflip.github.io",
+        "null",  # Permite a interface aberta localmente por file:// no Windows.
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
