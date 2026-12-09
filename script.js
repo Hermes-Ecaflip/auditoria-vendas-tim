@@ -27,7 +27,7 @@
     window.clearTimeout(themeTransitionTimer);
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], analyzed: false, filters: { store: "", seller: "", status: "" } };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], cbcfByGsm: {}, analyzed: false, filters: { store: "", seller: "", status: "" } };
   const aliases = {
     gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
     portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado"],
@@ -228,6 +228,7 @@
     state.analyzed = false;
     state.pendingRows = [];
     state.results = [];
+    state.cbcfByGsm = {};
     updateDashboard();
     $("#import-status").textContent = state.datasysFile && state.thallesFile ? "Os dois arquivos foram selecionados. Pronto para conferir." : "Selecione os dois relatórios para iniciar a conferência.";
   }
@@ -600,9 +601,28 @@
     if (!visibleRows.length) { tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Nenhuma venda corresponde aos filtros selecionados.</td></tr>'; return; }
     tbody.innerHTML = visibleRows.map(row => {
       const status = resultState(row);
-      const cbcf = row.cbcfRequired
-        ? '<span class="status pending" title="A consulta será executada pelo Both quando a integração do navegador estiver conectada">Aguardando Both</span>'
-        : '<span class="status good">Não aplicável</span>';
+      const batch = row.cbcfBatch || state.cbcfByGsm[digits(row.gsm)] || null;
+      let cbcf;
+      if (!row.cbcfRequired) {
+        cbcf = '<span class="status good">Não aplicável</span>';
+      } else if (!batch) {
+        cbcf = '<span class="status pending" title="Aguardando consulta autenticada do CBCF pelo Both">Aguardando Both</span>';
+      } else {
+        const contractCount = Number(batch.contractsAvailable || 0);
+        const fidelityCount = Number(batch.fidelityRows || 0);
+        const omitted = Number(batch.contractsOmitted || 0);
+        const label = batch.status === "no_contract_found"
+          ? "Sem contrato localizado"
+          : batch.status === "completed"
+            ? "Coleta concluída · " + contractCount + " contrato(s)"
+            : "Coleta parcial · " + contractCount + " contrato(s)";
+        const detail = "Consulta por GSM, sem vínculo ao contrato da venda. " +
+          fidelityCount + " fidelização(ões) lida(s)." +
+          (omitted ? " " + omitted + " contrato(s) não consultado(s) por limite técnico." : "") +
+          (batch.readErrors ? " " + batch.readErrors + " falha(s) na leitura." : "") +
+          " A venda permanece pendente até a confirmação do contrato e da vigência.";
+        cbcf = '<span class="status pending" title="' + escapeHtml(detail) + '">' + escapeHtml(label) + '</span><small>Vínculo contratual pendente</small>';
+      }
       const check = row.provisional ? row.matchType : row.errors.length ? row.errors.join(" · ") : (row.greenConfirmed ? "Green · " : "Status não Green · ") + row.matchType;
       return '<tr class="sale-row"><td><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+'</small></td><td>'+escapeHtml(row.store)+'<small>'+escapeHtml(row.seller)+'</small></td><td><span class="status '+(row.errors.length?'bad':'good')+'">'+escapeHtml(check || "Conferido")+'</span></td><td>'+cbcf+'</td><td><span class="result-pill '+status.className+'">'+status.label+'</span></td></tr>';
     }).join("");
@@ -696,7 +716,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando consulta",Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável","Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
@@ -774,6 +794,9 @@
     }
     bothBatchButton.disabled = true;
     bothBatchButton.textContent = "Consultando...";
+    state.cbcfByGsm = {};
+    state.results.forEach(row => { delete row.cbcfBatch; });
+    renderRows();
     updateMascot(true, "CONSULTANDO FIDELIZAÇÕES...");
     let totals = { requested: gsms.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
     try {
@@ -784,6 +807,39 @@
         const response = await bothRequest("/api/cbcf/batch-fidelities", { method: "POST", body: JSON.stringify({ gsms: chunks[i] }) });
         const part = response.summary || {};
         ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));
+        (Array.isArray(response.results) ? response.results : []).forEach(item => {
+          const sourceIndex = Number(Array.isArray(item.sourceIndexes) && item.sourceIndexes.length
+            ? item.sourceIndexes[0]
+            : item.item);
+          const gsm = Number.isInteger(sourceIndex) && sourceIndex >= 1 ? chunks[i][sourceIndex - 1] : "";
+          if (!gsm) return;
+          const contracts = Array.isArray(item.contracts) ? item.contracts : [];
+          const fidelityRows = contracts.reduce((sum, contract) => {
+            const fidelities = contract && contract.fidelities && typeof contract.fidelities === "object" ? contract.fidelities : {};
+            return sum + ["current", "terminated"].reduce((tabSum, tab) => {
+              const tables = Array.isArray(fidelities[tab]) ? fidelities[tab] : [];
+              return tabSum + tables.reduce((tableSum, table) =>
+                tableSum + (Array.isArray(table.rows) ? table.rows.length : 0), 0);
+            }, 0);
+          }, 0);
+          const readErrors = contracts.reduce((sum, contract) =>
+            sum + (Array.isArray(contract.fidelityReadErrors) ? contract.fidelityReadErrors.length : 0)
+              + (contract && contract.status === "error" ? 1 : 0), 0);
+          const evidence = {
+            status: String(item.status || "partial"),
+            contractsAvailable: Number(item.contractsAvailable || contracts.length || 0),
+            contractsRead: contracts.length,
+            contractsOmitted: Number(item.contractsOmitted || 0),
+            fidelityRows,
+            readErrors,
+            contractTypes: [...new Set(contracts.map(contract => String(contract.contractType || "unknown")))]
+          };
+          state.cbcfByGsm[gsm] = evidence;
+          state.results.forEach(row => {
+            if (digits(row.gsm) === gsm) row.cbcfBatch = evidence;
+          });
+        });
+        renderRows();
       }
       if (bothBatchResult) bothBatchResult.textContent = "Consulta técnica concluída: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização encontrados · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado ainda não libera vendas: falta vincular cada contrato à operação e conferir os dados completos da fidelização.";
       updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
@@ -791,7 +847,7 @@
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
       updateMascot(false, "CONSULTA CBCF INTERROMPIDA");
     } finally {
-      bothBatchButton.disabled = !bothAuthenticated || !state.analyzed;
+      bothBatchButton.disabled = !bothAuthenticated || !state.analyzed || !state.results.some(row => digits(row.gsm).length >= 10);
       bothBatchButton.textContent = "Consultar fidelizações em lote";
     }
   });
