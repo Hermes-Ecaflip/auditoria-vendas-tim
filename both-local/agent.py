@@ -194,11 +194,12 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
                 async with _page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
                     await submit.click()
             except Exception:
-                await submit.click() if await submit.is_visible() else None
+                # Alguns fluxos CBCF fazem redirecionamento JavaScript sem evento de navegação padrão.
                 try:
                     await _page.wait_for_load_state("domcontentloaded", timeout=10000)
                 except Exception:
                     pass
+                await _page.wait_for_timeout(1200)
             await _page.wait_for_timeout(900)
             result = await _page.evaluate("""() => {
               const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
