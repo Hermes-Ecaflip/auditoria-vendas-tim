@@ -379,6 +379,117 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Falha ao ler fidelizações: {type(exc).__name__}: {exc}")
 
+
+@app.post("/api/cbcf/batch-fidelities")
+async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
+    """Consulta GSMs em sequência e retorna apenas tipo de contrato e fidelizações."""
+    raw_gsms = payload.get("gsms")
+    if not isinstance(raw_gsms, list) or not raw_gsms:
+        raise HTTPException(status_code=422, detail="Envie uma lista não vazia em gsms.")
+    if len(raw_gsms) > 200:
+        raise HTTPException(status_code=422, detail="O limite por lote é de 200 GSMs.")
+
+    normalized: list[str] = []
+    for value in raw_gsms:
+        gsm = "".join(ch for ch in str(value) if ch.isdigit())
+        if len(gsm) < 10 or len(gsm) > 13:
+            raise HTTPException(status_code=422, detail="Cada GSM deve conter de 10 a 13 dígitos.")
+        normalized.append(gsm)
+
+    # Remove duplicidades preservando a ordem, sem registrar os números em logs.
+    unique_gsms = list(dict.fromkeys(normalized))
+    results: list[dict[str, Any]] = []
+    totals = {
+        "requested": len(normalized),
+        "unique": len(unique_gsms),
+        "duplicatesSkipped": len(normalized) - len(unique_gsms),
+        "contractsRead": 0,
+        "fidelityRows": 0,
+        "errors": 0,
+    }
+
+    for gsm_index, gsm in enumerate(unique_gsms, start=1):
+        gsm_result: dict[str, Any] = {
+            "item": gsm_index,
+            "gsmMasked": f"***{gsm[-4:]}",
+            "status": "pending",
+            "contracts": [],
+        }
+        try:
+            # A busca é repetida antes de cada contrato porque abrir um contrato
+            # tira o navegador da tela de resultados do cliente.
+            await search_gsm({"gsm": gsm})
+            contract_count = await _page.locator('tr[onclick*="contratosCliente.htm"]').count() if _page and not _page.is_closed() else 0
+            if contract_count == 0:
+                gsm_result.update(status="no_contract_found", contracts=[])
+                results.append(gsm_result)
+                continue
+
+            for row_index in range(1, min(contract_count, 2) + 1):
+                try:
+                    if row_index > 1:
+                        await search_gsm({"gsm": gsm})
+                    opened = await open_contract({"rowIndex": row_index})
+                    headings = opened.get("structure", {}).get("headings", [])
+                    heading = headings[0] if headings else "Contrato não identificado"
+                    contract_type = "fiber" if "fiber" in heading.casefold() else "mobile" if any(term in heading.casefold() for term in ("pós-pago", "pré-pago", "cliente móvel")) else "unknown"
+
+                    fidelity_data: dict[str, Any] = {}
+                    for tab in ("current", "terminated"):
+                        try:
+                            read_result = await read_fidelities({"tab": tab})
+                            fidelity_data[tab] = read_result.get("data", {}).get("fidelityTables", [])
+                        except HTTPException as exc:
+                            fidelity_data[tab] = {"error": exc.status_code, "message": exc.detail}
+
+                    row_count = sum(
+                        len(table.get("rows", []))
+                        for value in fidelity_data.values()
+                        if isinstance(value, list)
+                        for table in value
+                    )
+                    totals["contractsRead"] += 1
+                    totals["fidelityRows"] += row_count
+                    gsm_result["contracts"].append({
+                        "rowIndex": row_index,
+                        "contractType": contract_type,
+                        "heading": heading,
+                        "fidelities": fidelity_data,
+                    })
+                except HTTPException as exc:
+                    gsm_result["contracts"].append({
+                        "rowIndex": row_index,
+                        "status": "error",
+                        "errorCode": exc.status_code,
+                        "message": str(exc.detail),
+                    })
+                    totals["errors"] += 1
+                except Exception as exc:
+                    gsm_result["contracts"].append({
+                        "rowIndex": row_index,
+                        "status": "error",
+                        "message": f"Falha técnica: {type(exc).__name__}",
+                    })
+                    totals["errors"] += 1
+
+            gsm_result["status"] = "completed" if gsm_result["contracts"] and all("status" not in c for c in gsm_result["contracts"]) else "partial"
+        except HTTPException as exc:
+            gsm_result.update(status="error", errorCode=exc.status_code, message=str(exc.detail))
+            totals["errors"] += 1
+        except Exception as exc:
+            gsm_result.update(status="error", message=f"Falha técnica: {type(exc).__name__}")
+            totals["errors"] += 1
+
+        results.append(gsm_result)
+
+    return {
+        "ok": totals["errors"] == 0,
+        "summary": totals,
+        "results": results,
+        "privacy": "GSMs mascarados; dados cadastrais e identificadores de contrato não são retornados.",
+        "validationNote": "Consulta técnica concluída não significa venda aprovada. A auditoria deve cruzar fidelizações e demais fontes antes de qualquer liberação.",
+    }
+
 @app.post("/api/cbcf/stop")
 async def stop_cbcf() -> dict[str, Any]:
     async with _lock:
