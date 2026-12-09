@@ -953,9 +953,9 @@
           (Array.isArray(row.controls) ? row.controls : [])
             .map(control => String(control.label || "").trim())
             .filter(Boolean)))].slice(0, 5);
+        const tabLabel = tab === "current" ? "Correntes" : "Terminadas";
         summaries.push(
-          tab === "current" ? "Correntes" : "Terminadas" +
-          ": " + tables.length + " tabela(s), " + rows.length + " linha(s), " +
+          tabLabel + ": " + tables.length + " tabela(s), " + rows.length + " linha(s), " +
           actionable.length + " linha(s) com possível ação" +
           (labels.length ? " · rótulos: " + labels.join(", ") : "")
         );
