@@ -215,11 +215,14 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
               return {
                 headings: [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(text).filter(Boolean).slice(0,30),
                 pageText: text(document.querySelector('main') || document.body).slice(0,18000),
-                tables: [...document.querySelectorAll('table')].filter(visible).map((table,index) => ({
-                  index,
-                  headers: [...table.querySelectorAll('tr:first-child th, tr:first-child td')].map(text).filter(Boolean),
-                  rows: [...table.querySelectorAll('tr')].slice(1,101).map(row => [...row.querySelectorAll('th,td')].map(text)).filter(row => row.some(Boolean))
-                })).slice(0,20),
+                tables: [...document.querySelectorAll('table')].filter(visible).map((table,index) => {
+                  const allRows = [...table.querySelectorAll('tr')].slice(0,101).map(row => [...row.querySelectorAll(':scope > th, :scope > td')].map(text));
+                  return {
+                    index,
+                    headers: [...table.querySelectorAll('th')].map(text).filter(Boolean).slice(0,40),
+                    rows: allRows.filter(row => row.some(Boolean)).slice(0,100)
+                  };
+                }).slice(0,30),
                 links: [...document.querySelectorAll('a[href]')].filter(visible).map(a => ({text:text(a),href:a.getAttribute('href')||''})).filter(a => a.text).slice(0,100)
               };
             }""")
