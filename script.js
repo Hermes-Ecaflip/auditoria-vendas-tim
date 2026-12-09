@@ -638,6 +638,8 @@
             : "") +
           (omitted ? " " + omitted + " contrato(s) não consultado(s) por limite técnico." : "") +
           (batch.readErrors ? " " + batch.readErrors + " falha(s) na leitura." : "") +
+          (batch.actionRows ? " " + batch.actionRows + " linha(s) com possível ação de detalhe e " + Number(batch.actionControls || 0) + " controle(s) detectado(s)." : " Nenhuma ação de detalhe foi identificada estruturalmente.") +
+          (Array.isArray(batch.actionLabels) && batch.actionLabels.length ? " Rótulos detectados: " + batch.actionLabels.join(", ") + "." : "") +
           " A venda permanece pendente até a confirmação do contrato e da vigência.";
         const saleCheck = row.cbcfSaleCheck && row.cbcfSaleCheck.label
           ? row.cbcfSaleCheck.label
@@ -867,6 +869,15 @@
           const readErrors = contracts.reduce((sum, contract) =>
             sum + (Array.isArray(contract.fidelityReadErrors) ? contract.fidelityReadErrors.length : 0)
               + (contract && contract.status === "error" ? 1 : 0), 0);
+          const fidelityActions = contracts.flatMap(contract =>
+            Array.isArray(contract.fidelityActions) ? contract.fidelityActions : []);
+          const actionRows = fidelityActions.length;
+          const actionControls = fidelityActions.reduce((sum, action) =>
+            sum + (Array.isArray(action.controls) ? action.controls.length : 0), 0);
+          const actionLabels = [...new Set(fidelityActions.flatMap(action =>
+            (Array.isArray(action.controls) ? action.controls : [])
+              .map(control => String(control.label || control.title || control.ariaLabel || "").trim())
+              .filter(Boolean)))].slice(0, 8);
           const evidence = {
             status: String(item.status || "partial"),
             contractsAvailable: Number(item.contractsAvailable || contracts.length || 0),
@@ -874,6 +885,9 @@
             contractsOmitted: Number(item.contractsOmitted || 0),
             fidelityRows,
             readErrors,
+            actionRows,
+            actionControls,
+            actionLabels,
             contractTypes: [...new Set(contracts.map(contract => String(contract.contractType || "unknown")))]
           };
           state.cbcfByGsm[gsm] = evidence;
