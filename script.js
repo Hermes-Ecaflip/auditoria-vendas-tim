@@ -686,6 +686,73 @@
   $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:""};["store","seller","status"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});renderRows();updateChart(filteredResults());});
 
 
+  // Integração explícita com o agente local Both. O navegador é iniciado no PC do operador.
+  const bothApi = "http://127.0.0.1:8765";
+  const bothConnectButton = $("#both-connect");
+  const bothInspectButton = $("#both-inspect");
+  const bothDetail = $("#both-connection-detail");
+  let bothPollHandle = null;
+  async function bothRequest(path, options = {}) {
+    const response = await fetch(bothApi + path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || ("Falha HTTP " + response.status));
+    return payload;
+  }
+  function showBothStatus(data) {
+    const running = data && data.browser === "running";
+    const status = $("#bot-status");
+    if (status) {
+      status.textContent = running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO";
+      status.classList.toggle("connected", running);
+    }
+    if (bothInspectButton) bothInspectButton.disabled = !running;
+    if (bothDetail && data) bothDetail.textContent = data.message || "Status recebido do agente local.";
+    if (bothConnectButton) bothConnectButton.textContent = running ? "Reabrir portal CBCF" : "Conectar Both ao CBCF";
+  }
+  async function refreshBothStatus() {
+    try { showBothStatus(await bothRequest("/api/cbcf/status")); }
+    catch (_) {
+      if (bothDetail) bothDetail.textContent = "Agente local indisponível. Inicie o Both pelo arquivo iniciar-both.bat.";
+      if (bothInspectButton) bothInspectButton.disabled = true;
+    }
+  }
+  bothConnectButton?.addEventListener("click", async () => {
+    bothConnectButton.disabled = true;
+    bothConnectButton.textContent = "Abrindo navegador...";
+    if (bothDetail) bothDetail.textContent = "Solicitando abertura do CBCF no navegador controlado pelo Both...";
+    updateMascot(true, "CONECTANDO AO CBCF...");
+    try {
+      const result = await bothRequest("/api/cbcf/start", { method: "POST" });
+      if (bothDetail) bothDetail.textContent = result.message || "Navegador do Both iniciado.";
+      await refreshBothStatus();
+      if (!bothPollHandle) bothPollHandle = window.setInterval(refreshBothStatus, 5000);
+    } catch (error) {
+      if (bothDetail) bothDetail.textContent = "Não foi possível conectar: " + error.message;
+      updateMascot(false, "AGENTE LOCAL INDISPONÍVEL");
+    } finally {
+      bothConnectButton.disabled = false;
+    }
+  });
+  bothInspectButton?.addEventListener("click", async () => {
+    bothInspectButton.disabled = true;
+    if (bothDetail) bothDetail.textContent = "Verificando a interface visível do CBCF...";
+    try {
+      const result = await bothRequest("/api/cbcf/inspect");
+      const structure = result.structure || {};
+      const buttons = (structure.buttons || []).map(item => item.text).filter(Boolean);
+      const fields = (structure.fields || []).map(item => item.id).filter(Boolean);
+      const hasLogout = buttons.some(text => normalize(text) === "logout");
+      if (bothDetail) bothDetail.textContent = "CBCF acessível. " + (hasLogout ? "Sessão autenticada indicada pelo botão LOGOUT. " : "Autenticação ainda não confirmada. ") + "Campos reconhecidos: " + fields.join(", ") + ".";
+      updateMascot(false, hasLogout ? "CBCF CONECTADO" : "CBCF ABERTO — VALIDAR LOGIN");
+    } catch (error) {
+      if (bothDetail) bothDetail.textContent = "Não foi possível verificar: " + error.message;
+    } finally {
+      bothInspectButton.disabled = false;
+    }
+  });
+  refreshBothStatus();
+  bothPollHandle = window.setInterval(refreshBothStatus, 10000);
+
   const validViews = ["overview", "divergencias", "fontes", "conferencia"];
   function activateView(view) {
     if (!validViews.includes(view)) return;
