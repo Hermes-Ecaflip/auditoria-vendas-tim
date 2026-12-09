@@ -121,59 +121,67 @@ async def start_cbcf() -> dict[str, Any]:
 
 @app.get("/api/cbcf/inspect")
 async def inspect_cbcf() -> dict[str, Any]:
-    """Retorna somente estrutura de interface; nunca lê campos preenchidos ou dados de clientes."""
+    """Retorna estrutura da interface sem valores de campos ou dados pessoais."""
     if not _page or _page.is_closed():
         raise HTTPException(status_code=409, detail="Abra o CBCF pelo botão Conectar Both primeiro.")
     try:
         url = _page.url
         title = await _page.title()
-        structure = await _page.evaluate("""() => ({
-          headings: [...document.querySelectorAll('h1,h2,h3,h4')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 40),
-          labels: [...document.querySelectorAll('label')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 80),
-          buttons: [...document.querySelectorAll('button,input[type=button],input[type=submit],a')].map(e => ({
-            tag: e.tagName.toLowerCase(),
-            text: (e.innerText || e.value || e.getAttribute('aria-label') || '').trim().slice(0, 100),
-            id: e.id || '',
-            name: e.getAttribute('name') || '',
-            role: e.getAttribute('role') || ''
-          })).slice(0, 100),
-          fields: [...document.querySelectorAll('input,select,textarea')].map(e => ({
-            tag: e.tagName.toLowerCase(),
-            type: e.getAttribute('type') || '',
-            id: e.id || '',
-            name: e.getAttribute('name') || '',
-            placeholder: e.getAttribute('placeholder') || '',
-            ariaLabel: e.getAttribute('aria-label') || '',
-            valueAttribute: e.getAttribute('value') || '',
-            checked: e.type === 'radio' ? e.checked : undefined,
-            onclick: e.getAttribute('onclick') || ''
-          })).slice(0, 100),
-          forms: [...document.forms].map((form, index) => ({
-            index,
-            id: form.id || '',
-            name: form.getAttribute('name') || '',
-            method: (form.getAttribute('method') || 'get').toLowerCase(),
-            action: form.getAttribute('action') || '',
-            onsubmit: form.getAttribute('onsubmit') || '',
-            controls: [...form.querySelectorAll('input,select,textarea,button')].map(e => ({
+        structure = await _page.evaluate("""() => {
+          const attr = (e, name) => e.getAttribute(name) || '';
+          const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+          return {
+            headings: [...document.querySelectorAll('h1,h2,h3,h4')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 40),
+            labels: [...document.querySelectorAll('label')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 80),
+            buttons: [...document.querySelectorAll('button,input[type=button],input[type=submit],a')].map(e => ({
               tag: e.tagName.toLowerCase(),
-              type: e.getAttribute('type') || '',
-              id: e.id || '',
-              name: e.getAttribute('name') || '',
-              valueAttribute: e.getAttribute('value') || '',
-              onclick: e.getAttribute('onclick') || ''
-            })).slice(0, 80)
-          })).slice(0, 20),
-          tables: [...document.querySelectorAll('table')].map((table, index) => ({
-            index,
-            headers: [...table.querySelectorAll('tr:first-child th, tr:first-child td')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 30),
-            rowCount: Math.max(0, table.querySelectorAll('tr').length - 1)
-          })).slice(0, 30),
-          visibleNavigation: [...document.querySelectorAll('a[href]')].map(a => ({
-            text: (a.innerText || '').trim().slice(0, 80),
-            href: a.getAttribute('href') || ''
-          })).filter(a => a.text).slice(0, 80)
-        })""")
+              text: (e.innerText || (e.type === 'hidden' ? '' : e.value) || e.getAttribute('aria-label') || '').trim().slice(0, 100),
+              id: e.id || '', name: attr(e, 'name'), role: attr(e, 'role'),
+              href: attr(e, 'href'), onclick: attr(e, 'onclick')
+            })).filter(x => x.text || x.onclick || x.href).slice(0, 100),
+            fields: [...document.querySelectorAll('input,select,textarea')].map(e => ({
+              tag: e.tagName.toLowerCase(), type: attr(e, 'type'), id: e.id || '',
+              name: attr(e, 'name'), placeholder: attr(e, 'placeholder'),
+              ariaLabel: attr(e, 'aria-label'),
+              checked: e.type === 'radio' || e.type === 'checkbox' ? e.checked : undefined,
+              onclick: attr(e, 'onclick')
+            })).slice(0, 100),
+            forms: [...document.forms].map((form, index) => ({
+              index, id: form.id || '', name: attr(form, 'name'),
+              method: (attr(form, 'method') || 'get').toLowerCase(),
+              action: attr(form, 'action'), onsubmit: attr(form, 'onsubmit'),
+              controls: [...form.querySelectorAll('input,select,textarea,button')].map(e => ({
+                tag: e.tagName.toLowerCase(), type: attr(e, 'type'),
+                id: e.id || '', name: attr(e, 'name'),
+                onclick: attr(e, 'onclick')
+              })).slice(0, 80)
+            })).slice(0, 20),
+            tables: [...document.querySelectorAll('table')].map((table, index) => ({
+              index,
+              headers: [...table.querySelectorAll('tr:first-child th, tr:first-child td')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 30),
+              rowCount: Math.max(0, table.querySelectorAll('tr').length - 1),
+              rows: [...table.querySelectorAll('tr')].slice(0, 100).map((row, rowIndex) => ({
+                rowIndex, className: typeof row.className === 'string' ? row.className : '',
+                onclick: attr(row, 'onclick'), role: attr(row, 'role'),
+                cellCount: row.querySelectorAll(':scope > th, :scope > td').length,
+                cells: [...row.querySelectorAll(':scope > th, :scope > td')].map((cell, cellIndex) => ({
+                  cellIndex, className: typeof cell.className === 'string' ? cell.className : '',
+                  onclick: attr(cell, 'onclick'), role: attr(cell, 'role'),
+                  controls: [...cell.querySelectorAll('a,button,input[type=button],input[type=submit],[role=button]')].slice(0, 12).map(el => ({
+                    tag: el.tagName.toLowerCase(), text: (el.innerText || (el.type === 'hidden' ? '' : el.value) || '').trim().slice(0, 80),
+                    href: attr(el, 'href'), onclick: attr(el, 'onclick'),
+                    id: el.id || '', name: attr(el, 'name')
+                  }))
+                }))
+              }))
+            })).slice(0, 30),
+            visibleNavigation: [...document.querySelectorAll('a[href]')].filter(visible).map(a => ({
+              text: (a.innerText || '').trim().slice(0, 80),
+              href: attr(a, 'href'), onclick: attr(a, 'onclick')
+            })).filter(a => a.text || a.onclick).slice(0, 80),
+            relevantScripts: [...document.scripts].map(s => s.src).filter(Boolean).slice(0, 30)
+          };
+        }""")
         return {"ok": True, "url": url, "title": title, "structure": structure}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Falha ao inspecionar interface: {type(exc).__name__}: {exc}")
