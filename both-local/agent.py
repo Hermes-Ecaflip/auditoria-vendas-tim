@@ -397,7 +397,10 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         normalized.append(gsm)
 
     # Remove duplicidades preservando a ordem, sem registrar os números em logs.
-    unique_gsms = list(dict.fromkeys(normalized))
+    source_indexes: dict[str, list[int]] = {}
+    for index, gsm in enumerate(normalized, start=1):
+        source_indexes.setdefault(gsm, []).append(index)
+    unique_gsms = list(source_indexes)
     results: list[dict[str, Any]] = []
     totals = {
         "requested": len(normalized),
@@ -405,6 +408,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         "duplicatesSkipped": len(normalized) - len(unique_gsms),
         "contractsRead": 0,
         "fidelityRows": 0,
+        "noContracts": 0,
         "errors": 0,
     }
 
@@ -412,6 +416,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         gsm_result: dict[str, Any] = {
             "item": gsm_index,
             "gsmMasked": f"***{gsm[-4:]}",
+            "sourceIndexes": source_indexes[gsm],
             "status": "pending",
             "contracts": [],
         }
@@ -422,6 +427,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             contract_count = await _page.locator('tr[onclick*="contratosCliente.htm"]').count() if _page and not _page.is_closed() else 0
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
+                totals["noContracts"] += 1
                 results.append(gsm_result)
                 continue
 
