@@ -171,6 +171,56 @@ async def inspect_cbcf() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Falha ao inspecionar interface: {type(exc).__name__}: {exc}")
 
 
+@app.post("/api/cbcf/search-gsm")
+async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
+    """Pesquisa um GSM no formulário visível do CBCF e devolve somente resultados visíveis."""
+    if not _page or _page.is_closed():
+        raise HTTPException(status_code=409, detail="Navegador do Both não está aberto.")
+    gsm = "".join(ch for ch in str(payload.get("gsm", "")) if ch.isdigit())
+    if len(gsm) < 10 or len(gsm) > 13:
+        raise HTTPException(status_code=422, detail="Informe um GSM com 10 a 13 dígitos.")
+    if "cbcf.timbrasil.com.br" not in _page.url.lower():
+        raise HTTPException(status_code=409, detail="A página atual não é do CBCF.")
+    async with _lock:
+        try:
+            radio = _page.locator("#busca4")
+            phone = _page.locator("#txtTelefone")
+            submit = _page.locator("#btnBuscar")
+            if not await radio.count() or not await phone.count() or not await submit.count():
+                raise HTTPException(status_code=409, detail="Os controles de busca por GSM não foram encontrados nesta tela.")
+            await radio.check(force=True)
+            await phone.fill(gsm)
+            try:
+                async with _page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
+                    await submit.click()
+            except Exception:
+                await submit.click() if await submit.is_visible() else None
+                try:
+                    await _page.wait_for_load_state("domcontentloaded", timeout=10000)
+                except Exception:
+                    pass
+            await _page.wait_for_timeout(900)
+            result = await _page.evaluate("""() => {
+              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+              const text = e => (e.innerText || '').trim();
+              return {
+                headings: [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(text).filter(Boolean).slice(0,30),
+                pageText: text(document.querySelector('main') || document.body).slice(0,18000),
+                tables: [...document.querySelectorAll('table')].filter(visible).map((table,index) => ({
+                  index,
+                  headers: [...table.querySelectorAll('tr:first-child th, tr:first-child td')].map(text).filter(Boolean),
+                  rows: [...table.querySelectorAll('tr')].slice(1,101).map(row => [...row.querySelectorAll('th,td')].map(text)).filter(row => row.some(Boolean))
+                })).slice(0,20),
+                links: [...document.querySelectorAll('a[href]')].filter(visible).map(a => ({text:text(a),href:a.getAttribute('href')||''})).filter(a => a.text).slice(0,100)
+              };
+            }""")
+            return {"ok": True, "searchedGsm": gsm, "url": _page.url, "title": await _page.title(), "result": result}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Falha na pesquisa de GSM: {type(exc).__name__}: {exc}")
+
+
 @app.post("/api/cbcf/stop")
 async def stop_cbcf() -> dict[str, Any]:
     async with _lock:
