@@ -255,6 +255,65 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"Falha na pesquisa de GSM: {type(exc).__name__}: {exc}")
 
 
+@app.post("/api/cbcf/open-contract")
+async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
+    """Abre um contrato pela ação JavaScript da linha, sem expor identificadores."""
+    if not _page or _page.is_closed():
+        raise HTTPException(status_code=409, detail="Navegador do Both não está aberto.")
+    row_index = payload.get("rowIndex")
+    if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index not in (1, 2):
+        raise HTTPException(status_code=422, detail="Informe rowIndex 1 (primeiro contrato) ou 2 (segundo contrato).")
+    async with _lock:
+        try:
+            if "cbcf.timbrasil.com.br" not in _page.url.lower():
+                raise HTTPException(status_code=409, detail="A página atual não é do CBCF.")
+            if not await _page.locator("table").count() or await _page.locator("table").count() < 2:
+                raise HTTPException(status_code=409, detail="Pesquise um GSM antes de abrir um contrato.")
+            row = _page.locator("table").nth(1).locator("tr").nth(row_index)
+            onclick = await row.get_attribute("onclick")
+            if not onclick or "contratosCliente.htm" not in onclick:
+                raise HTTPException(status_code=409, detail="A linha selecionada não contém a ação esperada de abertura de contrato.")
+            try:
+                async with _page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
+                    await row.click()
+            except Exception:
+                # CBCF pode submeter o formulário sem disparar navegação convencional.
+                await _page.wait_for_timeout(1500)
+            await _page.wait_for_timeout(700)
+            structure = await _page.evaluate("""() => {
+              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+              const text = e => (e.innerText || e.value || '').trim();
+              return {
+                headings: [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(text).filter(Boolean).slice(0,30),
+                tabs: [...document.querySelectorAll('a,button,input[type=button],input[type=submit],[role=tab]')].filter(visible).map(e => ({
+                  tag: e.tagName.toLowerCase(), text: text(e).slice(0,100),
+                  role: e.getAttribute('role') || '', href: e.getAttribute('href') || '',
+                  onclick: e.getAttribute('onclick') || ''
+                })).filter(x => x.text || x.role === 'tab' || x.onclick).slice(0,100),
+                forms: [...document.forms].map((f,index) => ({
+                  index, id: f.id || '', method: (f.method || 'get').toLowerCase(),
+                  action: f.getAttribute('action') || '',
+                  controls: [...f.querySelectorAll('input,select,textarea,button')].map(e => ({
+                    tag: e.tagName.toLowerCase(), type: e.getAttribute('type') || '',
+                    id: e.id || '', name: e.getAttribute('name') || '',
+                    onclick: e.getAttribute('onclick') || ''
+                  })).slice(0,100)
+                })).slice(0,20),
+                tables: [...document.querySelectorAll('table')].filter(visible).map((t,index) => ({
+                  index,
+                  headers: [...t.querySelectorAll('tr:first-child th,tr:first-child td')].map(text).filter(Boolean).slice(0,30),
+                  rowCount: Math.max(0,t.querySelectorAll('tr').length-1)
+                })).slice(0,30),
+                visibleTextLength: text(document.querySelector('main') || document.body).length
+              };
+            }""")
+            return {"ok": True, "url": _page.url, "title": await _page.title(), "structure": structure}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Falha ao abrir contrato: {type(exc).__name__}: {exc}")
+
+
 @app.post("/api/cbcf/stop")
 async def stop_cbcf() -> dict[str, Any]:
     async with _lock:
