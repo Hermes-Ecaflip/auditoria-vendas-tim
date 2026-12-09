@@ -384,8 +384,12 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
 async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     """Consulta GSMs em sequência e retorna apenas tipo de contrato e fidelizações."""
     raw_gsms = payload.get("gsms")
+    # PowerShell 5.1 pode serializar uma coleção de um único item como string.
+    # Aceita string ou lista para manter compatibilidade com ambos os formatos.
+    if isinstance(raw_gsms, str):
+        raw_gsms = [raw_gsms]
     if not isinstance(raw_gsms, list) or not raw_gsms:
-        raise HTTPException(status_code=422, detail="Envie uma lista não vazia em gsms.")
+        raise HTTPException(status_code=422, detail="Envie um GSM ou uma lista não vazia em gsms.")
     if len(raw_gsms) > 200:
         raise HTTPException(status_code=422, detail="O limite por lote é de 200 GSMs.")
 
