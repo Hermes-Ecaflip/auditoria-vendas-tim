@@ -135,7 +135,10 @@ async def inspect_cbcf() -> dict[str, Any]:
             id: e.id || '',
             name: e.getAttribute('name') || '',
             placeholder: e.getAttribute('placeholder') || '',
-            ariaLabel: e.getAttribute('aria-label') || ''
+            ariaLabel: e.getAttribute('aria-label') || '',
+            valueAttribute: e.getAttribute('value') || '',
+            checked: e.type === 'radio' ? e.checked : undefined,
+            onclick: e.getAttribute('onclick') || ''
           })).slice(0, 100),
           forms: [...document.forms].map((form, index) => ({
             index,
@@ -143,11 +146,14 @@ async def inspect_cbcf() -> dict[str, Any]:
             name: form.getAttribute('name') || '',
             method: (form.getAttribute('method') || 'get').toLowerCase(),
             action: form.getAttribute('action') || '',
+            onsubmit: form.getAttribute('onsubmit') || '',
             controls: [...form.querySelectorAll('input,select,textarea,button')].map(e => ({
               tag: e.tagName.toLowerCase(),
               type: e.getAttribute('type') || '',
               id: e.id || '',
-              name: e.getAttribute('name') || ''
+              name: e.getAttribute('name') || '',
+              valueAttribute: e.getAttribute('value') || '',
+              onclick: e.getAttribute('onclick') || ''
             })).slice(0, 80)
           })).slice(0, 20),
           tables: [...document.querySelectorAll('table')].map((table, index) => ({
