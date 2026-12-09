@@ -877,7 +877,15 @@
         });
         renderRows();
       }
-      if (bothBatchResult) bothBatchResult.textContent = "Consulta técnica concluída: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização encontrados · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado ainda não libera vendas: falta vincular cada contrato à operação e conferir os dados completos da fidelização.";
+      const evaluatedSales = state.results.filter(row =>
+        row.cbcfSaleCheck && ["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck.status)
+      );
+      const activeAtSale = evaluatedSales.filter(row => row.cbcfSaleCheck.status === "fidelity_active_on_sale_date").length;
+      const noActiveAtSale = evaluatedSales.filter(row => row.cbcfSaleCheck.status === "no_fidelity_on_sale_date").length;
+      const pendingSaleChecks = state.results.filter(row =>
+        row.cbcfRequired && (!row.cbcfSaleCheck || !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck.status))
+      ).length;
+      if (bothBatchResult) bothBatchResult.textContent = "Consulta técnica concluída: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Avaliação por contrato/data: " + evaluatedSales.length + " vendas avaliadas · " + activeAtSale + " com vigência na data da venda · " + noActiveAtSale + " sem vigência listada nessa data · " + pendingSaleChecks + " pendentes ou inconclusivas. Nenhuma venda é liberada automaticamente.";
       updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
     } catch (error) {
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
