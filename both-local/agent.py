@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import unicodedata
+from datetime import datetime, date
 from pathlib import Path
 from typing import Any
 
@@ -399,7 +402,7 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/cbcf/batch-fidelities")
 async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
-    """Consulta GSMs em sequência e retorna apenas tipo de contrato e fidelizações."""
+    """Consulta GSMs e avalia contrato exato/data da venda sem liberar a operação."""
     raw_gsms = payload.get("gsms")
     # PowerShell 5.1 pode serializar uma coleção de um único item como string.
     # Aceita string ou lista para manter compatibilidade com ambos os formatos.
@@ -416,6 +419,57 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         if len(gsm) < 10 or len(gsm) > 13:
             raise HTTPException(status_code=422, detail="Cada GSM deve conter de 10 a 13 dígitos.")
         normalized.append(gsm)
+
+    # Recebe apenas referências internas de venda, GSM, contrato e data.
+    # Não recebe nome, CPF ou outros dados cadastrais.
+    raw_sales = payload.get("sales", [])
+    if raw_sales is None:
+        raw_sales = []
+    if not isinstance(raw_sales, list) or len(raw_sales) > 5000:
+        raise HTTPException(status_code=422, detail="sales deve ser uma lista com no máximo 5.000 registros.")
+    expected_sales_by_gsm: dict[str, list[dict[str, str]]] = {}
+    for item in raw_sales:
+        if not isinstance(item, dict):
+            continue
+        sale_id = str(item.get("saleId", "")).strip()
+        if not sale_id or len(sale_id) > 80 or not re.fullmatch(r"[A-Za-z0-9_-]+", sale_id):
+            continue
+        sale_gsm = "".join(ch for ch in str(item.get("gsm", "")) if ch.isdigit())
+        if len(sale_gsm) < 10 or len(sale_gsm) > 13:
+            continue
+        sale_contract = "".join(ch for ch in str(item.get("contract", "")) if ch.isdigit())
+        sale_date = str(item.get("saleDate", "")).strip()[:20]
+        expected_sales_by_gsm.setdefault(sale_gsm, []).append({
+            "saleId": sale_id,
+            "contract": sale_contract,
+            "saleDate": sale_date,
+        })
+
+    def parse_audit_date(value: Any) -> date | None:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y"):
+            try:
+                return datetime.strptime(text[:10], fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    def normalized_header(value: Any) -> str:
+        ascii_text = unicodedata.normalize("NFKD", str(value or ""))
+        ascii_text = "".join(ch for ch in ascii_text if not unicodedata.combining(ch))
+        return re.sub(r"[^a-z]", "", ascii_text.casefold())
+
+    def fidelity_period(row: dict[str, Any]) -> tuple[date | None, date | None]:
+        start_value = end_value = None
+        for key, value in row.items():
+            key_norm = normalized_header(key)
+            if key_norm in ("criacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"):
+                start_value = value
+            elif key_norm in ("expiracao", "dataexpiracao", "fim", "datafim", "fimvigencia"):
+                end_value = value
+        return parse_audit_date(start_value), parse_audit_date(end_value)
 
     # Remove duplicidades preservando a ordem, sem registrar os números em logs.
     source_indexes: dict[str, list[int]] = {}
@@ -447,8 +501,35 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             # A busca é repetida antes de cada contrato porque abrir um contrato
             # tira o navegador da tela de resultados do cliente.
             await search_gsm({"gsm": gsm})
-            contract_count = await _page.locator('tr[onclick*="contratosCliente.htm"]').count() if _page and not _page.is_closed() else 0
+            contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]') if _page and not _page.is_closed() else None
+            contract_count = await contract_rows.count() if contract_rows is not None else 0
             gsm_result["contractsAvailable"] = contract_count
+            expected_for_gsm = expected_sales_by_gsm.get(gsm, [])
+            expected_contracts = {
+                sale["contract"] for sale in expected_for_gsm if sale.get("contract")
+            }
+            visible_contract_rows: list[list[str]] = []
+            if contract_rows is not None and contract_count:
+                visible_contract_rows = await contract_rows.evaluate_all("""rows => rows.map(row =>
+                  [...row.querySelectorAll(':scope > th, :scope > td')].map(cell => (cell.innerText || '').trim())
+                )""")
+            matched_sales_by_row: dict[int, list[str]] = {}
+            for row_number, cells in enumerate(visible_contract_rows, start=1):
+                cell_digits = {
+                    "".join(ch for ch in str(cell) if ch.isdigit())
+                    for cell in cells
+                }
+                row_text = " ".join(str(cell) for cell in cells)
+                row_matches = []
+                for sale in expected_for_gsm:
+                    expected = sale.get("contract", "")
+                    if not expected:
+                        continue
+                    # Match exato em uma célula ou token numérico isolado na linha.
+                    if expected in cell_digits or re.search(r"(?<!\d)" + re.escape(expected) + r"(?!\d)", row_text):
+                        row_matches.append(sale["saleId"])
+                if row_matches:
+                    matched_sales_by_row[row_number] = sorted(set(row_matches))
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
@@ -495,6 +576,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         "rowIndex": row_index,
                         "contractType": contract_type,
                         "heading": heading,
+                        "matchesSaleContract": bool(matched_sales_by_row.get(row_index)),
+                        "matchedSaleIds": matched_sales_by_row.get(row_index, []),
                         "status": "partial" if fidelity_read_errors else "completed",
                         "fidelityReadErrors": fidelity_read_errors,
                         "fidelities": fidelity_data,
@@ -531,12 +614,90 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
 
         results.append(gsm_result)
 
+    # Calcula a situação temporal apenas quando existe exatamente um contrato
+    # visível que corresponde ao número informado no relatório da venda.
+    sale_checks: list[dict[str, Any]] = []
+    for gsm, sales_for_gsm in expected_sales_by_gsm.items():
+        gsm_result = next((item for item in results if any(
+            source_indexes.get(gsm, []) and index in item.get("sourceIndexes", [])
+            for index in source_indexes.get(gsm, [])
+        )), None)
+        contracts_for_gsm = gsm_result.get("contracts", []) if gsm_result else []
+        for sale in sales_for_gsm:
+            sale_date = parse_audit_date(sale.get("saleDate"))
+            expected_contract = sale.get("contract", "")
+            if not expected_contract:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "sale_contract_missing",
+                    "label": "Número do contrato não identificado no relatório",
+                })
+                continue
+            matches = [contract for contract in contracts_for_gsm
+                       if sale["saleId"] in contract.get("matchedSaleIds", [])]
+            if not matches:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "contract_not_matched",
+                    "label": "Contrato exato não localizado nas linhas visíveis do CBCF",
+                })
+                continue
+            if len(matches) != 1:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "ambiguous_contract_match",
+                    "label": "Mais de um contrato CBCF corresponde ao número informado",
+                })
+                continue
+            contract = matches[0]
+            if contract.get("status") != "completed":
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "fidelity_read_incomplete",
+                    "label": "Contrato identificado, mas a leitura das fidelizações ficou incompleta",
+                })
+                continue
+            if not sale_date:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "sale_date_missing",
+                    "label": "Contrato identificado; data da venda não foi reconhecida",
+                })
+                continue
+            fidelity_data = contract.get("fidelities", {})
+            fidelity_rows: list[dict[str, Any]] = []
+            for tab in ("current", "terminated"):
+                tables = fidelity_data.get(tab, []) if isinstance(fidelity_data, dict) else []
+                if isinstance(tables, list):
+                    for table in tables:
+                        if isinstance(table, dict) and isinstance(table.get("rows"), list):
+                            fidelity_rows.extend(row for row in table["rows"] if isinstance(row, dict))
+            if not fidelity_rows:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "no_fidelity_rows",
+                    "label": "Contrato identificado; nenhuma linha de fidelização encontrada nas duas abas",
+                })
+                continue
+            periods = [fidelity_period(row) for row in fidelity_rows]
+            if any(start is None or end is None for start, end in periods):
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "period_indeterminate",
+                    "label": "Contrato identificado; datas de vigência incompletas ou não reconhecidas",
+                })
+                continue
+            if any(start <= sale_date <= end for start, end in periods if start and end):
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "fidelity_active_on_sale_date",
+                    "label": "Há fidelização cuja vigência inclui a data da venda",
+                })
+            else:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "no_fidelity_on_sale_date",
+                    "label": "Nenhuma vigência listada inclui a data da venda",
+                })
+
     return {
         "ok": totals["errors"] == 0,
         "summary": totals,
         "results": results,
-        "privacy": "GSMs mascarados; dados cadastrais e identificadores de contrato não são retornados.",
-        "validationNote": "Consulta técnica concluída não significa venda aprovada. A auditoria deve cruzar fidelizações e demais fontes antes de qualquer liberação.",
+        "saleChecks": sale_checks,
+        "privacy": "GSMs mascarados; números de contrato, dados cadastrais e valores identificadores não são retornados.",
+        "validationNote": "A correspondência exige número do contrato exato visível no CBCF. A análise temporal é evidência técnica, não aprovação automática da venda.",
     }
 
 @app.post("/api/cbcf/stop")
