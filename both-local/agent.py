@@ -469,12 +469,17 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     contract_type = "fiber" if "fiber" in heading.casefold() else "mobile" if any(term in heading.casefold() for term in ("pós-pago", "pré-pago", "cliente móvel")) else "unknown"
 
                     fidelity_data: dict[str, Any] = {}
+                    fidelity_read_errors: list[str] = []
                     for tab in ("current", "terminated"):
                         try:
                             read_result = await read_fidelities({"tab": tab})
-                            fidelity_data[tab] = read_result.get("data", {}).get("fidelityTables", [])
+                            tables = read_result.get("data", {}).get("fidelityTables", [])
+                            fidelity_data[tab] = tables
+                            if not tables:
+                                fidelity_read_errors.append(f"{tab}: tabela de fidelizações não identificada")
                         except HTTPException as exc:
                             fidelity_data[tab] = {"error": exc.status_code, "message": exc.detail}
+                            fidelity_read_errors.append(f"{tab}: HTTP {exc.status_code}")
 
                     row_count = sum(
                         len(table.get("rows", []))
@@ -484,10 +489,14 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     )
                     totals["contractsRead"] += 1
                     totals["fidelityRows"] += row_count
+                    if fidelity_read_errors:
+                        totals["errors"] += len(fidelity_read_errors)
                     gsm_result["contracts"].append({
                         "rowIndex": row_index,
                         "contractType": contract_type,
                         "heading": heading,
+                        "status": "partial" if fidelity_read_errors else "completed",
+                        "fidelityReadErrors": fidelity_read_errors,
                         "fidelities": fidelity_data,
                     })
                 except HTTPException as exc:
