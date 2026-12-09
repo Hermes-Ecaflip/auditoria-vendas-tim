@@ -17,6 +17,7 @@ O perfil persistente fica em \`both-local/.both-profile\`. Não compartilhe essa
 - \`POST /api/cbcf/start\`
 - \`GET /api/cbcf/inspect\`
 - \`POST /api/cbcf/search-gsm\`
+- \`POST /api/cbcf/search-cpf-cnpj\`
 - \`POST /api/cbcf/open-contract\`
 - \`POST /api/cbcf/read-fidelities\`
 - \`POST /api/cbcf/inspect-fidelity-actions\`
@@ -40,7 +41,7 @@ Essa rota informa cabeçalhos, quantidade de linhas, posição de possíveis con
 
 ## Consulta em lote
 
-O painel envia GSMs e referências locais de venda (GSM, número do contrato e data). O agente consulta até 50 contratos por GSM, lê abas correntes e terminadas e tenta localizar o número exato do contrato em uma célula visível da linha do CBCF.
+O painel envia GSMs e referências locais de venda (GSM, número do contrato e data); quando existe CPF/CNPJ válido e não ambíguo, também pesquisa o histórico por documento. O agente consulta até 500 contratos visíveis por GSM, lê abas correntes e terminadas e tenta localizar o número exato do contrato em uma célula visível da linha do CBCF. A busca por documento retorna contagens e GSMs relacionados, sem devolver o CPF/CNPJ.
 
 A avaliação temporal só é produzida quando:
 - existe um único número de contrato confiável no registro da venda;
@@ -48,7 +49,7 @@ A avaliação temporal só é produzida quando:
 - as duas abas de fidelização foram lidas;
 - a data da venda e as datas de criação/expiração são reconhecidas.
 
-Casos ambíguos, incompletos ou sem datas ficam pendentes. A coleta não libera vendas automaticamente. Os detalhes internos de cada fidelização, benefício e multa ainda não estão implementados/homologados.
+Casos ambíguos, incompletos ou sem datas ficam pendentes. Controles de fidelização explicitamente rotulados como visualização/consulta podem ser abertos para tentar ler campos de benefício e multa; esse caminho é condicional e ainda precisa de homologação numa consulta CBCF real. A coleta não executa liberação operacional no CBCF.
 
 ## Segurança
 

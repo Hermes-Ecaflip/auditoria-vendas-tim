@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import unicodedata
@@ -17,6 +18,7 @@ from audit_helpers import contract_number_matches, digits_only, fidelity_period,
 ROOT = Path(__file__).resolve().parent
 PROFILE_DIR = ROOT / ".both-profile"
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
+MAX_CONTRACTS_PER_GSM = 500
 
 app = FastAPI(title="Both Local Agent", version="0.1.0")
 app.add_middleware(
@@ -47,6 +49,8 @@ _state: dict[str, Any] = {
 _headless = False
 _window_minimized = False
 _restore_window_bounds: dict[str, int] | None = None
+_person_search_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+PERSON_SEARCH_CACHE_SECONDS = 15 * 60
 
 
 async def _close_browser() -> None:
@@ -364,14 +368,103 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"Falha na pesquisa de GSM: {type(exc).__name__}: {exc}")
 
 
+def _masked_document(document: str) -> str:
+    return "***" + document[-4:]
+
+
+async def search_person_document(payload: dict[str, Any]) -> dict[str, Any]:
+    """Pesquisa o histórico por CPF/CNPJ sem devolver o documento pesquisado."""
+    if not _page or _page.is_closed():
+        raise HTTPException(status_code=409, detail="Navegador do Both não está aberto.")
+    document = "".join(ch for ch in str(payload.get("cpfCnpj", "")) if ch.isdigit())
+    if len(document) not in (11, 14):
+        raise HTTPException(status_code=422, detail="Informe CPF com 11 ou CNPJ com 14 dígitos.")
+    if "cbcf.timbrasil.com.br" not in _page.url.lower():
+        raise HTTPException(status_code=409, detail="A página atual não é do CBCF.")
+    async with _lock:
+        try:
+            radio = _page.locator("#busca2")
+            field = _page.locator("#txtCPFCNPJ")
+            submit = _page.locator("#btnBuscar")
+            if not await radio.count() or not await field.count() or not await submit.count():
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+                await _page.wait_for_timeout(500)
+                radio, field, submit = _page.locator("#busca2"), _page.locator("#txtCPFCNPJ"), _page.locator("#btnBuscar")
+            if not await radio.count() or not await field.count() or not await submit.count():
+                raise HTTPException(status_code=409, detail="Busca por CPF/CNPJ não está disponível nesta tela CBCF.")
+            await radio.check(force=True)
+            await field.fill(document)
+            try:
+                async with _page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
+                    await submit.click()
+            except Exception:
+                try:
+                    await _page.wait_for_load_state("domcontentloaded", timeout=10000)
+                except Exception:
+                    pass
+                await _page.wait_for_timeout(1000)
+            await _page.wait_for_timeout(500)
+            result = await _page.evaluate("""() => {
+              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+              const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+              const digit = s => (s || '').replace(/\\D/g, '');
+              const tables = [...document.querySelectorAll('table')].filter(visible).map((table, tableIndex) => {
+                const allRows = [...table.querySelectorAll('tr')];
+                const headerIndex = allRows.findIndex(row => [...row.querySelectorAll(':scope > th,:scope > td')].some(cell => /c[oó]digo de cliente|cpf|cnpj/i.test(norm(cell.innerText))));
+                if (headerIndex < 0) return null;
+                const headerCells = [...allRows[headerIndex].querySelectorAll(':scope > th,:scope > td')];
+                const headers = headerCells.map(cell => norm(cell.innerText));
+                const rows = allRows.slice(headerIndex + 1).map((row, rowOffset) => {
+                  const cells = [...row.querySelectorAll(':scope > th,:scope > td')];
+                  if (!cells.some(cell => norm(cell.innerText))) return null;
+                  const relatedGsms = [];
+                  headers.forEach((header, index) => {
+                    if (!/gsm|telefone|celular|linha/i.test(header)) return;
+                    const value = digit(cells[index]?.innerText || '');
+                    if (value.length >= 10 && value.length <= 13) relatedGsms.push(value);
+                  });
+                  return {
+                    rowIndex: headerIndex + rowOffset + 1,
+                    clickable: !!row.getAttribute('onclick') || !!row.getAttribute('ondblclick') || !!row.querySelector('a[href],button,[role=button]'),
+                    relatedGsms: [...new Set(relatedGsms)]
+                  };
+                }).filter(Boolean);
+                return {tableIndex, headers, rows};
+              }).filter(Boolean);
+              const clientTables = tables.filter(table => table.headers.some(header => /c[oó]digo de cliente/i.test(header)));
+              return {
+                headings: [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(e => norm(e.innerText)).filter(Boolean).slice(0,20),
+                tables,
+                clientCount: clientTables.reduce((sum, table) => sum + table.rows.length, 0),
+                relatedGsms: [...new Set(clientTables.flatMap(table => table.rows.flatMap(row => row.relatedGsms)))]
+              };
+            }""")
+            return {
+                "ok": True,
+                "searchedDocumentMasked": _masked_document(document),
+                "url": _page.url,
+                "result": result,
+                "privacy": "O CPF/CNPJ foi enviado somente ao formulário CBCF autenticado e não é devolvido nem registrado em logs.",
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Falha na busca de histórico CBCF: {type(exc).__name__}: {exc}")
+
+
+@app.post("/api/cbcf/search-cpf-cnpj")
+async def search_cpf_cnpj(payload: dict[str, Any]) -> dict[str, Any]:
+    return await search_person_document(payload)
+
+
 @app.post("/api/cbcf/open-contract")
 async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
     """Abre um contrato pela ação JavaScript da linha, sem expor identificadores."""
     if not _page or _page.is_closed():
         raise HTTPException(status_code=409, detail="Navegador do Both não está aberto.")
     row_index = payload.get("rowIndex")
-    if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index < 1 or row_index > 50:
-        raise HTTPException(status_code=422, detail="Informe rowIndex entre 1 e 50.")
+    if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index < 1 or row_index > MAX_CONTRACTS_PER_GSM:
+        raise HTTPException(status_code=422, detail=f"Informe rowIndex entre 1 e {MAX_CONTRACTS_PER_GSM}.")
     async with _lock:
         try:
             if "cbcf.timbrasil.com.br" not in _page.url.lower():
@@ -504,7 +597,7 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     }))
                   };
                 });
-                matches.push({headers, rows: values, rowActions});
+                matches.push({tableIndex: tables.indexOf(table), headerIndex, headers, rows: values, rowActions});
               }
               const headings = [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(e => norm(e.innerText)).filter(Boolean);
               const activeTab = [...document.querySelectorAll('a')].filter(visible).map(a => ({
@@ -513,6 +606,94 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
               })).filter(a => /Fideliza|Pós-Pago/i.test(a.text));
               return {headings, activeTab, fidelityTables: matches};
             }""")
+            if payload.get("includeDetails") is True:
+                source_page = _page
+                for table in data.get("fidelityTables", []):
+                    table_index = int(table.get("tableIndex", -1))
+                    header_index = int(table.get("headerIndex", 0))
+                    for action in table.get("rowActions", []):
+                        control_candidates = [
+                            (index, control) for index, control in enumerate(action.get("controls", []))
+                            if re.search(r"detalh|visualiz|consultar|ver fideliza", str(
+                                control.get("label") or control.get("title") or control.get("ariaLabel") or ""
+                            ), re.IGNORECASE)
+                            and not re.search(r"editar|alterar|excluir|deletar|remover|cancelar|inativar", str(
+                                control.get("label") or control.get("title") or control.get("ariaLabel") or ""
+                            ), re.IGNORECASE)
+                        ]
+                        if table_index < 0 or not control_candidates:
+                            continue
+                        control_index = control_candidates[0][0]
+                        dom_row_index = header_index + 1 + int(action.get("rowIndex", -1))
+                        original_url = source_page.url
+                        pages_before = list(_context.pages) if _context else [source_page]
+                        try:
+                            table_locator = source_page.locator("table:visible").nth(table_index)
+                            row_locator = table_locator.locator("tr").nth(dom_row_index)
+                            controls = row_locator.locator("a:visible,button:visible,input[type=button]:visible,input[type=submit]:visible,[role=button]:visible")
+                            control = controls.nth(control_index)
+                            if not await control.count() or not await control.is_visible():
+                                continue
+                            await control.click(timeout=5000)
+                            await source_page.wait_for_timeout(500)
+                            detail_page = next((page for page in (_context.pages if _context else []) if page not in pages_before), source_page)
+                            fields = await detail_page.evaluate("""() => {
+                              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+                              const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+                              const allowed = /categoria|tipo\\s+de\\s+benef[ií]cio|motivo|data\\s+(de\\s+)?cria|data\\s+(de\\s+)?expira|desconto|status|multa|forma\\s+(de\\s+)?multa/i;
+                              const fields = {};
+                              const roots = [...document.querySelectorAll('[role=dialog],dialog,.modal,.ui-dialog')].filter(visible);
+                              const root = roots[0] || document.body;
+                              for (const table of [...root.querySelectorAll('table')].filter(visible)) {
+                                for (const row of table.querySelectorAll('tr')) {
+                                  const cells = [...row.querySelectorAll(':scope > th,:scope > td')];
+                                  if (cells.length < 2) continue;
+                                  const label = norm(cells[0].innerText), value = norm(cells.slice(1).map(c=>c.innerText).join(' '));
+                                  if (label && value && allowed.test(label)) fields[label] = value;
+                                }
+                              }
+                              for (const dt of root.querySelectorAll('dt')) {
+                                const label = norm(dt.innerText), value = norm(dt.nextElementSibling?.innerText || '');
+                                if (label && value && allowed.test(label)) fields[label] = value;
+                              }
+                              for (const label of root.querySelectorAll('label')) {
+                                const name = norm(label.innerText), control = label.control || label.parentElement?.querySelector('input,textarea,select');
+                                const value = norm(control?.value || control?.innerText || '');
+                                if (name && value && allowed.test(name)) fields[name] = value;
+                              }
+                              return fields;
+                            }""")
+                            if detail_page is not source_page:
+                                await detail_page.close()
+                            else:
+                                dialogs = source_page.locator('[role=dialog]:visible,dialog:visible,.modal:visible,.ui-dialog:visible')
+                                if await dialogs.count():
+                                    close_control = dialogs.first.get_by_text(re.compile(r"fechar|close", re.IGNORECASE)).first
+                                    if await close_control.count():
+                                        await close_control.click(timeout=2000)
+                                    else:
+                                        await source_page.keyboard.press("Escape")
+                                elif source_page.url != original_url:
+                                    await source_page.go_back(wait_until="domcontentloaded", timeout=10000)
+                                else:
+                                    await source_page.keyboard.press("Escape")
+                            if fields:
+                                row_data = table["rows"][int(action["rowIndex"])]
+                                row_data["Detalhes da fidelização"] = fields
+                        except Exception:
+                            # A ação só é tentada em controles rotulados como consulta/visualização.
+                            # Se o CBCF usar outro padrão, preserva-se a tabela original sem arriscar outra ação.
+                            try:
+                                if _context:
+                                    for extra_page in [page for page in _context.pages if page not in pages_before]:
+                                        await extra_page.close()
+                                if not source_page.is_closed() and source_page.url != original_url:
+                                    await source_page.go_back(wait_until="domcontentloaded", timeout=5000)
+                                elif not source_page.is_closed():
+                                    await source_page.keyboard.press("Escape")
+                            except Exception:
+                                pass
+                            continue
             return {"ok": True, "tab": tab, "url": _page.url, "data": data}
         except HTTPException:
             raise
@@ -601,8 +782,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=422, detail="Cada GSM deve conter de 10 a 13 dígitos.")
         normalized.append(gsm)
 
-    # Recebe apenas referências internas de venda, GSM, contrato e data.
-    # Não recebe nome, CPF ou outros dados cadastrais.
+    # Recebe referências de venda, GSM, contrato/data e CPF/CNPJ somente quando
+    # a planilha fornece o documento; o documento não é escrito em logs.
     raw_sales = payload.get("sales", [])
     if raw_sales is None:
         raw_sales = []
@@ -623,6 +804,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         expected_sales_by_gsm.setdefault(sale_gsm, []).append({
             "saleId": sale_id,
             "contract": sale_contract,
+            "cpfCnpj": "".join(ch for ch in str(item.get("cpfCnpj", "")) if ch.isdigit()),
+            "cpfCnpjAmbiguous": item.get("cpfCnpjAmbiguous") is True,
             "contractAmbiguous": item.get("contractAmbiguous") is True,
             "saleDateAmbiguous": item.get("saleDateAmbiguous") is True,
             "saleDate": sale_date,
@@ -633,6 +816,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     for index, gsm in enumerate(normalized, start=1):
         source_indexes.setdefault(gsm, []).append(index)
     unique_gsms = list(source_indexes)
+    person_search_cache: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
     totals = {
         "requested": len(normalized),
@@ -661,10 +845,46 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             "contractsAvailable": 0,
             "contractsOmitted": 0,
             "contracts": [],
+            "personSearches": [],
         }
         try:
             if not await _ensure_user_login():
                 raise HTTPException(status_code=401, detail="O login CBCF não foi confirmado. As consultas restantes não foram realizadas.")
+            person_documents = list(dict.fromkeys(
+                sale["cpfCnpj"] for sale in expected_sales_by_gsm.get(gsm, [])
+                if not sale.get("cpfCnpjAmbiguous") and len(sale.get("cpfCnpj", "")) in (11, 14)
+            ))
+            for document in person_documents:
+                _state["progress"].update(stage=f"Consultando histórico por CPF/CNPJ no CBCF · {_masked_document(document)}.")
+                if document not in person_search_cache:
+                    cache_key = hashlib.sha256(document.encode("ascii")).hexdigest()
+                    cached = _person_search_cache.get(cache_key)
+                    if cached and cached[0] > asyncio.get_running_loop().time():
+                        person_search_cache[document] = cached[1]
+                    else:
+                        try:
+                            person_search_cache[document] = await search_person_document({"cpfCnpj": document})
+                        except HTTPException as exc:
+                            person_search_cache[document] = {"ok": False, "error": f"HTTP {exc.status_code}: {exc.detail}"}
+                        if person_search_cache[document].get("ok"):
+                            _person_search_cache[cache_key] = (
+                                asyncio.get_running_loop().time() + PERSON_SEARCH_CACHE_SECONDS,
+                                person_search_cache[document],
+                            )
+                    if not person_search_cache[document].get("ok"):
+                        totals["errors"] += 1
+                person_result = person_search_cache[document]
+                if person_result.get("ok"):
+                    summary = person_result.get("result", {})
+                    gsm_result["personSearches"].append({
+                        "status": "completed",
+                        "documentMasked": person_result.get("searchedDocumentMasked", ""),
+                        "clientCount": int(summary.get("clientCount", 0)),
+                        "relatedGsms": summary.get("relatedGsms", []),
+                        "tables": summary.get("tables", []),
+                    })
+                else:
+                    gsm_result["personSearches"].append({"status": "error", "message": person_result.get("error", "Busca não concluída.")})
             # A busca é repetida antes de cada contrato porque abrir um contrato
             # tira o navegador da tela de resultados do cliente.
             await search_gsm({"gsm": gsm})
@@ -702,9 +922,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 _state["progress"].update(processed=completed_sales, errors=totals["errors"], pending=total_sales - completed_sales)
                 continue
 
-            # Consulta todos os contratos encontrados, até um limite defensivo.
-            # Se houver mais de 50, registra a quantidade omitida e não aprova o GSM.
-            contracts_to_read = min(contract_count, 50)
+            # Lê cada contrato visível até um limite amplo para proteger a sessão
+            # contra resultados anômalos; acima do limite a coleta fica parcial.
+            contracts_to_read = min(contract_count, MAX_CONTRACTS_PER_GSM)
             gsm_result["contractsOmitted"] = max(0, contract_count - contracts_to_read)
             for row_index in range(1, contracts_to_read + 1):
                 try:
@@ -725,7 +945,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     fidelity_read_errors: list[str] = []
                     for tab in ("current", "terminated"):
                         try:
-                            read_result = await read_fidelities({"tab": tab})
+                            read_result = await read_fidelities({"tab": tab, "includeDetails": True})
                             tables = read_result.get("data", {}).get("fidelityTables", [])
                             fidelity_data[tab] = tables
                             if not tables:

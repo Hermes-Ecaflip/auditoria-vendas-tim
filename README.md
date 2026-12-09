@@ -17,7 +17,7 @@ O perfil persistente do navegador fica em `both-local/.both-profile` e não deve
 2. Consolidar registros pelo identificador transacional: \`Número Ordem Siebel\` no Datasys e \`Protocolo\` no Thalles.
 3. Usar GSM, plano e identificadores de aparelho/acessório como evidências complementares, sem tratar GSM isoladamente como identificador de venda.
 4. Clicar em Conferir vendas; o sistema verifica a sessão e abre a janela de login CBCF apenas quando necessário.
-5. O Both pesquisa cada GSM, percorre até 50 contratos visíveis e lê as abas de fidelizações correntes e terminadas.
+5. O Both pesquisa cada GSM, percorre até 500 contratos visíveis, consulta o histórico por CPF/CNPJ quando o relatório contém documento válido e lê as abas de fidelizações correntes e terminadas.
 6. Quando o relatório contém um único contrato e uma única data consistentes, o agente tenta localizar o número exato do contrato em uma célula visível da linha do CBCF e compara os períodos reconhecidos com a data da venda.
 7. O painel mantém o resultado como pendente quando o vínculo ou a leitura não pode ser comprovado.
 
@@ -38,12 +38,12 @@ O perfil persistente do navegador fica em `both-local/.both-profile` e não deve
 - O painel lê os arquivos no navegador; não os envia a um servidor de aplicação.
 - O agente Both roda localmente em \`127.0.0.1:8765\`, controla um Chromium do Playwright e mantém o perfil autenticado em \`both-local/.both-profile\`.
 - A autenticação CBCF é feita pelo usuário na janela do navegador. Após confirmação, o agente minimiza a mesma janela e mantém o contexto autenticado ativo; fechar a aba do painel não encerra o agente local. Se o CBCF expirar a sessão, a janela será restaurada para novo login.
-- A consulta em lote lê no máximo 50 contratos por GSM. Quando há contratos além desse limite, a coleta fica parcial.
+- A consulta em lote lê no máximo 500 contratos por GSM. Quando há contratos além desse limite, a coleta fica parcial.
 - A correspondência contratual exige o número completo em uma célula visível da linha do contrato; correspondências parciais não são aceitas.
 - A comparação temporal depende de o CBCF apresentar cabeçalhos de criação/início e expiração/fim reconhecidos e datas interpretáveis. Ausência ou ambiguidade mantém a venda pendente.
-- A inspeção estrutural de ações das fidelizações identifica linhas, células e controles potencialmente clicáveis, mas ainda não abre automaticamente os detalhes individuais.
-- Benefício detalhado, multa, método de cálculo e outros campos de telas internas ainda não estão homologados.
-- A interface mantém os registros como provisórios; a aprovação/liberação automática ainda não está habilitada.
+- O lote abre controles de fidelização explicitamente rotulados como visualização/detalhes e tenta capturar os campos permitidos; o fluxo ainda precisa de homologação numa consulta CBCF real.
+- Se o portal não expuser um controle de leitura reconhecível, detalhes internos de benefício, multa e método de cálculo continuam pendentes.
+- A interface classifica cada venda com base no cruzamento dos relatórios, no Green e na evidência temporal CBCF. Resultado aprovado na auditoria não executa liberação operacional no CBCF.
 - O histórico e os checkpoints ficam no IndexedDB deste navegador/dispositivo; não há sincronização entre usuários ou navegadores.
 - A lista da conferência usa categorias, pesquisa, detalhe sob seleção e carregamento em páginas de 100 itens. A barra de progresso reflete o estado publicado pelo agente.
 - A auditoria mais recente é restaurada ao abrir a interface e consultas pendentes podem ser retomadas. Resultados CBCF concluídos são reaproveitados; se um lote falhar antes de salvar, suas consultas poderão se repetir.
