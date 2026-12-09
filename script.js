@@ -349,6 +349,7 @@
         id: "d" + index,
         provisional: true,
         gsm: displaySale.gsm || "Não informado",
+        contract: groupDatasys.map(item => item.contract).find(Boolean) || (other && other.contract) || "",
         saleDate: displaySale.saleDateISO || "",
         customer: displaySale.customer || (other && other.customer) || "Cliente não identificado",
         seller: displaySale.seller || (other && other.seller) || "Não identificado",
@@ -395,6 +396,7 @@
         id: "t" + index,
         provisional: true,
         gsm: sale.gsm || "Não informado",
+        contract: sale.contract || "",
         saleDate: sale.saleDateISO || "",
         customer: sale.customer || "Cliente não identificado",
         seller: sale.seller || "Não identificado",
@@ -618,6 +620,9 @@
             : "Coleta parcial · " + contractCount + " contrato(s)";
         const detail = "Consulta por GSM, sem vínculo ao contrato da venda. " +
           fidelityCount + " fidelização(ões) lida(s)." +
+          (Array.isArray(batch.contractTypes) && batch.contractTypes.length
+            ? " Tipos de contrato: " + batch.contractTypes.join(", ") + "."
+            : "") +
           (omitted ? " " + omitted + " contrato(s) não consultado(s) por limite técnico." : "") +
           (batch.readErrors ? " " + batch.readErrors + " falha(s) na leitura." : "") +
           " A venda permanece pendente até a confirmação do contrato e da vigência.";
