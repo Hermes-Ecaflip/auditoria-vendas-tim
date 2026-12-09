@@ -316,6 +316,64 @@ async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Falha ao abrir contrato: {type(exc).__name__}: {exc}")
 
+@app.post("/api/cbcf/read-fidelities")
+async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
+    """Lê somente a tabela de fidelizações da aba solicitada; não retorna dados cadastrais."""
+    if not _page or _page.is_closed():
+        raise HTTPException(status_code=409, detail="Navegador do Both não está aberto.")
+    tab = str(payload.get("tab", "current")).strip().lower()
+    if tab not in ("current", "terminated"):
+        raise HTTPException(status_code=422, detail="Informe tab como current ou terminated.")
+    async with _lock:
+        try:
+            if "cbcf.timbrasil.com.br" not in _page.url.lower() or "contratoscliente.htm" not in _page.url.lower():
+                raise HTTPException(status_code=409, detail="Abra primeiro os detalhes de um contrato no CBCF.")
+            link_text = "Fidelizações Correntes" if tab == "current" else "Fidelizações Terminadas"
+            link = _page.get_by_role("link", name=link_text, exact=True)
+            if await link.count() == 0:
+                raise HTTPException(status_code=409, detail=f"A aba {link_text} não foi encontrada nesta tela.")
+            # A navegação da aba é feita pelo JavaScript original do CBCF.
+            try:
+                async with _page.expect_navigation(wait_until="domcontentloaded", timeout=20000):
+                    await link.click()
+            except Exception:
+                await _page.wait_for_timeout(1200)
+            await _page.wait_for_timeout(500)
+            data = await _page.evaluate("""() => {
+              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+              const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+              const tables = [...document.querySelectorAll('table')].filter(visible);
+              const matches = [];
+              for (const table of tables) {
+                const rows = [...table.querySelectorAll('tr')].map(row =>
+                  [...row.querySelectorAll(':scope > th, :scope > td')].map(cell => norm(cell.innerText))
+                );
+                const headerIndex = rows.findIndex(row => row.some(cell => /categoria/i.test(cell)) && row.some(cell => /motivo/i.test(cell)));
+                if (headerIndex < 0) continue;
+                const headers = rows[headerIndex];
+                const values = rows.slice(headerIndex + 1).filter(row => row.some(Boolean)).map(row => {
+                  const item = {};
+                  headers.forEach((header, index) => {
+                    if (header) item[header] = row[index] || '';
+                  });
+                  return item;
+                });
+                matches.push({headers, rows: values});
+              }
+              const headings = [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(e => norm(e.innerText)).filter(Boolean);
+              const activeTab = [...document.querySelectorAll('a')].filter(visible).map(a => ({
+                text: norm(a.innerText), className: typeof a.className === 'string' ? a.className : '',
+                ariaCurrent: a.getAttribute('aria-current') || ''
+              })).filter(a => /Fideliza/i.test(a.text));
+              return {headings, activeTab, fidelityTables: matches};
+            }""")
+            return {"ok": True, "tab": tab, "url": _page.url, "data": data}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Falha ao ler fidelizações: {type(exc).__name__}: {exc}")
+
+
 @app.post("/api/cbcf/stop")
 async def stop_cbcf() -> dict[str, Any]:
     async with _lock:
