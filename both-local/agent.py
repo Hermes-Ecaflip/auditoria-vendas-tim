@@ -443,6 +443,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             "saleId": sale_id,
             "contract": sale_contract,
             "contractAmbiguous": item.get("contractAmbiguous") is True,
+            "saleDateAmbiguous": item.get("saleDateAmbiguous") is True,
             "saleDate": sale_date,
         })
 
@@ -628,6 +629,12 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         for sale in sales_for_gsm:
             sale_date = parse_audit_date(sale.get("saleDate"))
             expected_contract = sale.get("contract", "")
+            if sale.get("saleDateAmbiguous") is True:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "sale_date_ambiguous",
+                    "label": "Mais de uma data identificada para as linhas da mesma venda",
+                })
+                continue
             if sale.get("contractAmbiguous") is True:
                 sale_checks.append({
                     "saleId": sale["saleId"], "status": "sale_contract_ambiguous",
