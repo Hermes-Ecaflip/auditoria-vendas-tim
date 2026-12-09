@@ -81,6 +81,36 @@ async def _launch_browser(headless: bool) -> None:
     _headless = headless
     _window_minimized = False
     _restore_window_bounds = None
+    _context.on("page", _on_browser_page)
+
+
+def _on_browser_page(page: Page) -> None:
+    """Keep CBCF popups in the background once authenticated/auditing."""
+    if _headless or not (_window_minimized or _state.get("progress", {}).get("running")):
+        return
+    asyncio.create_task(_minimize_page_window(page))
+
+
+async def _minimize_page_window(page: Page) -> None:
+    if not _context or page.is_closed():
+        return
+    session = None
+    try:
+        session = await _context.new_cdp_session(page)
+        window = await session.send("Browser.getWindowForTarget")
+        if window.get("bounds", {}).get("windowState") != "minimized":
+            await session.send("Browser.setWindowBounds", {
+                "windowId": window["windowId"], "bounds": {"windowState": "minimized"}
+            })
+    except Exception:
+        # Popups CBCF podem ser bloqueados ou fechados antes de obter o alvo CDP.
+        pass
+    finally:
+        if session:
+            try:
+                await session.detach()
+            except Exception:
+                pass
 
 
 async def _set_browser_minimized(minimized: bool) -> None:
@@ -129,6 +159,10 @@ async def _has_authenticated_session() -> bool:
 async def _ensure_user_login() -> bool:
     global _playwright, _context, _page, _headless
     if await _has_authenticated_session():
+        # A sessão pode ter sido autenticada manualmente e a janela restaurada
+        # entre execuções. Sempre reenvia o navegador para segundo plano.
+        if not _headless:
+            await _set_browser_minimized(True)
         return True
     if not _page or _page.is_closed() or _headless:
         if _context:
@@ -852,46 +886,59 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             if not await _ensure_user_login():
                 raise HTTPException(status_code=401, detail="O login CBCF não foi confirmado. As consultas restantes não foram realizadas.")
-            person_documents = list(dict.fromkeys(
-                sale["cpfCnpj"] for sale in expected_sales_by_gsm.get(gsm, [])
-                if not sale.get("cpfCnpjAmbiguous") and len(sale.get("cpfCnpj", "")) in (11, 14)
-            ))
-            for document in person_documents:
-                _state["progress"].update(stage=f"Consultando histórico por CPF/CNPJ no CBCF · {_masked_document(document)}.")
-                if document not in person_search_cache:
-                    cache_key = hashlib.sha256(document.encode("ascii")).hexdigest()
-                    cached = _person_search_cache.get(cache_key)
-                    if cached and cached[0] > asyncio.get_running_loop().time():
-                        person_search_cache[document] = cached[1]
-                    else:
-                        try:
-                            person_search_cache[document] = await search_person_document({"cpfCnpj": document})
-                        except HTTPException as exc:
-                            person_search_cache[document] = {"ok": False, "error": f"HTTP {exc.status_code}: {exc.detail}"}
-                        if person_search_cache[document].get("ok"):
-                            _person_search_cache[cache_key] = (
-                                asyncio.get_running_loop().time() + PERSON_SEARCH_CACHE_SECONDS,
-                                person_search_cache[document],
-                            )
-                    if not person_search_cache[document].get("ok"):
-                        totals["errors"] += 1
-                person_result = person_search_cache[document]
-                if person_result.get("ok"):
-                    summary = person_result.get("result", {})
-                    gsm_result["personSearches"].append({
-                        "status": "completed",
-                        "documentMasked": person_result.get("searchedDocumentMasked", ""),
-                        "clientCount": int(summary.get("clientCount", 0)),
-                        "relatedGsms": summary.get("relatedGsms", []),
-                        "tables": summary.get("tables", []),
-                    })
-                else:
-                    gsm_result["personSearches"].append({"status": "error", "message": person_result.get("error", "Busca não concluída.")})
-            # A busca é repetida antes de cada contrato porque abrir um contrato
-            # tira o navegador da tela de resultados do cliente.
             await search_gsm({"gsm": gsm})
             contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
             contract_count = await contract_rows.count() if contract_rows is not None else 0
+            lookup_gsm = gsm
+            # GSM é a busca primária. Só consulta CPF/CNPJ quando o CBCF não
+            # encontrou contratos; então tenta as linhas GSM relacionadas ao
+            # cadastro, mantendo o vínculo final condicionado ao contrato exato.
+            if contract_count == 0:
+                person_documents = list(dict.fromkeys(
+                    sale["cpfCnpj"] for sale in expected_sales_by_gsm.get(gsm, [])
+                    if not sale.get("cpfCnpjAmbiguous") and len(sale.get("cpfCnpj", "")) in (11, 14)
+                ))
+                for document in person_documents:
+                    _state["progress"].update(stage=f"GSM sem contratos; tentando CPF/CNPJ · {_masked_document(document)}.")
+                    if document not in person_search_cache:
+                        cache_key = hashlib.sha256(document.encode("ascii")).hexdigest()
+                        cached = _person_search_cache.get(cache_key)
+                        if cached and cached[0] > asyncio.get_running_loop().time():
+                            person_search_cache[document] = cached[1]
+                        else:
+                            try:
+                                person_search_cache[document] = await search_person_document({"cpfCnpj": document})
+                            except HTTPException as exc:
+                                person_search_cache[document] = {"ok": False, "error": f"HTTP {exc.status_code}: {exc.detail}"}
+                            if person_search_cache[document].get("ok"):
+                                _person_search_cache[cache_key] = (
+                                    asyncio.get_running_loop().time() + PERSON_SEARCH_CACHE_SECONDS,
+                                    person_search_cache[document],
+                                )
+                    person_result = person_search_cache[document]
+                    if not person_result.get("ok"):
+                        totals["errors"] += 1
+                        gsm_result["personSearches"].append({"status": "error", "message": person_result.get("error", "Busca não concluída.")})
+                        continue
+                    summary = person_result.get("result", {})
+                    related_gsms = summary.get("relatedGsms", [])
+                    gsm_result["personSearches"].append({
+                        "status": "completed", "documentMasked": person_result.get("searchedDocumentMasked", ""),
+                        "clientCount": int(summary.get("clientCount", 0)), "relatedGsms": related_gsms,
+                        "tables": summary.get("tables", []),
+                    })
+                    for related_gsm in related_gsms:
+                        related_gsm = "".join(ch for ch in str(related_gsm) if ch.isdigit())
+                        if len(related_gsm) < 10 or len(related_gsm) > 13 or related_gsm == gsm:
+                            continue
+                        await search_gsm({"gsm": related_gsm})
+                        related_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
+                        related_count = await related_rows.count() if related_rows is not None else 0
+                        if related_count:
+                            lookup_gsm, contract_rows, contract_count = related_gsm, related_rows, related_count
+                            break
+                    if contract_count:
+                        break
             gsm_result["contractsAvailable"] = contract_count
             expected_for_gsm = expected_sales_by_gsm.get(gsm, [])
             expected_contracts = {
@@ -920,7 +967,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             # Sem contrato no relatório, admite vínculo só se o lote tiver uma
             # venda para esse GSM e o CBCF devolver exatamente um contrato.
             # GSM com mais de uma venda/contrato permanece ambíguo e pendente.
-            if contract_count == 1 and len(expected_for_gsm) == 1:
+            if lookup_gsm == gsm and contract_count == 1 and len(expected_for_gsm) == 1:
                 sale = expected_for_gsm[0]
                 if can_infer_unique_gsm_contract(len(expected_for_gsm), contract_count, sale):
                     matched_sales_by_row[1] = [sale["saleId"]]
@@ -932,14 +979,18 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 _state["progress"].update(errors=totals["errors"], pending=total_sales - processed_offset)
                 continue
 
-            # Lê cada contrato visível até um limite amplo para proteger a sessão
-            # contra resultados anômalos; acima do limite a coleta fica parcial.
-            contracts_to_read = min(contract_count, MAX_CONTRACTS_PER_GSM)
-            gsm_result["contractsOmitted"] = max(0, contract_count - contracts_to_read)
-            for row_index in range(1, contracts_to_read + 1):
+            # A lista inteira já foi examinada para identificar correspondências
+            # exatas. Só é necessário abrir contratos associados a uma venda;
+            # ler fidelizações de contratos alheios aumenta o tempo sem alterar
+            # o resultado da auditoria.
+            matched_row_indexes = sorted(matched_sales_by_row)
+            if len(matched_row_indexes) > MAX_CONTRACTS_PER_GSM:
+                gsm_result["contractsOmitted"] = len(matched_row_indexes) - MAX_CONTRACTS_PER_GSM
+                matched_row_indexes = matched_row_indexes[:MAX_CONTRACTS_PER_GSM]
+            for row_index in matched_row_indexes:
                 try:
                     if row_index > 1:
-                        await search_gsm({"gsm": gsm})
+                        await search_gsm({"gsm": lookup_gsm})
                     opened = await open_contract({"rowIndex": row_index})
                     headings = opened.get("structure", {}).get("headings", [])
                     heading = headings[0] if headings else "Contrato não identificado"

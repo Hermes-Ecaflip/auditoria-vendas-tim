@@ -79,5 +79,28 @@
     return "";
   }
 
-  return { buildFallbackMatches, customerDocumentColumns, customerDocumentValues, parseDateOnly };
+  function filterEligibleCbcfSales(rows) {
+    const candidates = rows.filter(row => {
+      const gsm = String(row.gsm ?? "").replace(/\D/g, "");
+      return gsm.length >= 10 && gsm.length <= 13
+        && row.transactionMatched === true
+        && row.greenConfirmed === true
+        && row.cbcfRequired === true
+        && row.contractAmbiguous !== true
+        && row.saleDateAmbiguous !== true
+        && Boolean(parseDateOnly(row.saleDate));
+    });
+    const perGsm = new Map();
+    candidates.forEach(row => {
+      const gsm = String(row.gsm).replace(/\D/g, "");
+      perGsm.set(gsm, (perGsm.get(gsm) || 0) + 1);
+    });
+    return candidates.filter(row => {
+      if (String(row.contract ?? "").replace(/\D/g, "")) return true;
+      const gsm = String(row.gsm).replace(/\D/g, "");
+      return perGsm.get(gsm) === 1;
+    });
+  }
+
+  return { buildFallbackMatches, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly };
 });

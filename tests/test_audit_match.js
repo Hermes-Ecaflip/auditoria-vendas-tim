@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, customerDocumentColumns, customerDocumentValues, parseDateOnly } = require("../audit-match.js");
+const { buildFallbackMatches, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -39,5 +39,12 @@ assert.deepEqual(documentHeaders, ["CPF Cliente", "CNPJ"]);
 assert.deepEqual(customerDocumentValues({ "CPF Cliente": "12345678901", CNPJ: "" }, documentHeaders), {
   key: "12345678901", ambiguous: false
 });
+
+const eligibleSale = { gsm: "61999990000", transactionMatched: true, greenConfirmed: true, cbcfRequired: true, contract: "12345", saleDate: "08122026" };
+assert.equal(filterEligibleCbcfSales([eligibleSale]).length, 1);
+assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, transactionMatched: false }]).length, 0);
+assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, greenConfirmed: false }]).length, 0);
+assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, saleDate: "" }]).length, 0);
+assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, contract: "" }, { ...eligibleSale, contract: "", saleDate: "08122026" }]).length, 0);
 
 console.log("Fallback report matching tests passed.");
