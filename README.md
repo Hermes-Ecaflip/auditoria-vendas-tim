@@ -37,7 +37,7 @@ O perfil persistente do navegador fica em `both-local/.both-profile` e não deve
 
 - O painel lê os arquivos no navegador; não os envia a um servidor de aplicação.
 - O agente Both roda localmente em \`127.0.0.1:8765\`, controla um Chromium do Playwright e mantém o perfil autenticado em \`both-local/.both-profile\`.
-- A autenticação CBCF é feita pelo usuário na janela do navegador. Após confirmação, o perfil persistente é reutilizado pelo agente em modo headless. Não coloque senha, token RSA ou cookies no código.
+- A autenticação CBCF é feita pelo usuário na janela do navegador. Após confirmação, o agente minimiza a mesma janela e mantém o contexto autenticado ativo; fechar a aba do painel não encerra o agente local. Se o CBCF expirar a sessão, a janela será restaurada para novo login.
 - A consulta em lote lê no máximo 50 contratos por GSM. Quando há contratos além desse limite, a coleta fica parcial.
 - A correspondência contratual exige o número completo em uma célula visível da linha do contrato; correspondências parciais não são aceitas.
 - A comparação temporal depende de o CBCF apresentar cabeçalhos de criação/início e expiração/fim reconhecidos e datas interpretáveis. Ausência ou ambiguidade mantém a venda pendente.

@@ -45,10 +45,12 @@ _state: dict[str, Any] = {
     "progress": {"running": False, "total": 0, "processed": 0, "errors": 0, "pending": 0, "stage": "Aguardando início."},
 }
 _headless = False
+_window_minimized = False
+_restore_window_bounds: dict[str, int] | None = None
 
 
 async def _close_browser() -> None:
-    global _context, _playwright, _page, _headless
+    global _context, _playwright, _page, _headless, _window_minimized, _restore_window_bounds
     if _context:
         await _context.close()
     if _playwright:
@@ -57,11 +59,13 @@ async def _close_browser() -> None:
     _playwright = None
     _page = None
     _headless = False
+    _window_minimized = False
+    _restore_window_bounds = None
     _state.update(browser="stopped", cbcfsession="not_started")
 
 
 async def _launch_browser(headless: bool) -> None:
-    global _playwright, _context, _page, _headless
+    global _playwright, _context, _page, _headless, _window_minimized, _restore_window_bounds
     _playwright = await async_playwright().start()
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     _context = await _playwright.chromium.launch_persistent_context(
@@ -71,6 +75,41 @@ async def _launch_browser(headless: bool) -> None:
     )
     _page = _context.pages[0] if _context.pages else await _context.new_page()
     _headless = headless
+    _window_minimized = False
+    _restore_window_bounds = None
+
+
+async def _set_browser_minimized(minimized: bool) -> None:
+    """Minimiza/restaura a janela mantendo o contexto CBCF e os cookies ativos."""
+    global _window_minimized, _restore_window_bounds
+    if not _context or not _page or _page.is_closed() or _headless:
+        return
+    session = await _context.new_cdp_session(_page)
+    try:
+        window = await session.send("Browser.getWindowForTarget")
+        window_id = window["windowId"]
+        current = window.get("bounds", {})
+        if (current.get("windowState") == "minimized") == minimized:
+            _window_minimized = minimized
+            return
+        if minimized:
+            _restore_window_bounds = {
+                key: int(current[key]) for key in ("left", "top", "width", "height") if key in current
+            }
+            await session.send("Browser.setWindowBounds", {
+                "windowId": window_id, "bounds": {"windowState": "minimized"}
+            })
+        else:
+            bounds = dict(_restore_window_bounds or {})
+            bounds["windowState"] = "normal"
+            await session.send("Browser.setWindowBounds", {"windowId": window_id, "bounds": bounds})
+            _restore_window_bounds = None
+        _window_minimized = minimized
+    except Exception as exc:
+        _window_minimized = False
+        _state["message"] = "CBCF autenticado, mas a janela não pôde ser minimizada: " + str(exc)
+    finally:
+        await session.detach()
 
 
 async def _has_authenticated_session() -> bool:
@@ -93,24 +132,15 @@ async def _ensure_user_login() -> bool:
         if _playwright:
             await _playwright.stop()
         await _launch_browser(headless=False)
-        await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+    else:
+        await _set_browser_minimized(False)
+    await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
     _state.update(browser="running", cbcfsession="portal_open", message="A sessão CBCF expirou. Faça login na janela aberta para continuar a auditoria.")
     _state["progress"].update(stage="Aguardando novo login no CBCF.")
     for _ in range(400):
         await asyncio.sleep(1.5)
         if await _has_authenticated_session():
-            await _context.close()
-            await _playwright.stop()
-            await _launch_browser(headless=True)
-            await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
-            await _page.wait_for_timeout(700)
-            if not await _has_authenticated_session():
-                await _context.close()
-                await _playwright.stop()
-                await _launch_browser(headless=False)
-                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
-                _state.update(browser="running", cbcfsession="portal_open", message="Confirme novamente o login CBCF na janela aberta.")
-                continue
+            await _set_browser_minimized(True)
             _state.update(browser="running", cbcfsession="authenticated", message="CBCF autenticado. Retomando consultas pendentes em segundo plano.")
             return True
     return False
@@ -134,22 +164,9 @@ async def cbcf_status() -> dict[str, Any]:
             _state["cbcfsession"] = "authenticated" if authenticated else ("portal_open" if on_cbcf else "browser_open")
             _state["message"] = "CBCF conectado: sessão autenticada indicada pelo botão LOGOUT." if authenticated else ("Portal CBCF aberto; autenticação ainda não confirmada." if on_cbcf else "Navegador aberto; portal CBCF ainda não está na página atual.")
             if authenticated and not _headless and not _state["progress"].get("running"):
-                # Depois do login humano, mantém a sessão persistente e troca a janela
-                # visível por uma instância em segundo plano usando o mesmo perfil.
-                await _context.close()
-                await _playwright.stop()
-                await _launch_browser(headless=True)
-                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
-                await _page.wait_for_timeout(700)
-                authenticated = await _has_authenticated_session()
-                if not authenticated:
-                    await _context.close()
-                    await _playwright.stop()
-                    await _launch_browser(headless=False)
-                    await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
-                    _state.update(cbcfsession="portal_open", message="Confirme novamente o login CBCF na janela aberta.")
-                current_url = _page.url
-                title = await _page.title()
+                # Preserve o mesmo contexto autenticado: encerrar a janela e abrir
+                # outro Chromium pode invalidar sessões vinculadas ao navegador.
+                await _set_browser_minimized(True)
             return {
                 **_state,
                 "url": current_url,
@@ -175,6 +192,9 @@ async def start_cbcf() -> dict[str, Any]:
                 await _context.close()
                 await _playwright.stop()
                 await _launch_browser(headless=False)
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+            elif not authenticated:
+                await _set_browser_minimized(False)
                 await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
             _state.update(browser="running", cbcfsession="authenticated" if authenticated else "portal_open",
                 message="Sessão CBCF reutilizada em segundo plano." if authenticated else "Sessão ausente ou expirada. Faça login na janela do CBCF.")

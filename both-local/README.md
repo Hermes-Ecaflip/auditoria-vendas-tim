@@ -6,7 +6,7 @@ Este serviço faz a ponte entre o painel de auditoria e o navegador autenticado 
 
 Execute `INICIAR.bat` na raiz do projeto com duplo clique. O script prepara o ambiente Python e o Chromium quando necessário, inicia o agente e a interface local e abre o sistema no navegador. Para cada auditoria, carregue os dois relatórios e clique em **Conferir vendas**.
 
-O agente testa primeiro o perfil persistente em segundo plano. Se não encontrar sessão CBCF autenticada, abre uma janela para o usuário fazer login. Após detectar o botão LOGOUT no CBCF, fecha a janela e continua em modo headless. Se a sessão expirar durante a auditoria, o agente volta a abrir o portal para novo login e retoma as consultas pendentes.
+O agente testa primeiro o perfil persistente em segundo plano. Se não encontrar sessão CBCF autenticada, abre uma janela para o usuário fazer login. Após detectar o botão LOGOUT no CBCF, minimiza essa mesma janela e mantém o contexto autenticado em execução, sem fechar e recriar o navegador. Se a sessão expirar durante a auditoria, restaura a janela para novo login e retoma as consultas pendentes. Fechar a aba do painel não encerra o agente local; encerrar o agente ou o navegador CBCF interrompe a sessão ativa.
 
 O perfil persistente fica em \`both-local/.both-profile\`. Não compartilhe essa pasta nem a envie ao GitHub: ela pode conter cookies de sessão.
 
