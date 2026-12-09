@@ -344,11 +344,17 @@
       const groupNeedsCbcf = isGroup
         ? groupDatasys.some(item => item.imeiKey || item.planKey)
         : Boolean(sale.imeiKey || sale.planKey);
-      const contractValues = [...new Set(groupDatasys.concat(otherRows)
+      const linkedSaleRows = groupDatasys.concat(otherRows);
+      const contractValues = [...new Set(linkedSaleRows
         .map(item => digits(item.contract))
         .filter(Boolean))];
       const contractAmbiguous = contractValues.length > 1;
       const resolvedContract = contractValues.length === 1 ? contractValues[0] : "";
+      const saleDateValues = [...new Set(linkedSaleRows
+        .map(item => item.saleDateISO)
+        .filter(Boolean))];
+      const saleDateAmbiguous = saleDateValues.length > 1;
+      const resolvedSaleDate = saleDateValues.length === 1 ? saleDateValues[0] : "";
 
       results.push({
         id: "d" + index,
@@ -356,7 +362,8 @@
         gsm: displaySale.gsm || "Não informado",
         contract: resolvedContract,
         contractAmbiguous,
-        saleDate: displaySale.saleDateISO || "",
+        saleDate: resolvedSaleDate,
+        saleDateAmbiguous,
         customer: displaySale.customer || (other && other.customer) || "Cliente não identificado",
         seller: displaySale.seller || (other && other.seller) || "Não identificado",
         store: displaySale.store || (other && other.store) || "Não identificada",
@@ -808,7 +815,8 @@
         gsm: digits(row.gsm),
         contract: digits(row.contract || ""),
         contractAmbiguous: row.contractAmbiguous === true,
-        saleDate: String(row.saleDate || "")
+        saleDate: String(row.saleDate || ""),
+        saleDateAmbiguous: row.saleDateAmbiguous === true
       }));
     const gsms = [...new Set(sales.map(sale => sale.gsm))];
     if (!gsms.length) {
