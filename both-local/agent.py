@@ -267,12 +267,15 @@ async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             if "cbcf.timbrasil.com.br" not in _page.url.lower():
                 raise HTTPException(status_code=409, detail="A página atual não é do CBCF.")
-            if not await _page.locator("table").count() or await _page.locator("table").count() < 2:
-                raise HTTPException(status_code=409, detail="Pesquise um GSM antes de abrir um contrato.")
-            row = _page.locator("table").nth(1).locator("tr").nth(row_index)
-            onclick = await row.get_attribute("onclick")
-            if not onclick or "contratosCliente.htm" not in onclick:
-                raise HTTPException(status_code=409, detail="A linha selecionada não contém a ação esperada de abertura de contrato.")
+            # Não presume que a tabela de contratos seja a segunda tabela do DOM:
+            # o CBCF pode manter tabelas ocultas antes dela.
+            contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]')
+            count = await contract_rows.count()
+            if count < row_index:
+                raise HTTPException(status_code=409, detail="A página não apresenta a linha de contrato selecionada. Pesquise o GSM novamente.")
+            row = contract_rows.nth(row_index - 1)
+            if not await row.is_visible():
+                raise HTTPException(status_code=409, detail="A linha do contrato selecionado não está visível.")
             try:
                 async with _page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
                     await row.click()
@@ -312,7 +315,6 @@ async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
             raise
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Falha ao abrir contrato: {type(exc).__name__}: {exc}")
-
 
 @app.post("/api/cbcf/stop")
 async def stop_cbcf() -> dict[str, Any]:
