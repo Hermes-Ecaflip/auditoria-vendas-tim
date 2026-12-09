@@ -423,3 +423,6 @@ html.theme-animating body *::after{
  .topbar>.brand{min-width:108px!important;min-height:70px!important}
  .topbar>.brand .brand-logo{width:108px!important;height:80px!important;flex-basis:108px!important}
 }
+
+/* Controles de conexão do Both Local */
+.both-controls{display:flex;flex-wrap:wrap;gap:8px;padding:8px 12px 4px}.cbc-portal-link,.cbc-inspect-link{appearance:none;border:1px solid #ff5a1f;border-radius:7px;background:#ff5a1f;color:#fff;padding:9px 12px;font:700 11px var(--display);cursor:pointer}.cbc-inspect-link{background:#fff;color:#e94b14}.cbc-portal-link:disabled,.cbc-inspect-link:disabled{opacity:.45;cursor:not-allowed}.both-connection-detail{display:block;padding:2px 12px 10px;color:#9299a4;font-size:8px}.cbc-bot-status.connected{color:#168454!important}
