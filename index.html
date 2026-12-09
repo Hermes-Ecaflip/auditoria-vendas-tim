@@ -38,7 +38,7 @@
         <div class="import-heading"><div><p class="kicker">CENTRAL DE IMPORTAÇÃO</p><h3 id="import-title">Comece pelos relatórios</h3><p>Adicione os dois arquivos para cruzar as vendas. Os arquivos são processados localmente no seu navegador.</p></div><span class="privacy-note">🔒 Arquivos não são enviados para um servidor</span></div>
         <div class="upload-grid">
           <label class="upload-card" for="datasys-file"><span class="upload-type xls">XLS</span><span class="upload-copy"><b>Relatório Datasys</b><small>Arquivo Excel (.xls ou .xlsx)</small><strong id="datasys-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="datasys-file" type="file" accept=".xls,.xlsx"></label>
-          <label class="upload-card" for="thalles-file"><span class="upload-type csv">CSV</span><span class="upload-copy"><b>Relatório Thalles</b><small>Arquivo CSV (.csv)</small><strong id="thalles-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="thalles-file" type="file" accept=".csv"></label>
+          <label class="upload-card" for="thalles-file"><span class="upload-type csv">CSV/XLSX</span><span class="upload-copy"><b>Relatório Thalles</b><small>Arquivo CSV ou Excel (.csv, .xls, .xlsx)</small><strong id="thalles-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="thalles-file" type="file" accept=".csv,.xls,.xlsx"></label>
         </div>
         <div class="import-controls"><p id="import-status" role="status" aria-live="polite">Aguardando os dois relatórios para iniciar a conferência.</p><button class="button button-primary" id="analyze-files" type="button" disabled>Conferir vendas <span aria-hidden="true">↗</span></button></div>
         <div class="mapping-hint" id="mapping-hint">A leitura identifica automaticamente colunas de GSM, telefone, IMEI, plano, vendedor e loja. Se os cabeçalhos forem diferentes, será necessário ajustar o mapeamento em uma próxima etapa.</div>
@@ -128,6 +128,6 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="audit-store.js?v=local-history-20261209"></script>
   <script src="audit-match.js?v=cpf-gsm-match-20261209"></script>
-  <script src="script.js?v=merge-audit-20261209"></script>
+  <script src="script.js?v=workbook-tabs-20261209"></script>
 </body>
 </html>

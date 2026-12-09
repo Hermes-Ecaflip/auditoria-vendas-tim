@@ -153,10 +153,10 @@
     operation: ["operacao", "tipooperacao", "tipodevenda"],
     modality: ["modalidadedevenda", "descricaocomercial", "descricao"],
     orderType: ["tipopedido"],
-    saleId: ["numeropv", "iddopacote", "idpacote"],
-    date: ["datapedido", "datadatransacao", "datadecriacao"],
+    saleId: ["numeropv", "iddopacote", "idpacote", "pedido"],
+    date: ["datapedido", "datadatransacao", "datadecriacao", "datavenda"],
     contract: ["numerodocontrato", "contrato"],
-    transactionId: ["numeroordemsiebel", "protocolo"],
+    transactionId: ["numeroordemsiebel", "numerodaordemsiebel", "protocolo"],
     accessorySerial: ["serialacessorio", "serialdoacessorio"],
     status: ["statusdetalhado", "statustimcapture", "status", "situacao", "resultado", "andamento"]
   };
@@ -319,12 +319,18 @@
     const pending = candidates.filter(item => !item.gsmKey);
     return { rows: valid, pending, columns, totalRead: parsed.length, ignored: ignoredRows.length };
   }
-  async function readFile(file) {
+  async function readFile(file, source) {
     if (!window.XLSX) throw new Error("A biblioteca de leitura do Excel não carregou. Atualize a página e tente novamente.");
     const buffer = await file.arrayBuffer();
     const workbook = XLSX.read(buffer, { type: "array", raw: false, cellDates: false });
-    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-    return XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: "", raw: false, blankrows: false });
+    const names = workbook.SheetNames || [];
+    const preferred = source === "Datasys"
+      ? ["BASE DE VENDAS", "RELTOTALATIVACOES", "RELTOTALATIVACOESEXPORT"]
+      : ["ORIGINAL"];
+    const selectedName = preferred.map(name => names.find(candidate => normalize(candidate) === normalize(name))).find(Boolean) || names[0];
+    if (!selectedName || !workbook.Sheets[selectedName]) throw new Error("Não encontrei uma aba de dados em " + file.name + ".");
+    const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[selectedName], { header: 1, defval: "", raw: false, blankrows: false });
+    return { matrix, sheetName: selectedName };
   }
   function updateFileLabel(input, labelId, card) {
     const file = input.files && input.files[0];
@@ -900,9 +906,9 @@
     $("#import-status").textContent = "Lendo e organizando os relatórios localmente...";
     updateMascot(true, "ANALISANDO ARQUIVOS...");
     try {
-      const [datasysMatrix, thallesMatrix] = await Promise.all([readFile(state.datasysFile), readFile(state.thallesFile)]);
-      const datasys = convertSheet(datasysMatrix, "Datasys");
-      const thalles = convertSheet(thallesMatrix, "Thalles");
+      const [datasysFile, thallesFile] = await Promise.all([readFile(state.datasysFile, "Datasys"), readFile(state.thallesFile, "Thalles")]);
+      const datasys = convertSheet(datasysFile.matrix, "Datasys");
+      const thalles = convertSheet(thallesFile.matrix, "Thalles");
       if (!datasys.rows.length || !thalles.rows.length) throw new Error("Não encontrei linhas com GSM nos dois relatórios. Verifique os cabeçalhos e o conteúdo dos arquivos.");
       state.datasys = datasys.rows;
       state.thalles = thalles.rows;
@@ -937,7 +943,7 @@
       };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · Vínculos por protocolo: " + reconciliation.transactions + " · por CPF/CNPJ + GSM únicos: " + reconciliation.customerGsm + " · sem par Datasys: " + reconciliation.unmatchedDatasys + " · sem par Thalles: " + reconciliation.unmatchedThalles + " · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " registros de E-SIM fora do escopo. O CBCF será verificado e consultado automaticamente ao clicar em Conferir vendas.";
+      $("#import-status").textContent = "Leitura local concluída. Abas utilizadas: Datasys “" + datasysFile.sheetName + "” · Thalles “" + thallesFile.sheetName + "”. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · Vínculos por protocolo: " + reconciliation.transactions + " · por CPF/CNPJ + GSM únicos: " + reconciliation.customerGsm + " · sem par Datasys: " + reconciliation.unmatchedDatasys + " · sem par Thalles: " + reconciliation.unmatchedThalles + " · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " registros de E-SIM fora do escopo.";
       $("#mapping-hint").textContent = "Registros sem GSM são preservados como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local. A conciliação prioriza Número Ordem Siebel no Datasys e Protocolo no Thalles; GSM, IMEI e seriais são evidências complementares. Nenhuma divergência definitiva é gerada nesta etapa.";
       updateDashboard();
       await persistAudit();
