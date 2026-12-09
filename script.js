@@ -27,7 +27,7 @@
     window.clearTimeout(themeTransitionTimer);
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1 };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "", gsm: "", protocol: "", operation: "", origin: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1 };
   const auditStore = window.TelecelAuditStore;
   const centralMeta = document.querySelector('meta[name="both-central-api"]');
   const centralUrlInput = $("#central-api-url");
@@ -135,7 +135,14 @@
   const makeAuditId = () => window.crypto?.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
   function auditRecord() {
     const createdAt = state.auditCreatedAt || new Date().toISOString();
-    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm };
+    const duplicates = state.duplicateRecords.map(item => {
+      const row = item.original || {};
+      return { source: item.source, sourceSheet: item.sourceSheet, sourceRow: item.sourceRow,
+        packageKey: item.packageKey, conflictFields: item.conflictFields || [], reason: item.reason, gsm: row.gsm || "",
+        protocol: row.transactionId || row.saleId || "", operation: row.operation || row.modality || "",
+        status: row.status || "" };
+    });
+    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates };
   }
   async function persistAudit() {
     if (!auditStore || !state.auditId || !state.results.length) return;
@@ -309,7 +316,10 @@
       }
       if (!audit) return;
       state.auditId = audit.id; state.auditCreatedAt = audit.createdAt; state.auditStatus = audit.status === "running" ? "paused" : (audit.status || "paused");
+      state.auditRevision = Number(audit.revision || 1);
       state.results = Array.isArray(audit.results) ? audit.results : [];
+      state.sourceSummary = audit.sourceSummary || {};
+      state.duplicateRecords = Array.isArray(audit.duplicateRecords) ? audit.duplicateRecords : [];
       state.cbcfByGsm = audit.cbcfByGsm || {};
       reconcileCachedCbcf();
       state.analyzed = state.results.length > 0; state.datasysFile = null; state.thallesFile = null;
@@ -482,7 +492,7 @@
     }
     return null;
   };
-  function convertSheet(matrix, source) {
+  function convertSheet(matrix, source, sheetName = "", sourceOffset = 0) {
     const rows = matrix.filter(row => Array.isArray(row) && row.some(cell => clean(cell) !== ""));
     if (rows.length < 2) throw new Error("O arquivo não contém linhas suficientes para leitura.");
     let headerIndex = 0, bestScore = -1;
@@ -502,7 +512,9 @@
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
       if (!item.imei && item.iccid) item.imei = item.iccid;
-      item.sourceRow = headerIndex + sourceIndex + 2;
+      item.sheetRow = headerIndex + sourceIndex + 2;
+      item.sourceRow = sourceOffset + item.sheetRow;
+      item.sourceSheet = sheetName;
       item.saleDateISO = parseDateOnly(item.date);
       item.gsmKey = digits(item.gsm);
       const document = window.TelecelAuditMatch.customerDocumentValues(raw, documentColumns);
@@ -510,7 +522,7 @@
       item.cpfCnpjAmbiguous = document.ambiguous;
       item.cpfCnpj = item.cpfCnpjKey;
       item.portedGsmKey = digits(item.portedGsm);
-      const serialContext = source === "Datasys"
+      const serialContext = source !== "Thalles"
         ? classifyDatasysItem(item)
         : (/aparelho|smartphone|celular/.test(normalize(item.operation + " " + item.modality)) ? "aparelho" : "");
       item.serialType = window.TelecelAuditMatch.classifySerialIdentifier(item.imei, serialContext);
@@ -530,7 +542,7 @@
     const candidates = parsed.filter(item => !ignoredRows.includes(item));
     const valid = candidates.filter(item => item.gsmKey);
     const pending = candidates.filter(item => !item.gsmKey);
-    return { rows: valid, pending, columns, totalRead: parsed.length, ignored: ignoredRows.length };
+    return { rows: valid, pending, allRows: candidates, columns, totalRead: parsed.length, ignored: ignoredRows.length };
   }
   async function readFile(file, source) {
     if (!window.XLSX) throw new Error("A biblioteca de leitura do Excel não carregou. Atualize a página e tente novamente.");
@@ -538,12 +550,24 @@
     const workbook = XLSX.read(buffer, { type: "array", raw: false, cellDates: false });
     const names = workbook.SheetNames || [];
     const preferred = source === "Datasys"
-      ? ["BASE DE VENDAS", "RELTOTALATIVACOES", "RELTOTALATIVACOESEXPORT"]
-      : ["ORIGINAL"];
-    const selectedName = preferred.map(name => names.find(candidate => normalize(candidate) === normalize(name))).find(Boolean) || names[0];
-    if (!selectedName || !workbook.Sheets[selectedName]) throw new Error("Não encontrei uma aba de dados em " + file.name + ".");
-    const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[selectedName], { header: 1, defval: "", raw: false, blankrows: false });
-    return { matrix, sheetName: selectedName };
+      ? ["RELTOTALATIVACOESExport", "RELTOTALATIVACOES", "BASEDEVENDAS"]
+      : [];
+    const selectedName = preferred.map(name => names.find(candidate => normalize(candidate) === normalize(name))).find(Boolean);
+    const selectedNames = source === "Thalles"
+      ? names.filter(name => {
+        const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: "", raw: false, blankrows: false });
+        const headers = (matrix[0] || []).map(normalize);
+        return headers.some(header => ["msisdn", "gsm", "numerodotelefone"].includes(header)) &&
+          headers.some(header => ["iddopacote", "protocolo", "numeroordemsiebel"].includes(header));
+      })
+      : selectedName ? [selectedName] : names.slice(0, 1);
+    if (!selectedNames.length) throw new Error("Não encontrei uma aba de dados compatível em " + file.name + ".");
+    return {
+      sheets: selectedNames.map(sheetName => ({
+        sheetName,
+        matrix: XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: false, blankrows: false })
+      }))
+    };
   }
   function updateFileLabel(input, labelId, card) {
     const file = input.files && input.files[0];
@@ -561,7 +585,7 @@
     state.auditCreatedAt = null;
     const historySelect = $("#audit-history"); if (historySelect) historySelect.value = "";
     updateDashboard();
-    $("#import-status").textContent = state.datasysFile && state.thallesFile ? "Os dois arquivos foram selecionados. Pronto para conferir." : "Selecione os dois relatórios para iniciar a conferência.";
+    $("#import-status").textContent = state.datasysFile && state.thallesFile ? "Os relatórios Datasys e Thales foram selecionados. Pronto para conferir." : "Selecione os relatórios Datasys e Thales para iniciar a conferência.";
   }
   $("#datasys-file")?.addEventListener("change", event => updateFileLabel(event.target, "#datasys-file-name", 'label[for="datasys-file"]'));
   $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
@@ -690,6 +714,7 @@
       const thallesAllGreen = otherRows.length > 0 && thallesGreenCount === otherRows.length;
       const transactionMatched = Boolean(matched || (isGroup && transactionCandidates.length > 0));
       const validationErrors = [];
+      const duplicateConflict = otherRows.some(row => row.duplicateConflict);
       if (fieldChecks.gsmStatus === "diverge") validationErrors.push("GSM diverge entre Datasys e Thalles");
       if (fieldChecks.planStatus === "diverge") validationErrors.push("Plano diverge entre Datasys e Thalles");
       if (fieldChecks.serialStatus === "diverge") validationErrors.push("IMEI/serial diverge entre os relatórios");
@@ -708,6 +733,7 @@
         matchType += " — " + fieldSummary;
         if (isGroup) matchType += "; " + thallesOperationSummary + "; Green " + thallesGreenCount + "/" + otherRows.length;
       }
+      if (duplicateConflict) matchType += "; ID de pacote repetido com dados divergentes — revisão manual necessária";
       const displaySale = isGroup
         ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
         : sale;
@@ -731,6 +757,8 @@
 
       results.push({
         id: "d" + index,
+        protocol: displaySale.transactionId || displaySale.saleId || (other && (other.transactionId || other.saleId)) || "",
+        operation: displaySale.operation || displaySale.modality || (other && other.operation) || "",
         provisional: !transactionMatched,
         transactionMatched,
         gsm: displaySale.gsm || "Não informado",
@@ -758,6 +786,8 @@
         thallesStatuses,
         thallesGreenCount,
         fieldChecks,
+        duplicateConflict,
+        duplicateConflictFields: [...new Set(otherRows.flatMap(row => row.duplicateConflictFields || []))],
         errors: validationErrors,
         matchType,
         groupItemCount: groupDatasys.length,
@@ -793,6 +823,8 @@
       const sameGsmCount = sale.gsmKey ? (byGsm.get(sale.gsmKey) || []).length : 0;
       results.push({
         id: "t" + index,
+        protocol: sale.transactionId || sale.saleId || "",
+        operation: sale.operation || sale.modality || "",
         provisional: true,
         transactionMatched: false,
         gsm: sale.gsm || "Não informado",
@@ -813,6 +845,8 @@
         thallesOperations: clean(sale.operation) ? [clean(sale.operation)] : [],
         thallesStatuses: { [clean(sale.status) || "Não informado"]: 1 },
         thallesGreenCount: normalize(sale.status).includes("green") ? 1 : 0,
+        duplicateConflict: sale.duplicateConflict === true,
+        duplicateConflictFields: sale.duplicateConflictFields || [],
         errors: thallesValidationFailures([sale]),
         matchType: sameTransactionCount > 1 ? "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente" : sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo transacional" : "Registro sem par identificado no Datasys — pendente de validação",
         cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
@@ -976,10 +1010,19 @@
       ["no_contract_found", "cbcf_lookup_error"].includes(check);
   }
   function filteredResults() {
-    return state.results.filter(row => (!state.filters.store || row.store === state.filters.store) && (!state.filters.seller || row.seller === state.filters.seller) && (!state.filters.status || categoryOf(row) === state.filters.status));
+    return state.results.filter(row =>
+      (!state.filters.store || row.store === state.filters.store) &&
+      (!state.filters.seller || row.seller === state.filters.seller) &&
+      (!state.filters.status || categoryOf(row) === state.filters.status) &&
+      (!state.filters.gsm || normalize(row.gsm).includes(normalize(state.filters.gsm))) &&
+      (!state.filters.protocol || row.protocol === state.filters.protocol) &&
+      (!state.filters.operation || row.operation === state.filters.operation) &&
+      (!state.filters.origin || row.source === state.filters.origin));
   }
   function populateFilters() {
-    [["#filter-store","store","Todas as lojas"],["#filter-seller","seller","Todos os vendedores"]].forEach(([selector,key,placeholder]) => {
+    [["#filter-store","store","Todas as lojas"],["#filter-seller","seller","Todos os vendedores"],
+      ["#filter-protocol","protocol","Todos os protocolos"],["#filter-operation","operation","Todas as operações"],
+      ["#filter-origin","source","Todas as origens"]].forEach(([selector,key,placeholder]) => {
       const select=$(selector); if(!select) return;
       const values=[...new Set(state.results.map(row=>row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
       const previous=state.filters[key];
@@ -1000,6 +1043,7 @@
   }
   function resultState(row) {
     if ((row.errors || []).length) return { label: "Reprovada na auditoria", className: "error", released: false };
+    if (row.duplicateConflict) return { label: "Revisão manual de duplicidade", className: "pending", released: false };
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     const cbcfStatus = saleCheckStatus === "fidelity_active_on_sale_date" ? "yes"
       : saleCheckStatus === "no_fidelity_on_sale_date" ? "no" : row.cbcf;
@@ -1029,6 +1073,10 @@
     const batch = row.cbcfBatch || state.cbcfByGsm[digits(row.gsm)];
     if (Array.isArray(batch?.personSearches) && batch.personSearches.some(search => search.status !== "completed")) {
       return { label: "Histórico CPF/CNPJ pendente", className: "pending", released: false };
+    }
+    if (row.docCenterStatus && normalize(row.docCenterStatus) !== "liberado") {
+      return { label: normalize(row.docCenterStatus) === "correspondenciadocumentalambigua"
+        ? "Vínculo documental ambíguo" : "Documentação pendente de revisão", className: "pending", released: false };
     }
     return { label: "Aprovada na auditoria", className: "ok", released: true };
   }
@@ -1062,7 +1110,7 @@
     Object.entries(counts).forEach(([key, value]) => { const node = $("#category-"+key+"-count"); if (node) node.textContent = value; });
     document.querySelectorAll(".sales-category").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
     const query = normalize(state.search);
-    const rows = filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) && (!query || normalize([row.id,row.customer,row.gsm,row.store,row.seller,row.plan,row.source].join(" ")).includes(query)));
+    const rows = filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) && (!query || normalize([row.id,row.customer,row.gsm,row.store,row.seller,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
     $("#sales-visible-count").textContent = rows.length + (rows.length === 1 ? " venda" : " vendas");
     if (!all.length) list.innerHTML = '<div class="sales-empty">Importe os relatórios para visualizar as vendas.</div>';
     else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda nesta categoria corresponde à pesquisa.</div>';
@@ -1076,7 +1124,15 @@
       const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
       const check = selected.provisional ? selected.matchType : selected.errors.length ? selected.errors.join(" · ") : (selected.greenConfirmed ? "Green · " : "Status não Green · ") + selected.matchType;
       const cbcfText = !selected.cbcfRequired ? "Não aplicável" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
-      $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / ICCID</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+renderContractDetails(batch,selected);
+      const evidence = selected.sourceEvidence || {};
+      const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
+        .filter(([,items]) => Array.isArray(items) && items.length)
+        .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,4).map(item =>
+          '<small>Linha '+escapeHtml(item.row || "—")+' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado")+
+          ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Plano '+escapeHtml(item.plan || "não informado")+
+          ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
+          ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+'</small>').join("")+'</div>').join("");
+      $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>PROTOCOLO / PACOTE</small><b>'+escapeHtml(selected.protocol || selected.groupTransaction || "Não identificado")+'</b></div><div><small>TIPO DE OPERAÇÃO</small><b>'+escapeHtml(selected.operation || "Não informado")+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / ICCID</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+sourceDetails+renderContractDetails(batch,selected);
     } else $("#sale-detail").innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
   }
   function updateDashboard() {
@@ -1117,6 +1173,28 @@
     if (count) count.textContent = String(errors);
     updateMascot(false, "CBCF NÃO CONECTADO");
   }
+  function collectRepeatedKeys(rows, source, selector) {
+    const groups = new Map();
+    rows.forEach(row => {
+      const key = String(selector(row) || "").trim().toUpperCase();
+      if (!key) return;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    });
+    const duplicates = [];
+    groups.forEach((entries, key) => {
+      if (entries.length < 2) return;
+      entries.slice(1).forEach(row => duplicates.push({
+        source,
+        sourceSheet: row.sourceSheet || "",
+        sourceRow: row.sheetRow || row.sourceRow || "",
+        packageKey: key,
+        reason: "Chave repetida na fonte; pode ser item da mesma venda ou cópia. Preservada para revisão.",
+        original: row
+      }));
+    });
+    return duplicates;
+  }
   async function analyze() {
     if (!state.datasysFile || !state.thallesFile) return;
     const button = $("#analyze-files");
@@ -1125,16 +1203,30 @@
     $("#import-status").textContent = "Lendo e organizando os relatórios localmente...";
     updateMascot(true, "ANALISANDO ARQUIVOS...");
     try {
-      const [datasysFile, thallesFile] = await Promise.all([readFile(state.datasysFile, "Datasys"), readFile(state.thallesFile, "Thalles")]);
-      const datasys = convertSheet(datasysFile.matrix, "Datasys");
-      const thalles = convertSheet(thallesFile.matrix, "Thalles");
-      if (!datasys.rows.length || !thalles.rows.length) throw new Error("Não encontrei linhas com GSM nos dois relatórios. Verifique os cabeçalhos e o conteúdo dos arquivos.");
+      const [datasysFile, thallesFile] = await Promise.all([
+        readFile(state.datasysFile, "Datasys"),
+        readFile(state.thallesFile, "Thalles"),
+      ]);
+      const datasys = convertSheet(datasysFile.sheets[0].matrix, "Datasys", datasysFile.sheets[0].sheetName);
+      const thallesParsed = thallesFile.sheets.map((sheet, index) =>
+        convertSheet(sheet.matrix, "Thalles", sheet.sheetName, (index + 1) * 1000000));
+      const thallesAllRows = thallesParsed.flatMap(sheet => sheet.allRows);
+      const thallesDeduped = window.TelecelAuditThales.deduplicateThallesRows(thallesAllRows);
+      const thallesRows = thallesDeduped.rows.filter(row => row.gsmKey);
+      const thallesPending = thallesDeduped.rows.filter(row => !row.gsmKey);
+      if (!datasys.allRows.length && !thallesDeduped.rows.length) {
+        throw new Error("Não encontrei registros nos relatórios Datasys e Thales. Confira as abas e os cabeçalhos.");
+      }
       state.datasys = datasys.rows;
-      state.thalles = thalles.rows;
-      state.pendingRows = [...datasys.pending, ...thalles.pending];
-      state.results = compareReports(datasys.rows, thalles.rows).concat(state.pendingRows.map((row, index) => ({
+      state.datasysAllRows = datasys.allRows;
+      state.thalles = thallesRows;
+      state.thallesAllRows = thallesDeduped.rows;
+      state.pendingRows = [...datasys.pending, ...thallesPending];
+      state.results = compareReports(datasys.rows, thallesRows).concat(state.pendingRows.map((row, index) => ({
         id: "p" + index,
         provisional: true,
+        protocol: row.transactionId || row.saleId || "",
+        operation: row.operation || row.modality || "",
         gsm: "Não informado",
         customer: row.customer || "Cliente não identificado",
         seller: row.seller || "Não identificado",
@@ -1154,6 +1246,34 @@
         cbcf: "pending",
         source: row.source
       })));
+      const sourceEvidence = (row, source) => ({
+        source, sheet: row.sourceSheet || "", row: row.sheetRow || row.sourceRow || "",
+        order: row.saleId || "", protocol: row.transactionId || "",
+        packageId: window.TelecelAuditThales.valueByHeader(row, "ID DO PACOTE"),
+        gsm: row.gsm || "", store: row.store || "", seller: row.seller || "",
+        operation: row.operation || row.modality || "", plan: row.plan || "",
+        imei: row.serialType === "imei" ? row.imei : "",
+        iccid: row.serialType === "iccid" ? (row.iccid || row.imei) : "",
+        accessorySerial: row.accessorySerial || "", status: row.status || ""
+      });
+      const datasysRowsBySource = new Map(datasys.allRows.map(row => [Number(row.sourceRow), row]));
+      const thallesRowsBySource = new Map(thallesDeduped.rows.map(row => [Number(row.sourceRow), row]));
+      state.results.forEach(row => {
+        row.sourceEvidence = {
+          datasys: (row.sourceRows?.datasys || []).map(id => datasysRowsBySource.get(Number(id))).filter(Boolean).map(item => sourceEvidence(item, "Datasys")),
+          thalles: (row.sourceRows?.thalles || []).map(id => thallesRowsBySource.get(Number(id))).filter(Boolean).map(item => sourceEvidence(item, "Thales"))
+        };
+      });
+      state.duplicateRecords = [
+        ...thallesDeduped.duplicates,
+        ...collectRepeatedKeys(datasys.allRows, "Datasys", row => row.saleId)
+      ];
+      state.sourceSummary = {
+        datasys: datasys.totalRead,
+        thallesRows: thallesAllRows.length,
+        thallesUnique: thallesDeduped.rows.length,
+        thallesSheets: thallesFile.sheets.map(sheet => sheet.sheetName)
+      };
       const reconciliation = {
         transactions: state.results.filter(row => row.mergeMethod === "transaction" || row.mergeMethod === "transaction_group").length,
         customerGsm: state.results.filter(row => row.mergeMethod === "customer_gsm_unique").length,
@@ -1162,8 +1282,8 @@
       };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída. Abas utilizadas: Datasys “" + datasysFile.sheetName + "” · Thalles “" + thallesFile.sheetName + "”. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · Vínculos por protocolo: " + reconciliation.transactions + " · por CPF/CNPJ + GSM únicos: " + reconciliation.customerGsm + " · sem par Datasys: " + reconciliation.unmatchedDatasys + " · sem par Thalles: " + reconciliation.unmatchedThalles + " · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " registros de E-SIM fora do escopo.";
-      $("#mapping-hint").textContent = "Registros sem GSM são preservados como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local. A conciliação prioriza Número Ordem Siebel no Datasys e Protocolo no Thalles; GSM, IMEI e seriais são evidências complementares. Nenhuma divergência definitiva é gerada nesta etapa.";
+      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas (" + thallesDeduped.duplicates.length + " cópias entre abas separadas) · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
+      $("#mapping-hint").textContent = "O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
@@ -1189,14 +1309,106 @@
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
     XLSX.writeFile(workbook,"auditoria-vendas-telecel-"+mode+".xlsx");
   }
+  function exportTwoSourceReport() {
+    if (!state.analyzed || !state.results.length) {
+      $("#import-status").textContent = "Conclua a conferência dos relatórios Datasys e Thales antes de exportar.";
+      return;
+    }
+    const helper = window.TelecelAuditThales;
+    const byRows = rows => new Map(rows.map(row => [Number(row.sourceRow), row]));
+    const datasysByRow = byRows(state.datasysAllRows);
+    const thallesByRow = byRows(state.thallesAllRows);
+    const value = (row, names) => {
+      for (const name of names) {
+        const found = helper.valueByHeader(row, name);
+        if (found) return found;
+      }
+      return "";
+    };
+    const headers = [
+      "ID auditoria", "Situação", "Motivo / evidência", "Ação recomendada",
+      "Pedido Datasys", "Protocolo / ordem Siebel Datasys", "GSM Datasys", "Loja Datasys", "Vendedor Datasys",
+      "Operação Datasys", "Plano Datasys", "IMEI Datasys", "ICCID Datasys",
+      "ID pacote Thales", "Protocolo Thales", "GSM Thales", "Loja Thales", "Vendedor Thales",
+      "Operação Thales", "Plano Thales", "IMEI Thales", "Serial acessório Thales", "Status Thales",
+      "Consulta CBCF"
+    ];
+    const rowData = result => {
+      const sourceDs = (result.sourceRows?.datasys || []).map(id => datasysByRow.get(Number(id))).filter(Boolean);
+      const sourceTh = (result.sourceRows?.thalles || []).map(id => thallesByRow.get(Number(id))).filter(Boolean);
+      const evidence = result.sourceEvidence || {};
+      const ds = sourceDs[0] || (evidence.datasys || [])[0] || {};
+      const th = sourceTh[0] || (evidence.thalles || [])[0] || {};
+      const status = (result.errors || []).length ? "Divergência confirmada" : resultState(result).label;
+      const reason = (result.errors || []).join(" · ") || result.matchType || "Sem divergência confirmada; evidências disponíveis devem ser revisadas.";
+      const recommendation = result.cbcfRequired
+        ? "Conferir a venda no CBCF com operador autorizado; falha ou ausência de consulta não reprova a venda."
+        : resultState(result).released
+          ? "Conferência comercial compatível com os dados disponíveis."
+          : "Revisar os dados e completar as evidências antes de aprovar ou reprovar.";
+      return [
+        result.id || "", status, reason, recommendation,
+        value(ds, ["Pedido", "PV", "ID do pacote"]) || ds.order || "", value(ds, ["Número da Ordem Siebel", "Protocolo"]) || ds.protocol || "",
+        ds.gsm || "", ds.store || "", ds.seller || "", ds.operation || ds.modality || "", ds.plan || "",
+        ds.serialType === "imei" ? ds.imei : "", ds.serialType === "iccid" ? (ds.iccid || ds.imei) : "",
+        th.saleId || "", th.transactionId || "", th.gsm || "", th.store || "", th.seller || "",
+        th.operation || th.modality || "", th.plan || "", th.serialType === "imei" ? th.imei : "",
+        th.accessorySerial || "", th.status || "",
+        result.cbcfSaleCheck?.label || (result.cbcfRequired ? "Aguardando validação CBCF" : "Não aplicável")
+      ];
+    };
+    const linked = state.results.filter(row =>
+      row.transactionMatched === true && !(row.errors || []).length);
+    const confirmedDivergences = state.results.filter(row => (row.errors || []).length > 0);
+    const pending = state.results.filter(row => categoryOf(row) === "pending");
+    const exclusiveDatasys = state.results.filter(row => row.source === "Datasys" &&
+      (row.sourceRows?.datasys || []).length && !(row.sourceRows?.thalles || []).length);
+    const exclusiveThalles = state.results.filter(row => row.source === "Thalles" &&
+      !(row.sourceRows?.datasys || []).length);
+    const duplicates = state.duplicateRecords.map(item => {
+      const sourceRow = item.original || item;
+      return [
+        item.source || "", item.sourceSheet || "", item.sourceRow || "", item.packageKey || "",
+        sourceRow.gsm || "", sourceRow.transactionId || sourceRow.saleId || "",
+        sourceRow.operation || sourceRow.modality || "", sourceRow.status || "",
+        item.reason || "Chave repetida; conferir sem descartar a linha."
+      ];
+    });
+    const summary = [
+      ["Indicador", "Quantidade"],
+      ["Registros considerados", state.results.length],
+      ["Vínculos confirmados Datasys/Thales", linked.length],
+      ["Divergências confirmadas", confirmedDivergences.length],
+      ["Pendências / revisão manual", pending.length],
+      ["Cópias/linhas com chave repetida preservadas", state.duplicateRecords.length],
+      ["Exclusivos Datasys", exclusiveDatasys.length],
+      ["Exclusivos Thales", exclusiveThalles.length],
+      ["Linhas Datasys lidas", state.sourceSummary.datasys || 0],
+      ["Linhas Thales lidas em todas as abas", state.sourceSummary.thallesRows || 0],
+      ["IDs Thales únicos após deduplicação", state.sourceSummary.thallesUnique || 0]
+    ];
+    const workbook = XLSX.utils.book_new();
+    const addSheet = (name, columns, rows) =>
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([columns, ...rows]), name);
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(summary), "Resumo");
+    addSheet("Vendas conferidas", headers, linked.map(rowData));
+    addSheet("Divergências", headers, confirmedDivergences.map(rowData));
+    addSheet("Pendências", headers, pending.map(rowData));
+    addSheet("Registros exclusivos Datasys", headers, exclusiveDatasys.map(rowData));
+    addSheet("Registros exclusivos Thales", headers, exclusiveThalles.map(rowData));
+    addSheet("Duplicidades", ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação", "Status original", "Observação"], duplicates);
+    XLSX.writeFile(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
+  }
+  $("#export-two-source")?.addEventListener("click", exportTwoSourceReport);
   $("#export-full")?.addEventListener("click",()=>exportExcel("full"));
   $("#export-errors")?.addEventListener("click",()=>exportExcel("errors"));
   $("#export-released")?.addEventListener("click",()=>exportExcel("released"));
-  ["store","seller","status"].forEach(key=>$("#filter-"+key)?.addEventListener("change",event=>{state.filters[key]=event.target.value;renderRows();updateChart(filteredResults());}));
+  ["store","seller","status","protocol","operation","origin"].forEach(key=>$("#filter-"+key)?.addEventListener("change",event=>{state.filters[key]=event.target.value;renderRows();updateChart(filteredResults());}));
+  $("#filter-gsm")?.addEventListener("input", event => { state.filters.gsm = event.target.value; renderRows(); updateChart(filteredResults()); });
   document.querySelectorAll(".sales-category").forEach(button => button.addEventListener("click", () => { state.category=button.dataset.category; state.visibleLimit=100; renderRows(); }));
   $("#sales-search")?.addEventListener("input", event => { state.search=event.target.value; state.visibleLimit=100; renderRows(); });
   $("#sales-rows")?.addEventListener("click", event => { if(event.target.closest("#sales-load-more")){state.visibleLimit+=100;renderRows();return;} const item=event.target.closest("[data-sale-id]"); if(item){state.selectedSale=item.dataset.saleId;renderRows();} });
-  $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:""};["store","seller","status"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});renderRows();updateChart(filteredResults());});
+  $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:"",gsm:"",protocol:"",operation:"",origin:""};["store","seller","status","protocol","operation","origin"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});$("#filter-gsm").value="";renderRows();updateChart(filteredResults());});
 
 
   // Integração explícita com o agente local Both. O navegador é iniciado no PC do operador.

@@ -1,10 +1,10 @@
 # Auditoria de Vendas TIM · Grupo Telecel
 
-Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys/Thalles e agente Playwright para consulta assistida ao CBCF. A API central opcional fornece histórico compartilhado, contas por loja e persistência em PostgreSQL.
+Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales e agente Playwright para consulta assistida ao CBCF. A API central opcional fornece histórico compartilhado, contas por loja e persistência em PostgreSQL.
 
 ## Aplicativo Windows
 
-O instalador está em `dist/installer/TelecelBothSetup.exe` após o build. Ele instala o Both sem exigir terminal no uso normal. Ao iniciar, o Both abre a interface e inicia o agente local automaticamente. No primeiro uso, o próprio operador autentica no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil não é enviado à API central nem deve ser copiado entre usuários.
+O instalador está em `dist/installer/TelecelBothSetup.exe` após o build. Ele instala o Both sem exigir terminal no uso normal. Ao iniciar, o Both abre a interface e inicia o agente local automaticamente. `INICIAR_BOTH.bat` também pode abrir o executável gerado em `dist/TelecelBoth/TelecelBoth.exe`. No primeiro uso, o próprio operador autentica no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil não é enviado à API central nem deve ser copiado entre usuários.
 
 Para compilar em uma máquina Windows com Python 3.12 e Inno Setup 6:
 
@@ -20,9 +20,10 @@ O script instala o Chromium do Playwright, empacota UI, leitor Excel local (Shee
 
 1. Abra **Auditoria de Vendas TIM** pelo atalho do menu Iniciar.
 2. Faça login no Both central e escolha a loja, se o servidor estiver configurado.
-3. Selecione os arquivos Datasys e Thalles.
-4. Clique em **Conferir vendas**. O agente abre o CBCF para login humano apenas quando a sessão não é válida; em seguida minimiza a janela e executa as consultas.
-5. Acompanhe o progresso, os resultados e as pendências. Consultas incompletas podem ser retomadas.
+3. Na tela **Conferência de Vendas**, selecione os relatórios Datasys e Thales.
+4. Clique em **Conferir vendas**. O Both lê todas as abas Thales compatíveis e cruza as fontes por Pedido/ID do pacote e, para a validação comercial, pelo protocolo/ordem Siebel. GSM isolado não aprova uma venda.
+5. Consulte os valores e linhas de origem de cada registro; exporte o relatório Excel de sete abas para guardar o resumo, vínculos, divergências, pendências, exclusividades e duplicidades.
+6. Acompanhe o progresso, os resultados e as pendências. Consulta CBCF incompleta não é reprovação comercial e pode ser retomada.
 
 Sem login central, histórico e arquivos permanecem neste navegador e dispositivo. Com login e loja selecionada, os resultados e arquivos de origem são enviados à URL central configurada. A tela informa essa transmissão antes do envio. Credenciais e cookies CBCF permanecem locais.
 
@@ -32,7 +33,8 @@ Sem login central, histórico e arquivos permanecem neste navegador e dispositiv
 - Para aparelho, o serial Datasys cruza com IMEI Thalles. Prefixo `8955` identifica ICCID e permanece separado de IMEI na exportação.
 - Para acessório, cruza serial com serial de acessório; seriais alfanuméricos são mantidos.
 - Linhas do mesmo protocolo podem ser itens da mesma venda e não são contadas como operações distintas.
-- Green, fidelização no CBCF e conferência de documentos são evidências separadas. Resultado inconclusivo continua pendente; o sistema não libera vendas no CBCF.
+- Green e fidelização no CBCF são evidências separadas. Resultado inconclusivo continua pendente; o sistema não libera vendas no CBCF.
+- Duplicatas Thales com identificadores divergentes são preservadas e impedem aprovação automática até revisão manual. As linhas de origem não são apagadas.
 - Troca isolada de chip e venda isolada de SIM pré-pago ficam fora do escopo. Só se examinam quando há vínculo comprovado com uma operação elegível.
 - Contratos e fidelizações atuais e encerradas são tratados separadamente. A aprovação não ocorre sem evidência do vínculo e período.
 
@@ -77,6 +79,7 @@ O dump PostgreSQL no formato custom é criado em `server/backups/`, que está ig
 both-local/.venv/Scripts/python.exe -m unittest discover -s tests -v
 node --check script.js
 node tests/test_audit_match.js
+node tests/test_audit_thales.js
 git diff --check
 ```
 

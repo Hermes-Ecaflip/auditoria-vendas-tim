@@ -25,7 +25,7 @@
         <label>Servidor Both <input id="central-api-url" type="url" placeholder="https://auditoria.suaempresa.com"></label>
         <label>E-mail <input id="central-email" type="email" autocomplete="username"></label>
         <label>Senha <input id="central-password" type="password" autocomplete="current-password"></label>
-        <small class="central-data-disclosure">Ao selecionar uma loja, os resultados da auditoria e os arquivos Datasys/Thalles serão enviados ao servidor configurado para compor o histórico central.</small>
+        <small class="central-data-disclosure">Ao selecionar uma loja, os resultados da auditoria e os arquivos Datasys/Thales serão enviados ao servidor configurado para compor o histórico central.</small>
         <label>Loja <select id="central-shop" disabled><option value="">Entre para selecionar a loja</option></select></label>
         <button class="button button-primary" id="central-login-submit" type="button">Entrar</button>
         <button class="theme-toggle" id="central-logout" type="button" hidden>Sair</button>
@@ -45,16 +45,16 @@
 
     <section class="section-block" id="vendas">
       <div class="section-heading">
-        <div><p class="kicker">CONTROLE DIÁRIO</p><h2>Auditoria de vendas</h2><p>Importe os relatórios e acompanhe a conferência diária das lojas.</p></div>
+        <div><p class="kicker">CONTROLE DIÁRIO</p><h2>Conferência de Vendas</h2><p>Importe os relatórios e acompanhe a conferência diária das lojas.</p></div>
         <div class="date-select">◷ <span>Últimos 7 dias</span>⌄</div>
       </div>
       <section class="import-workspace" aria-labelledby="import-title">
-        <div class="import-heading"><div><p class="kicker">CENTRAL DE IMPORTAÇÃO</p><h3 id="import-title">Comece pelos relatórios</h3><p>Adicione os dois arquivos para cruzar as vendas. A leitura e a auditoria CBCF são executadas neste computador.</p></div><span class="privacy-note">🔒 Sem login central, os arquivos ficam neste computador. Com login e loja selecionada, arquivos e resultados são enviados ao servidor configurado.</span></div>
+        <div class="import-heading"><div><p class="kicker">CENTRAL DE IMPORTAÇÃO</p><h3 id="import-title">Importe os dois relatórios</h3><p>Adicione Datasys e Thales. A leitura e a auditoria CBCF são executadas neste computador.</p></div><span class="privacy-note">🔒 Sem login central, os arquivos ficam neste computador. Com login e loja selecionada, arquivos e resultados são enviados ao servidor configurado.</span></div>
         <div class="upload-grid">
           <label class="upload-card" for="datasys-file"><span class="upload-type xls">XLS</span><span class="upload-copy"><b>Relatório Datasys</b><small>Arquivo Excel (.xls ou .xlsx)</small><strong id="datasys-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="datasys-file" type="file" accept=".xls,.xlsx"></label>
           <label class="upload-card" for="thalles-file"><span class="upload-type csv">CSV/XLSX</span><span class="upload-copy"><b>Relatório Thalles</b><small>Arquivo CSV ou Excel (.csv, .xls, .xlsx)</small><strong id="thalles-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="thalles-file" type="file" accept=".csv,.xls,.xlsx"></label>
         </div>
-        <div class="import-controls"><p id="import-status" role="status" aria-live="polite">Aguardando os dois relatórios para iniciar a conferência.</p><button class="button button-primary" id="analyze-files" type="button" disabled>Conferir vendas <span aria-hidden="true">↗</span></button></div>
+        <div class="import-controls"><p id="import-status" role="status" aria-live="polite">Aguardando os relatórios Datasys e Thales para iniciar a conferência.</p><button class="button button-primary" id="analyze-files" type="button" disabled>Conferir vendas <span aria-hidden="true">↗</span></button></div>
         <div class="mapping-hint" id="mapping-hint">A leitura identifica automaticamente colunas de GSM, telefone, IMEI, plano, vendedor e loja. Se os cabeçalhos forem diferentes, será necessário ajustar o mapeamento em uma próxima etapa.</div>
       </section>
       <div class="dashboard">
@@ -64,7 +64,7 @@
           <button class="side-link selected" type="button" data-view="overview"><span>▦</span> Visão geral</button>
           <button class="side-link" type="button" data-view="divergencias"><span>◈</span> Divergências <b id="sidebar-error-count">0</b></button>
           <button class="side-link" type="button" data-view="fontes"><span>⇄</span> Fontes de dados</button>
-          <button class="side-link" type="button" data-view="conferencia"><span>✓</span> Conferência</button>
+          <button class="side-link" type="button" data-view="conferencia"><span>✓</span> Conferência de Vendas</button>
           <div class="side-bottom"><span class="avatar">TC</span><span><b>Auditoria diária</b><small>Grupo Telecel</small></span></div>
         </aside>
         <div class="dash-main">
@@ -72,10 +72,10 @@
             <button type="button" class="selected" data-view="overview">Visão geral</button>
             <button type="button" data-view="divergencias">Divergências</button>
             <button type="button" data-view="fontes">Fontes</button>
-            <button type="button" data-view="conferencia">Conferência</button>
+            <button type="button" data-view="conferencia">Conferência de Vendas</button>
           </nav>
           <section class="view-panel active" data-view-panel="overview">
-<div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button></div></div>
+<div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button><button class="outline-button" id="export-two-source" type="button">↓ Relatório Datasys + Thales</button></div></div>
           <div class="dash-kpis">
             <article><small>Total de vendas</small><b>0</b><span class="neutral">Aguardando relatórios</span></article>
             <article><small>Liberação</small><b class="green-text">0%</b><span class="positive">0 vendas liberadas</span></article>
@@ -96,6 +96,10 @@
               <label>Loja<select id="filter-store"><option value="">Todas as lojas</option></select></label>
               <label>Vendedor<select id="filter-seller"><option value="">Todos os vendedores</option></select></label>
               <label>Resultado<select id="filter-status"><option value="">Todos os resultados</option><option value="released">Liberadas / tudo certo</option><option value="error">Com erro</option><option value="pending">Pendentes</option></select></label>
+              <label>GSM / telefone<input id="filter-gsm" type="search" placeholder="Filtrar por GSM"></label>
+              <label>Protocolo<select id="filter-protocol"><option value="">Todos os protocolos</option></select></label>
+              <label>Tipo de operação<select id="filter-operation"><option value="">Todas as operações</option></select></label>
+              <label>Origem<select id="filter-origin"><option value="">Todas as origens</option></select></label>
             </div><p class="filter-count" id="filter-count">Mostrando 0 de 0 vendas</p>
           </section>
           </section>
@@ -131,7 +135,7 @@
           </section>
         </div>
       </div>
-      <p class="disclaimer">O processamento dos relatórios e as consultas CBCF ocorrem localmente. O histórico central envia resultados e arquivos de origem apenas quando há login no Both e uma loja selecionada.</p>
+      <p class="disclaimer">O processamento dos relatórios e as consultas CBCF ocorrem localmente. O histórico central envia resultados e os arquivos Datasys/Thales apenas quando há login no Both e uma loja selecionada.</p>
     </section>
 
   <footer class="footer">
@@ -142,6 +146,7 @@
   <script src="xlsx.full.min.js?v=0.18.5-telecel"></script>
   <script src="audit-store.js?v=local-history-20261209"></script>
   <script src="audit-match.js?v=serial-class-20261209"></script>
+  <script src="audit-thales.js?v=thales-dedupe-20261209"></script>
   <script src="script.js?v=central-api-20261209"></script>
 </body>
 </html>

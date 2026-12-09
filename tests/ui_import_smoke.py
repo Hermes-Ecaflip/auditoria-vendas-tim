@@ -23,7 +23,7 @@ def _column(index: int) -> str:
     return result
 
 
-def _write_xlsx(path: Path, rows: list[list[str]]) -> None:
+def _write_xlsx(path: Path, rows: list[list[str]], sheet_name: str) -> None:
     sheet = ['<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
     for row_index, row in enumerate(rows, 1):
         sheet.append(f'<row r="{row_index}">')
@@ -35,7 +35,7 @@ def _write_xlsx(path: Path, rows: list[list[str]]) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as workbook:
         workbook.writestr("[Content_Types].xml", '''<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>''')
         workbook.writestr("_rels/.rels", '''<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>''')
-        workbook.writestr("xl/workbook.xml", '''<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="BASE DE VENDAS" sheetId="1" r:id="rId1"/></sheets></workbook>''')
+        workbook.writestr("xl/workbook.xml", f'''<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets></workbook>''')
         workbook.writestr("xl/_rels/workbook.xml.rels", '''<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>''')
         workbook.writestr("xl/worksheets/sheet1.xml", "".join(sheet))
 
@@ -49,13 +49,15 @@ async def run() -> None:
     with tempfile.TemporaryDirectory(prefix="telecel-ui-smoke-") as directory:
         test_data = Path(directory)
         _write_xlsx(test_data / "datasys.xlsx", [
-            ["GSM", "Nome Cliente", "Loja", "Vendedor", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação"],
-            ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Ativação"],
-        ])
+            ["GSM", "Nome Cliente", "Loja", "Vendedor", "Pedido", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação"],
+            ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "PV-9001", "09/12/2026", "", "Green", "Ativação"],
+            ["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "PV-9002", "09/12/2026", "", "Green", "Ativação"],
+        ], "RelTotalAtivacoesExport")
         with (test_data / "thalles.csv").open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação"])
             writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Ativação"])
+            writer.writerow(["61999990003", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "", "Green", "Ativação"])
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *args, **kwargs: _QuietHandler(*args, directory=str(ROOT), **kwargs))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -79,6 +81,7 @@ async def run() -> None:
                 await page.route("https://fonts.gstatic.com/**", lambda route: route.abort())
                 await page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
                 assert await page.evaluate("typeof window.XLSX") == "object", "SheetJS local não carregou"
+                assert await page.locator("#doccenter-file").count() == 0, "DOC CENTER ainda aparece como fonte importável"
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
                 await page.locator("#analyze-files").click()
@@ -86,11 +89,31 @@ async def run() -> None:
                     "() => /Nenhuma venda atende aos critérios|Auditoria concluída|Consultas CBCF encerradas/.test(document.querySelector('#import-status')?.textContent || '')",
                     timeout=15000,
                 )
-                assert (await page.locator("#category-all-count").inner_text()).strip() == "1"
+                assert (await page.locator("#category-all-count").inner_text()).strip() == "3"
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "1"
+                assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
+                assert (await page.locator("#category-error-count").inner_text()).strip() == "0"
                 assert "Cliente Teste" in await page.locator("#sales-rows").inner_text()
+                await page.reload(wait_until="domcontentloaded")
+                await page.wait_for_function(
+                    "() => (document.querySelector('#import-status')?.textContent || '').includes('Auditoria local restaurada')",
+                    timeout=15000,
+                )
+                assert (await page.locator("#category-all-count").inner_text()).strip() == "3"
+                await page.locator('button[data-view="overview"]').first.click()
+                async with page.expect_download() as download_info:
+                    await page.locator("#export-two-source").click()
+                download = await download_info.value
+                report_path = test_data / "report.xlsx"
+                await download.save_as(report_path)
+                with zipfile.ZipFile(report_path) as report:
+                    workbook_xml = report.read("xl/workbook.xml").decode("utf-8")
+                    assert workbook_xml.count("<sheet ") == 7, workbook_xml
+                    summary_xml = report.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                    assert 'r="A1"' in summary_xml, "Resumo não começou com cabeçalhos"
+                    assert "DOC CENTER" not in workbook_xml, "O relatório ainda inclui a fonte removida"
                 assert not page_errors, page_errors
-                print("OK: XLSX + CSV importados; 1 transação conciliada e aprovada; leitor Excel local; chamadas CBCF mockadas.")
+                print("OK: Datasys e Thales importados; 3 resultados restaurados do histórico; 1 liberado e 2 pendentes; relatório com 7 abas; CBCF mockado.")
                 await browser.close()
         finally:
             server.shutdown()
