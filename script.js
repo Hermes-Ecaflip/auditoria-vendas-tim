@@ -344,12 +344,18 @@
       const groupNeedsCbcf = isGroup
         ? groupDatasys.some(item => item.imeiKey || item.planKey)
         : Boolean(sale.imeiKey || sale.planKey);
+      const contractValues = [...new Set(groupDatasys.concat(otherRows)
+        .map(item => digits(item.contract))
+        .filter(Boolean))];
+      const contractAmbiguous = contractValues.length > 1;
+      const resolvedContract = contractValues.length === 1 ? contractValues[0] : "";
 
       results.push({
         id: "d" + index,
         provisional: true,
         gsm: displaySale.gsm || "Não informado",
-        contract: groupDatasys.map(item => item.contract).find(Boolean) || (other && other.contract) || "",
+        contract: resolvedContract,
+        contractAmbiguous,
         saleDate: displaySale.saleDateISO || "",
         customer: displaySale.customer || (other && other.customer) || "Cliente não identificado",
         seller: displaySale.seller || (other && other.seller) || "Não identificado",
@@ -801,6 +807,7 @@
         saleId: String(row.id || ""),
         gsm: digits(row.gsm),
         contract: digits(row.contract || ""),
+        contractAmbiguous: row.contractAmbiguous === true,
         saleDate: String(row.saleDate || "")
       }));
     const gsms = [...new Set(sales.map(sale => sale.gsm))];
