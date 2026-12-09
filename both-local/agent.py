@@ -372,15 +372,29 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                   return item;
                 });
                 const rowActions = dataRows.map((row, rowIndex) => {
-                  const controls = [...row.querySelectorAll('a,button,input[type=button],input[type=submit],[role=button]')];
+                  const cells = [...row.querySelectorAll(':scope > th, :scope > td')];
+                  const controls = [...row.querySelectorAll('a,button,input[type=button],input[type=submit],[role=button]')].filter(visible);
+                  const clickableCells = cells.map((cell, cellIndex) => ({
+                    cellIndex,
+                    hasClickAction: !!cell.getAttribute('onclick') || !!cell.getAttribute('ondblclick') ||
+                      cell.getAttribute('role') === 'button' ||
+                      getComputedStyle(cell).cursor === 'pointer'
+                  })).filter(cell => cell.hasClickAction).map(cell => cell.cellIndex);
                   return {
                     rowIndex,
                     rowClickable: !!row.getAttribute('onclick') || row.getAttribute('role') === 'button',
+                    rowDoubleClickable: !!row.getAttribute('ondblclick'),
+                    rowHasPointer: getComputedStyle(row).cursor === 'pointer',
+                    clickableCells,
                     controls: controls.slice(0, 10).map(el => ({
                       tag: el.tagName.toLowerCase(),
-                      label: norm(el.innerText || el.value || el.getAttribute('aria-label') || '').slice(0, 80),
+                      label: norm(el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '').slice(0, 80),
+                      title: norm(el.getAttribute('title') || '').slice(0, 80),
+                      ariaLabel: norm(el.getAttribute('aria-label') || '').slice(0, 80),
+                      role: el.getAttribute('role') || '',
                       hasLink: el.tagName.toLowerCase() === 'a' && !!el.getAttribute('href'),
-                      hasClickAction: !!el.getAttribute('onclick') || typeof el.onclick === 'function'
+                      hasClickAction: !!el.getAttribute('onclick') || !!el.getAttribute('ondblclick') ||
+                        el.getAttribute('role') === 'button' || getComputedStyle(el).cursor === 'pointer'
                     }))
                   };
                 });
@@ -550,7 +564,13 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     opened = await open_contract({"rowIndex": row_index})
                     headings = opened.get("structure", {}).get("headings", [])
                     heading = headings[0] if headings else "Contrato não identificado"
-                    contract_type = "fiber" if "fiber" in heading.casefold() else "mobile" if any(term in heading.casefold() for term in ("pós-pago", "pré-pago", "cliente móvel")) else "unknown"
+                    heading_norm = unicodedata.normalize("NFKD", heading.casefold())
+                    heading_norm = "".join(ch for ch in heading_norm if not unicodedata.combining(ch))
+                    contract_type = (
+                        "fiber" if any(term in heading_norm for term in ("fiber", "fibra", "ultrafibra", "banda larga"))
+                        else "mobile" if any(term in heading_norm for term in ("pos-pago", "pre-pago", "cliente movel", "dados do cliente movel", "cliente controle"))
+                        else "unknown"
+                    )
 
                     fidelity_data: dict[str, Any] = {}
                     fidelity_read_errors: list[str] = []
@@ -571,6 +591,44 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         if isinstance(value, list)
                         for table in value
                     )
+                    fidelity_actions = []
+                    for tab_name, tables in fidelity_data.items():
+                        if not isinstance(tables, list):
+                            continue
+                        for table_index, table in enumerate(tables):
+                            if not isinstance(table, dict):
+                                continue
+                            for action in table.get("rowActions", []):
+                                controls = action.get("controls", []) if isinstance(action, dict) else []
+                                clickable_cells = action.get("clickableCells", []) if isinstance(action, dict) else []
+                                if not isinstance(controls, list):
+                                    controls = []
+                                if not isinstance(clickable_cells, list):
+                                    clickable_cells = []
+                                clickable = bool(
+                                    action.get("rowClickable") or action.get("rowDoubleClickable")
+                                    or action.get("rowHasPointer") or clickable_cells
+                                    or any(control.get("hasClickAction") or control.get("hasLink") for control in controls)
+                                )
+                                if clickable:
+                                    fidelity_actions.append({
+                                        "tab": tab_name,
+                                        "tableIndex": table_index,
+                                        "rowIndex": action.get("rowIndex"),
+                                        "rowClickable": bool(action.get("rowClickable")),
+                                        "rowDoubleClickable": bool(action.get("rowDoubleClickable")),
+                                        "rowHasPointer": bool(action.get("rowHasPointer")),
+                                        "clickableCells": clickable_cells,
+                                        "controls": [{
+                                            "tag": control.get("tag", ""),
+                                            "label": control.get("label", ""),
+                                            "title": control.get("title", ""),
+                                            "ariaLabel": control.get("ariaLabel", ""),
+                                            "role": control.get("role", ""),
+                                            "hasLink": bool(control.get("hasLink")),
+                                            "hasClickAction": bool(control.get("hasClickAction"))
+                                        } for control in controls if isinstance(control, dict)]
+                                    })
                     totals["contractsRead"] += 1
                     totals["fidelityRows"] += row_count
                     if fidelity_read_errors:
@@ -583,6 +641,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         "matchedSaleIds": matched_sales_by_row.get(row_index, []),
                         "status": "partial" if fidelity_read_errors else "completed",
                         "fidelityReadErrors": fidelity_read_errors,
+                        "fidelityActions": fidelity_actions,
                         "fidelities": fidelity_data,
                     })
                 except HTTPException as exc:
