@@ -519,7 +519,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 "completed"
                 if gsm_result["contracts"]
                 and gsm_result["contractsOmitted"] == 0
-                and all("status" not in c for c in gsm_result["contracts"])
+                and all(c.get("status") == "completed" for c in gsm_result["contracts"])
                 else "partial"
             )
         except HTTPException as exc:
