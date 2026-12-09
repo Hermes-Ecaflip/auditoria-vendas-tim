@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from playwright.async_api import BrowserContext, Page, async_playwright
 
-from audit_helpers import contract_number_matches, digits_only, fidelity_period, parse_audit_date
+from audit_helpers import can_infer_unique_gsm_contract, contract_number_matches, digits_only, fidelity_period, parse_audit_date
 
 ROOT = Path(__file__).resolve().parent
 PROFILE_DIR = ROOT / ".both-profile"
@@ -804,6 +804,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         expected_sales_by_gsm.setdefault(sale_gsm, []).append({
             "saleId": sale_id,
             "contract": sale_contract,
+            "transactionMatched": item.get("transactionMatched") is True,
+            "greenConfirmed": item.get("greenConfirmed") is True,
             "cpfCnpj": "".join(ch for ch in str(item.get("cpfCnpj", "")) if ch.isdigit()),
             "cpfCnpjAmbiguous": item.get("cpfCnpjAmbiguous") is True,
             "contractAmbiguous": item.get("contractAmbiguous") is True,
@@ -833,10 +835,10 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     processed_offset = payload.get("processedOffset", 0)
     if isinstance(processed_offset, bool) or not isinstance(processed_offset, int) or processed_offset < 0 or processed_offset > total_sales:
         processed_offset = 0
-    _state["progress"] = {"running": True, "total": total_sales, "uniqueGsms": len(unique_gsms), "requested": len(normalized), "processed": processed_offset, "errors": 0, "pending": total_sales - processed_offset, "stage": "Preparando consultas no CBCF."}
+    _state["progress"] = {"running": True, "total": total_sales, "uniqueGsms": len(unique_gsms), "requested": len(normalized), "processed": processed_offset, "queriesProcessed": 0, "errors": 0, "pending": total_sales - processed_offset, "stage": "Preparando consultas no CBCF."}
 
     for gsm_index, gsm in enumerate(unique_gsms, start=1):
-        _state["progress"].update(stage=f"Consultando fidelizações no CBCF · {gsm_index} de {len(unique_gsms)}.")
+        _state["progress"].update(queriesProcessed=gsm_index, stage=f"Consultando fidelizações no CBCF · GSM {gsm_index} de {len(unique_gsms)}.")
         gsm_result: dict[str, Any] = {
             "item": gsm_index,
             "gsmMasked": f"***{gsm[-4:]}",
@@ -901,6 +903,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                   [...row.querySelectorAll(':scope > th, :scope > td')].map(cell => (cell.innerText || '').trim())
                 )""")
             matched_sales_by_row: dict[int, list[str]] = {}
+            association_methods_by_row: dict[int, str] = {}
             for row_number, cells in enumerate(visible_contract_rows, start=1):
                 row_matches = []
                 for sale in expected_for_gsm:
@@ -914,12 +917,19 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         row_matches.append(sale["saleId"])
                 if row_matches:
                     matched_sales_by_row[row_number] = sorted(set(row_matches))
+            # Sem contrato no relatório, admite vínculo só se o lote tiver uma
+            # venda para esse GSM e o CBCF devolver exatamente um contrato.
+            # GSM com mais de uma venda/contrato permanece ambíguo e pendente.
+            if contract_count == 1 and len(expected_for_gsm) == 1:
+                sale = expected_for_gsm[0]
+                if can_infer_unique_gsm_contract(len(expected_for_gsm), contract_count, sale):
+                    matched_sales_by_row[1] = [sale["saleId"]]
+                    association_methods_by_row[1] = "unique_gsm_single_sale"
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
                 results.append(gsm_result)
-                completed_sales = min(total_sales, int(_state["progress"].get("processed", 0)) + len(source_indexes[gsm]))
-                _state["progress"].update(processed=completed_sales, errors=totals["errors"], pending=total_sales - completed_sales)
+                _state["progress"].update(errors=totals["errors"], pending=total_sales - processed_offset)
                 continue
 
             # Lê cada contrato visível até um limite amplo para proteger a sessão
@@ -1008,6 +1018,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         "heading": heading,
                         "matchesSaleContract": bool(matched_sales_by_row.get(row_index)),
                         "matchedSaleIds": matched_sales_by_row.get(row_index, []),
+                        "associationMethod": association_methods_by_row.get(row_index, "exact_contract"),
                         "status": "partial" if fidelity_read_errors else "completed",
                         "fidelityReadErrors": fidelity_read_errors,
                         "fidelityActions": fidelity_actions,
@@ -1044,8 +1055,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             totals["errors"] += 1
 
         results.append(gsm_result)
-        completed_sales = min(total_sales, int(_state["progress"].get("processed", 0)) + len(source_indexes[gsm]))
-        _state["progress"].update(processed=completed_sales, errors=totals["errors"], pending=total_sales - completed_sales)
+        _state["progress"].update(errors=totals["errors"], pending=total_sales - processed_offset)
         if gsm_result.get("errorCode") == 401:
             break
 
@@ -1061,6 +1071,12 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         for sale in sales_for_gsm:
             sale_date = parse_audit_date(sale.get("saleDate"))
             expected_contract = sale.get("contract", "")
+            if sale.get("transactionMatched") is not True:
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "sale_transaction_unmatched",
+                    "label": "Venda sem vínculo confirmado entre Datasys e Thalles",
+                })
+                continue
             if sale.get("saleDateAmbiguous") is True:
                 sale_checks.append({
                     "saleId": sale["saleId"], "status": "sale_date_ambiguous",
@@ -1073,14 +1089,33 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     "label": "Mais de um número de contrato identificado para a mesma venda",
                 })
                 continue
-            if not expected_contract:
+            if sale.get("cpfCnpjAmbiguous") is True:
                 sale_checks.append({
-                    "saleId": sale["saleId"], "status": "sale_contract_missing",
-                    "label": "Número do contrato não identificado no relatório",
+                    "saleId": sale["saleId"], "status": "sale_document_ambiguous",
+                    "label": "Mais de um CPF/CNPJ aparece associado às linhas desta venda",
+                })
+                continue
+            if gsm_result and gsm_result.get("status") == "error":
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "cbcf_lookup_error",
+                    "label": "Falha técnica na consulta CBCF; requer nova tentativa",
+                })
+                continue
+            if gsm_result and gsm_result.get("status") == "no_contract_found":
+                sale_checks.append({
+                    "saleId": sale["saleId"], "status": "no_contract_found",
+                    "label": "Nenhum contrato encontrado no CBCF para o GSM consultado",
                 })
                 continue
             matches = [contract for contract in contracts_for_gsm
                        if sale["saleId"] in contract.get("matchedSaleIds", [])]
+            if not expected_contract:
+                if not (len(matches) == 1 and matches[0].get("associationMethod") == "unique_gsm_single_sale"):
+                    sale_checks.append({
+                        "saleId": sale["saleId"], "status": "sale_contract_missing",
+                        "label": "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda",
+                    })
+                    continue
             if not matches:
                 sale_checks.append({
                     "saleId": sale["saleId"], "status": "contract_not_matched",
@@ -1138,8 +1173,19 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     "label": "Nenhuma vigência listada inclui a data da venda",
                 })
 
+    terminal_statuses = {
+        "fidelity_active_on_sale_date", "no_fidelity_on_sale_date",
+        "no_contract_found", "cbcf_lookup_error",
+    }
+    terminal_sale_ids = {check["saleId"] for check in sale_checks if check.get("status") in terminal_statuses}
+    processed_sales = min(total_sales, processed_offset + len(terminal_sale_ids))
+
     stopped_for_login = len(results) < len(unique_gsms)
-    _state["progress"].update(running=False, stage="Pausado: autentique o CBCF e retome os itens pendentes." if stopped_for_login else "Consultas CBCF concluídas.")
+    _state["progress"].update(
+        running=False, processed=processed_sales, pending=max(0, total_sales - processed_sales),
+        errors=totals["errors"],
+        stage="Pausado: autentique o CBCF e retome os itens pendentes." if stopped_for_login else "Consultas CBCF concluídas; vendas inconclusivas continuam pendentes.",
+    )
     return {
         "ok": totals["errors"] == 0,
         "summary": totals,

@@ -20,7 +20,7 @@ def parse_audit_date(value: Any) -> date | None:
     text = str(value or "").strip()
     if not text:
         return None
-    for pattern in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y"):
+    for pattern in ("%Y-%m-%d", "%d%m%Y", "%Y%m%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y"):
         try:
             return datetime.strptime(text[:10], pattern).date()
         except ValueError:
@@ -59,3 +59,16 @@ def contract_number_matches(expected_contract: Any, cells: list[Any]) -> bool:
     if not expected:
         return False
     return any(digits_only(cell) == expected for cell in cells)
+
+
+def can_infer_unique_gsm_contract(sales_count: int, contracts_count: int, sale: dict[str, Any]) -> bool:
+    """Allow CBCF date checks only for a uniquely linked, uniquely returned contract."""
+    return (
+        sales_count == 1
+        and contracts_count == 1
+        and sale.get("transactionMatched") is True
+        and not sale.get("contract")
+        and sale.get("contractAmbiguous") is not True
+        and sale.get("saleDateAmbiguous") is not True
+        and sale.get("cpfCnpjAmbiguous") is not True
+    )

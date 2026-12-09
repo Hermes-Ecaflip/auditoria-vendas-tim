@@ -63,6 +63,56 @@
     });
     button.hidden = !state.analyzed || !remaining || state.auditStatus === "running";
   }
+  function reconcileCachedCbcf() {
+    const gsmCounts = new Map();
+    state.results.forEach(row => {
+      const gsm = digits(row.gsm);
+      if (gsm.length >= 10 && gsm.length <= 13) gsmCounts.set(gsm, (gsmCounts.get(gsm) || 0) + 1);
+    });
+    state.results.forEach(row => {
+      const gsm = digits(row.gsm), evidence = state.cbcfByGsm[gsm];
+      if (!row.cbcfRequired || row.transactionMatched !== true || !evidence || row.contract || row.contractAmbiguous || row.saleDateAmbiguous ||
+          gsmCounts.get(gsm) !== 1 || !row.saleDate) return;
+      if (["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)) return;
+      if (Number(evidence.contractsAvailable) !== 1 || !Array.isArray(evidence.contracts) || evidence.contracts.length !== 1) return;
+      const contract = evidence.contracts[0];
+      if (!contract || contract.status !== "completed") return;
+      const fidelityRows = ["current", "terminated"].flatMap(tab => {
+        const tables = Array.isArray(contract.fidelities?.[tab]) ? contract.fidelities[tab] : [];
+        return tables.flatMap(table => Array.isArray(table.rows) ? table.rows : []);
+      });
+      if (!fidelityRows.length) return;
+      const normHeader = value => normalize(value);
+      const periods = fidelityRows.map(record => {
+        let start = "", end = "";
+        Object.entries(record || {}).forEach(([key, value]) => {
+          const normalized = normHeader(key);
+          if (["criacao", "datacriacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"].includes(normalized)) start = parseDateOnly(value);
+          if (["expiracao", "dataexpiracao", "datadeexpiracao", "fim", "datafim", "fimvigencia"].includes(normalized)) end = parseDateOnly(value);
+        });
+        return { start, end };
+      });
+      if (periods.some(period => !period.start || !period.end)) return;
+      const active = periods.some(period => row.saleDate >= period.start && row.saleDate <= period.end);
+      const status = active ? "fidelity_active_on_sale_date" : "no_fidelity_on_sale_date";
+      row.cbcfSaleCheck = {
+        status,
+        label: active
+          ? "Vigência confirmada: GSM e venda únicos, com um único contrato CBCF localizado"
+          : "Sem vigência na data: GSM e venda únicos, com um único contrato CBCF localizado",
+        associationMethod: "unique_gsm_single_sale"
+      };
+      row.cbcf = active ? "yes" : "no";
+      row.cbcfSnapshot = {
+        ...(row.cbcfSnapshot || {}), status: row.cbcf,
+        label: row.cbcfSaleCheck.label, saleCheckStatus: status,
+        associationMethod: "unique_gsm_single_sale"
+      };
+      row.cbcfBatch = evidence;
+      contract.associationMethod = "unique_gsm_single_sale";
+      contract.matchedSaleIds = [String(row.id)];
+    });
+  }
   async function restoreAudit(id) {
     if (!auditStore || !id) return;
     try {
@@ -71,18 +121,18 @@
       state.auditId = record.id; state.auditCreatedAt = record.createdAt; state.auditStatus = record.status === "running" ? "paused" : (record.status || "paused");
       state.results = Array.isArray(record.results) ? record.results : [];
       state.cbcfByGsm = record.cbcfByGsm || {};
+      reconcileCachedCbcf();
       state.analyzed = state.results.length > 0; state.datasysFile = null; state.thallesFile = null;
       state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null;
       $("#sales-search").value = "";
       $("#import-status").textContent = "Auditoria local restaurada (" + (record.files || []).join(" + ") + "). Arquivos e resultados permanecem neste navegador.";
       $("#audit-progress").hidden = false;
-      const total = state.results.filter(row => digits(row.gsm).length >= 10 && digits(row.gsm).length <= 13).length;
-      const doneGsms = new Set(Object.entries(state.cbcfByGsm).filter(([,v]) => ["completed", "no_contract_found"].includes(v.status)).map(([gsm]) => gsm));
-      const done = state.results.filter(row => doneGsms.has(digits(row.gsm))).length;
+      const total = state.results.length;
+      const done = state.results.filter(isTerminalAuditResult).length;
       $("#audit-percent").textContent = (total ? Math.round(done / total * 100) : 0) + "% concluído";
       $("#audit-progress-bar").style.width = (total ? Math.round(done / total * 100) : 0) + "%";
       $("#progress-processed").textContent = done + " / " + total + " vendas processadas";
-      $("#progress-pending").textContent = Math.max(0, total - done) + " pendentes";
+      $("#progress-pending").textContent = Math.max(0, total - done) + " aguardando conclusão ou revisão";
       $("#progress-errors").textContent = Object.values(state.cbcfByGsm).filter(v => v.status === "error" || v.status === "partial").length + " com erro";
       $("#progress-stage").textContent = state.auditStatus === "complete" ? "Auditoria CBCF concluída." : "Auditoria interrompida. Retome para consultar os GSMs pendentes.";
       updateDashboard(); await persistAudit(); await refreshAuditHistory();
@@ -99,7 +149,7 @@
     seller: ["vendedor", "consultor", "nomedovendedor", "nomedoconsultor", "usuario", "operador"],
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
     customer: ["cliente", "nomecliente", "assinante", "nome", "titular"],
-    cpfCnpj: ["cpfcnpj", "cpf", "cnpj", "documentodocliente", "numerodocumento", "documento"],
+    cpfCnpj: ["cpfcnpj", "cpfcliente", "cnpjcliente", "documentodocliente", "numerodocumento", "documento", "cpf", "cnpj"],
     operation: ["operacao", "tipooperacao", "tipodevenda"],
     modality: ["modalidadedevenda", "descricaocomercial", "descricao"],
     orderType: ["tipopedido"],
@@ -113,18 +163,7 @@
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const clean = value => String(value ?? "").trim();
-  const parseDateOnly = value => {
-    if (!value) return "";
-    if (value instanceof Date && !Number.isNaN(value.getTime())) {
-      return [value.getFullYear(), String(value.getMonth()+1).padStart(2,"0"), String(value.getDate()).padStart(2,"0")].join("-");
-    }
-    const text = clean(value);
-    let match = text.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/);
-    if (match) return [match[3],match[2].padStart(2,"0"),match[1].padStart(2,"0")].join("-");
-    match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (match) return match[1]+"-"+match[2]+"-"+match[3];
-    return "";
-  };
+  const parseDateOnly = value => window.TelecelAuditMatch.parseDateOnly(value);
   const evaluateFidelizationAtSaleDate = (saleDate, fidelity) => {
     const sale = parseDateOnly(saleDate);
     const start = parseDateOnly(fidelity && (fidelity.createdAt || fidelity.startDate));
@@ -254,14 +293,19 @@
     const columns = {};
     Object.keys(aliases).forEach(key => columns[key] = findColumn(headers, key));
     if (!columns.gsm) columns.gsm = columns.phone;
-    const parsed = rows.slice(headerIndex + 1).map(values => {
+    const documentColumns = window.TelecelAuditMatch.customerDocumentColumns(headers);
+    const parsed = rows.slice(headerIndex + 1).map((values, sourceIndex) => {
       const raw = {};
       headers.forEach((header, index) => raw[header] = values[index] ?? "");
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
+      item.sourceRow = headerIndex + sourceIndex + 2;
       item.saleDateISO = parseDateOnly(item.date);
       item.gsmKey = digits(item.gsm);
-      item.cpfCnpjKey = digits(item.cpfCnpj);
+      const document = window.TelecelAuditMatch.customerDocumentValues(raw, documentColumns);
+      item.cpfCnpjKey = document.key;
+      item.cpfCnpjAmbiguous = document.ambiguous;
+      item.cpfCnpj = item.cpfCnpjKey;
       item.portedGsmKey = digits(item.portedGsm);
       item.imeiKey = digits(item.imei);
       item.transactionKey = digits(item.transactionId);
@@ -303,6 +347,15 @@
   $("#datasys-file")?.addEventListener("change", event => updateFileLabel(event.target, "#datasys-file-name", 'label[for="datasys-file"]'));
   $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
 
+  function thallesValidationFailures(rows) {
+    const failedStatuses = [...new Set(rows.map(row => clean(row.status)).filter(status => {
+      const code = normalize(status);
+      return /(^|[^a-z])(cancelad[oa]?|reprovad[oa]?|negad[oa]?|recusad[oa]?|inv[aá]lid[oa]?|divergente|erro|falha)([^a-z]|$)/i.test(status)
+        || ["red", "black", "cpfnotfound", "cpfnotmatch", "notsameperson", "notfacematch", "notcpfface"].includes(code);
+    }))];
+    return failedStatuses.map(status => "Falha de validação Thalles: " + status);
+  }
+
   function compareReports(datasys, thalles) {
     // Número Ordem Siebel (Datasys) e Protocolo (Thalles) são o melhor
     // identificador transacional encontrado. GSM é identificador de cliente,
@@ -325,6 +378,13 @@
       byGsm.get(row.gsmKey).push({ row, index });
     });
 
+    // Quando não existe chave transacional comum, só faz vínculo alternativo
+    // se CPF/CNPJ + GSM identificarem exatamente uma linha em cada relatório.
+    // Se os dois arquivos têm protocolos diferentes, não força a mesclagem.
+    const fallbackMatches = window.TelecelAuditMatch
+      ? window.TelecelAuditMatch.buildFallbackMatches(datasys, thalles)
+      : new Map();
+
     const usedThalles = new Set();
     const processedGroups = new Set();
     const results = [];
@@ -336,6 +396,7 @@
       if (isGroup && processedGroups.has(sale.transactionKey)) return;
 
       let matched = null;
+      let mergeMethod = "unmatched";
       let matchType = "Sem identificador transacional comum — pendente de vínculo";
       const groupDatasys = isGroup
         ? datasys.filter(item => item.transactionKey === sale.transactionKey)
@@ -343,8 +404,19 @@
 
       if (sale.transactionKey && !isGroup && datasysTransactionCount.get(sale.transactionKey) === 1 && transactionCandidates.length === 1) {
         matched = transactionCandidates[0];
+        mergeMethod = "transaction";
         matchType = "Protocolo/Siebel único — validação de operação e campos pendente";
+      } else if (!isGroup && transactionCandidates.length === 0 && fallbackMatches.has(index)) {
+        const fallback = fallbackMatches.get(index);
+        if (!usedThalles.has(fallback.index)) {
+          matched = fallback;
+          mergeMethod = "customer_gsm_unique";
+          matchType = "CPF/CNPJ + GSM únicos — vínculo alternativo confirmado; validar dados e operação";
+        } else {
+          matchType = "CPF/CNPJ + GSM coincidem, mas o registro Thalles já foi associado — revisão pendente";
+        }
       } else if (isGroup) {
+        mergeMethod = "transaction_group";
         processedGroups.add(sale.transactionKey);
         transactionCandidates.forEach(item => usedThalles.add(item.index));
         // Serial Datasys só é comparado com o campo equivalente no Thalles:
@@ -402,10 +474,12 @@
       if (fieldChecks.gsmStatus === "diverge") validationErrors.push("GSM diverge entre Datasys e Thalles");
       if (fieldChecks.planStatus === "diverge") validationErrors.push("Plano diverge entre Datasys e Thalles");
       if (fieldChecks.serialStatus === "diverge") validationErrors.push("IMEI/serial diverge entre os relatórios");
-      const rejectedStatuses = [...new Set(otherRows.map(row => clean(row.status)).filter(status =>
-        /(^|[^a-z])(cancelad[oa]?|reprovad[oa]?|negad[oa]?|recusad[oa]?|inv[aá]lid[oa]?|divergente|erro|falha)([^a-z]|$)/i.test(status)
-      ))];
-      rejectedStatuses.forEach(status => validationErrors.push("Status Thalles: " + status));
+      const datasysDocuments = new Set(groupDatasys.map(item => item.cpfCnpjKey).filter(Boolean));
+      const thallesDocuments = new Set(otherRows.map(item => item.cpfCnpjKey).filter(Boolean));
+      if (datasysDocuments.size && thallesDocuments.size && ![...datasysDocuments].some(value => thallesDocuments.has(value))) {
+        validationErrors.push("CPF/CNPJ do cliente diverge entre Datasys e Thalles");
+      }
+      validationErrors.push(...thallesValidationFailures(otherRows));
       const thallesOperationSummary = thallesOperations.length
         ? "operações Thalles: " + thallesOperations.join(", ")
         : "operação Thalles não informada";
@@ -433,7 +507,7 @@
       const saleDateAmbiguous = saleDateValues.length > 1;
       const resolvedSaleDate = saleDateValues.length === 1 ? saleDateValues[0] : "";
       const documentValues = [...new Set(linkedSaleRows.map(item => item.cpfCnpjKey).filter(value => value.length === 11 || value.length === 14))];
-      const documentAmbiguous = documentValues.length > 1;
+      const documentAmbiguous = documentValues.length > 1 || groupDatasys.some(item => item.cpfCnpjAmbiguous) || otherRows.some(item => item.cpfCnpjAmbiguous);
       const resolvedDocument = documentValues.length === 1 ? documentValues[0] : "";
 
       results.push({
@@ -454,6 +528,11 @@
         plan: groupDatasys.map(item => item.plan).find(Boolean) || (other && other.plan) || "",
         other,
         otherRows,
+        mergeMethod,
+        sourceRows: {
+          datasys: groupDatasys.map(item => item.sourceRow).filter(Number.isInteger),
+          thalles: otherRows.map(item => item.sourceRow).filter(Number.isInteger)
+        },
         thallesRowCount: otherRows.length,
         thallesOperations,
         thallesStatuses,
@@ -503,11 +582,13 @@
         plan: sale.plan,
         other: null,
         otherRows: [sale],
+        mergeMethod: "unmatched",
+        sourceRows: { datasys: [], thalles: Number.isInteger(sale.sourceRow) ? [sale.sourceRow] : [] },
         thallesRowCount: 1,
         thallesOperations: clean(sale.operation) ? [clean(sale.operation)] : [],
         thallesStatuses: { [clean(sale.status) || "Não informado"]: 1 },
         thallesGreenCount: normalize(sale.status).includes("green") ? 1 : 0,
-        errors: [],
+        errors: thallesValidationFailures([sale]),
         matchType: sameTransactionCount > 1 ? "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente" : sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo transacional" : "Registro sem par identificado no Datasys — pendente de validação",
         cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
         greenConfirmed: normalize(sale.status).includes("green"),
@@ -664,6 +745,11 @@
     const result = resultState(row);
     return result.released ? "released" : result.className === "error" ? "error" : "pending";
   }
+  function isTerminalAuditResult(row) {
+    const check = row.cbcfSaleCheck?.status;
+    return resultState(row).released || categoryOf(row) === "error" ||
+      ["no_contract_found", "cbcf_lookup_error"].includes(check);
+  }
   function filteredResults() {
     return state.results.filter(row => (!state.filters.store || row.store === state.filters.store) && (!state.filters.seller || row.seller === state.filters.seller) && (!state.filters.status || categoryOf(row) === state.filters.status));
   }
@@ -698,8 +784,23 @@
       (row.transactionMatched === undefined && (!row.provisional || (Number(row.thallesRowCount || 0) > 0 &&
         (matchType.includes("protocolosiebelunico") || matchType.includes("grupodeprotocolo")))));
     if (!transactionMatched) return { label: "Pendente de vínculo", className: "pending", released: false };
-    if (!row.greenConfirmed) return { label: "Aguardando Green", className: "pending", released: false };
-    if (row.cbcfRequired && cbcfStatus !== "yes") return { label: "Aguardando CBCF", className: "pending", released: false };
+    if (!row.greenConfirmed) return { label: "Aguardando validação Thalles", className: "pending", released: false };
+    if (row.cbcfRequired && cbcfStatus !== "yes") {
+      const statusLabels = {
+        sale_contract_missing: "Contrato ausente no relatório",
+        contract_not_matched: "Contrato não localizado no CBCF",
+        ambiguous_contract_match: "Vínculo de contrato ambíguo",
+        sale_document_ambiguous: "CPF/CNPJ ambíguo",
+        sale_transaction_unmatched: "Venda sem vínculo entre relatórios",
+        sale_date_missing: "Data da venda ausente",
+        sale_date_ambiguous: "Data da venda ambígua",
+        no_contract_found: "Sem contrato encontrado no CBCF",
+        cbcf_lookup_error: "Erro na consulta CBCF",
+        fidelity_read_incomplete: "Leitura CBCF incompleta",
+        period_indeterminate: "Vigência inconclusiva"
+      };
+      return { label: statusLabels[saleCheckStatus] || "Aguardando CBCF", className: "pending", released: false };
+    }
     const batch = row.cbcfBatch || state.cbcfByGsm[digits(row.gsm)];
     if (Array.isArray(batch?.personSearches) && batch.personSearches.some(search => search.status !== "completed")) {
       return { label: "Histórico CPF/CNPJ pendente", className: "pending", released: false };
@@ -720,7 +821,12 @@
         const body=entries.length?entries.map(record=>{const values={...record,...(record["Detalhes da fidelização"]||{})};delete values["Detalhes da fidelização"];return '<div class="fidelity-record">'+Object.entries(values).filter(([,value])=>String(value??"").trim()).map(([name,value])=>'<span><small>'+escapeHtml(name)+'</small><b>'+escapeHtml(value)+'</b></span>').join("")+'</div>';}).join(""):tabValue&&tabValue.error?'<p class="fidelity-empty">Falha de leitura: '+escapeHtml(tabValue.message||"conteúdo indisponível")+'.</p>':'<p class="fidelity-empty">Nenhum registro visível nesta aba.</p>';
         return '<div class="fidelity-group"><b>'+label+'</b>'+body+'</div>';
       }).join("");
-      return '<details class="contract-detail"><summary>'+escapeHtml(contract.heading||contract.contractType||"Contrato sem tipo identificado")+' · '+escapeHtml(contract.status||"coleta parcial")+'</summary><p class="contract-link-note '+(linked?"linked":"")+'">'+(linked?"Número do contrato correspondente à venda identificado com correspondência exata.":"Contrato encontrado na busca por GSM; vínculo com esta venda não confirmado.")+'</p>'+tabs+'</details>';
+      const inferred = contract.associationMethod === "unique_gsm_single_sale";
+      const linkMessage = linked && inferred
+        ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
+        : linked ? "Número do contrato correspondente à venda identificado com correspondência exata."
+          : "Contrato encontrado na busca por GSM; vínculo com esta venda não confirmado.";
+      return '<details class="contract-detail"><summary>'+escapeHtml(contract.heading||contract.contractType||"Contrato sem tipo identificado")+' · '+escapeHtml(contract.status||"coleta parcial")+'</summary><p class="contract-link-note '+(linked?"linked":"")+'">'+escapeHtml(linkMessage)+'</p>'+tabs+'</details>';
     }).join("")+'</section>';
   }
   function renderRows() {
@@ -811,16 +917,27 @@
         imei: row.imei || "",
         plan: row.plan || "",
         other: null,
-        errors: [],
+        errors: row.source === "Thalles" ? thallesValidationFailures([row]) : [],
+        transactionMatched: false,
+        sourceRows: row.source === "Datasys"
+          ? { datasys: Number.isInteger(row.sourceRow) ? [row.sourceRow] : [], thalles: [] }
+          : { datasys: [], thalles: Number.isInteger(row.sourceRow) ? [row.sourceRow] : [] },
+        mergeMethod: "unmatched",
         matchType: "Registro sem GSM — pendente de identificação",
         cbcfRequired: Boolean(row.imeiKey || row.planKey),
         greenConfirmed: normalize(row.status).includes("green"),
         cbcf: "pending",
         source: row.source
       })));
+      const reconciliation = {
+        transactions: state.results.filter(row => row.mergeMethod === "transaction" || row.mergeMethod === "transaction_group").length,
+        customerGsm: state.results.filter(row => row.mergeMethod === "customer_gsm_unique").length,
+        unmatchedDatasys: state.results.filter(row => row.source === "Datasys" && row.mergeMethod === "unmatched").length,
+        unmatchedThalles: state.results.filter(row => row.source === "Thalles" && row.mergeMethod === "unmatched").length
+      };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " registros de E-SIM fora do escopo. O CBCF será verificado e consultado automaticamente ao clicar em Conferir vendas.";
+      $("#import-status").textContent = "Leitura local concluída. Datasys: " + datasys.rows.length + " registros candidatos com GSM · Thalles: " + thalles.rows.length + " registros candidatos com GSM · Vínculos por protocolo: " + reconciliation.transactions + " · por CPF/CNPJ + GSM únicos: " + reconciliation.customerGsm + " · sem par Datasys: " + reconciliation.unmatchedDatasys + " · sem par Thalles: " + reconciliation.unmatchedThalles + " · " + state.pendingRows.length + " registros sem GSM separados como pendentes · " + (datasys.ignored + thalles.ignored) + " registros de E-SIM fora do escopo. O CBCF será verificado e consultado automaticamente ao clicar em Conferir vendas.";
       $("#mapping-hint").textContent = "Registros sem GSM são preservados como pendentes e não entram na comparação. Colunas identificadas — Datasys: GSM " + (datasys.columns.gsm || "não identificado") + ", IMEI/Serial " + (datasys.columns.imei || "não identificado") + ", plano " + (datasys.columns.plan || "não identificado") + ", PV " + (datasys.columns.saleId || "não identificado") + ". Thalles: GSM " + (thalles.columns.gsm || "não identificado") + ", IMEI " + (thalles.columns.imei || "não identificado") + ", plano " + (thalles.columns.plan || "não identificado") + ", pacote " + (thalles.columns.saleId || "não identificado") + ". A leitura dos arquivos é local. A conciliação prioriza Número Ordem Siebel no Datasys e Protocolo no Thalles; GSM, IMEI e seriais são evidências complementares. Nenhuma divergência definitiva é gerada nesta etapa.";
       updateDashboard();
       await persistAudit();
@@ -841,7 +958,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
@@ -884,13 +1001,13 @@
     }
     bothAuthenticated = authenticated;
     const progress = data && data.progress;
-    if (progress) {
+    if (progress && state.results.length && Number(progress.total || 0) === state.results.length) {
       const box=$("#audit-progress"), done=Number(progress.processed||0), total=Number(progress.total||0), pct=total?Math.round(done/total*100):0;
-      if(box && (total || progress.running)) box.hidden=false;
+      if(box) box.hidden=false;
       if($("#audit-percent")) $("#audit-percent").textContent=pct+"% concluído";
       if($("#audit-progress-bar")) $("#audit-progress-bar").style.width=pct+"%";
       if($("#progress-processed")) $("#progress-processed").textContent=done+" / "+total+" vendas processadas";
-      if($("#progress-pending")) $("#progress-pending").textContent=Number(progress.pending||0)+" pendentes";
+      if($("#progress-pending")) $("#progress-pending").textContent=Number(progress.pending||0)+" aguardando conclusão ou revisão";
       if($("#progress-errors")) $("#progress-errors").textContent=Number(progress.errors||0)+" com erro";
       if($("#progress-stage")) $("#progress-stage").textContent=progress.stage||"Aguardando início.";
       if($("#bot-activity")) $("#bot-activity").textContent=progress.running?"BOT EM ATIVIDADE":(authenticated?"BOT AUTENTICADO":"BOT AGUARDANDO");
@@ -965,6 +1082,8 @@
         contractAmbiguous: row.contractAmbiguous === true,
         cpfCnpj: digits(row.cpfCnpj || ""),
         cpfCnpjAmbiguous: row.cpfCnpjAmbiguous === true,
+        transactionMatched: row.transactionMatched === true,
+        greenConfirmed: row.greenConfirmed === true,
         saleDate: String(row.saleDate || ""),
         saleDateAmbiguous: row.saleDateAmbiguous === true
       }));
@@ -987,10 +1106,10 @@
       for (let i = 0; i < chunks.length; i++) {
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + Math.min((i + 1) * 25, gsms.length) + " de " + gsms.length + " GSMs enviados.";
         const chunkSales = sales.filter(sale => chunks[i].includes(sale.gsm));
-        const processedOffset = sales.filter(sale => completedGsms.has(sale.gsm) || chunks.slice(0,i).some(chunk => chunk.includes(sale.gsm))).length;
+        const processedOffset = state.results.filter(isTerminalAuditResult).length;
         const response = await bothRequest("/api/cbcf/batch-fidelities", {
           method: "POST",
-          body: JSON.stringify({ gsms: chunks[i], sales: chunkSales, totalSales: sales.length, processedOffset })
+          body: JSON.stringify({ gsms: chunks[i], sales: chunkSales, totalSales: state.results.length, processedOffset })
         });
         const part = response.summary || {};
         ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));

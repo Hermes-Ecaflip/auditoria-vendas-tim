@@ -5,13 +5,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
 
-from audit_helpers import contract_number_matches, fidelity_period, parse_audit_date
+from audit_helpers import can_infer_unique_gsm_contract, contract_number_matches, fidelity_period, parse_audit_date
 
 
 class AuditHelpersTests(unittest.TestCase):
     def test_parse_iso_and_brazilian_dates(self):
         self.assertEqual(parse_audit_date("2026-12-08"), date(2026, 12, 8))
         self.assertEqual(parse_audit_date("08/12/2026 00:00"), date(2026, 12, 8))
+        self.assertEqual(parse_audit_date("08122026"), date(2026, 12, 8))
 
     def test_invalid_date_is_indeterminate(self):
         self.assertIsNone(parse_audit_date("31/02/2026"))
@@ -32,6 +33,19 @@ class AuditHelpersTests(unittest.TestCase):
 
     def test_empty_contract_never_matches(self):
         self.assertFalse(contract_number_matches("", ["12345"]))
+
+    def test_unique_gsm_contract_requires_one_linked_sale_and_one_contract(self):
+        sale = {"transactionMatched": True, "contract": "", "contractAmbiguous": False, "saleDateAmbiguous": False}
+        self.assertTrue(can_infer_unique_gsm_contract(1, 1, sale))
+        self.assertFalse(can_infer_unique_gsm_contract(2, 1, sale))
+        self.assertFalse(can_infer_unique_gsm_contract(1, 2, sale))
+
+    def test_unique_gsm_contract_never_infers_unmatched_or_ambiguous_sales(self):
+        sale = {"transactionMatched": False, "contract": "", "contractAmbiguous": False, "saleDateAmbiguous": False}
+        self.assertFalse(can_infer_unique_gsm_contract(1, 1, sale))
+        sale["transactionMatched"] = True
+        sale["contractAmbiguous"] = True
+        self.assertFalse(can_infer_unique_gsm_contract(1, 1, sale))
 
 
 if __name__ == "__main__":
