@@ -414,6 +414,67 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"Falha ao ler fidelizações: {type(exc).__name__}: {exc}")
 
 
+@app.post("/api/cbcf/inspect-fidelity-actions")
+async def inspect_fidelity_actions(payload: dict[str, Any]) -> dict[str, Any]:
+    """Inspeciona controles visíveis das fidelizações sem devolver valores ou identificadores."""
+    tab = str(payload.get("tab", "current")).strip().lower()
+    if tab not in ("current", "terminated"):
+        raise HTTPException(status_code=422, detail="Informe tab como current ou terminated.")
+
+    # read_fidelities controla o lock e navega até a aba solicitada.
+    result = await read_fidelities({"tab": tab})
+    source_tables = result.get("data", {}).get("fidelityTables", [])
+    safe_tables: list[dict[str, Any]] = []
+
+    for table_index, table in enumerate(source_tables):
+        if not isinstance(table, dict):
+            continue
+        safe_rows: list[dict[str, Any]] = []
+        for action in table.get("rowActions", []):
+            if not isinstance(action, dict):
+                continue
+            controls = []
+            for control in action.get("controls", []):
+                if not isinstance(control, dict):
+                    continue
+                raw_label = str(
+                    control.get("label") or control.get("title") or control.get("ariaLabel") or ""
+                ).strip()
+                safe_label = re.sub(r"\d{5,}", "[número ocultado]", raw_label)[:80]
+                controls.append({
+                    "tag": str(control.get("tag", ""))[:20],
+                    "label": safe_label,
+                    "role": str(control.get("role", ""))[:30],
+                    "hasLink": bool(control.get("hasLink")),
+                    "hasClickAction": bool(control.get("hasClickAction")),
+                })
+            safe_rows.append({
+                "rowIndex": action.get("rowIndex"),
+                "rowClickable": bool(action.get("rowClickable")),
+                "rowDoubleClickable": bool(action.get("rowDoubleClickable")),
+                "rowHasPointer": bool(action.get("rowHasPointer")),
+                "clickableCells": [
+                    index for index in action.get("clickableCells", [])
+                    if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 30
+                ],
+                "controls": controls[:10],
+            })
+        safe_tables.append({
+            "tableIndex": table_index,
+            "headers": [str(value)[:80] for value in table.get("headers", [])[:30]],
+            "rowCount": len(table.get("rows", [])),
+            "rows": safe_rows,
+        })
+
+    return {
+        "ok": True,
+        "tab": tab,
+        "tables": safe_tables,
+        "privacy": "Não retorna conteúdo das linhas, nomes, GSM, contrato, URLs ou comandos JavaScript.",
+        "note": "A presença de um controle clicável não confirma que ele abre detalhes da fidelização.",
+    }
+
+
 @app.post("/api/cbcf/batch-fidelities")
 async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     """Consulta GSMs e avalia contrato exato/data da venda sem liberar a operação."""
