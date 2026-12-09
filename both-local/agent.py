@@ -328,11 +328,17 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             if "cbcf.timbrasil.com.br" not in _page.url.lower() or "contratoscliente.htm" not in _page.url.lower():
                 raise HTTPException(status_code=409, detail="Abra primeiro os detalhes de um contrato no CBCF.")
-            link_text = "Fidelizações Correntes" if tab == "current" else "Fidelizações Terminadas"
-            link = _page.get_by_role("link", name=link_text, exact=True)
+            # Na interface real, a aba corrente aparece com o nome do contrato
+            # (ex.: Dados do Cliente Pós-Pago), não com o texto "Fidelizações Correntes".
+            if tab == "current":
+                link = _page.locator('a[href*="abaExibir"][href*="ativas"]')
+            else:
+                link = _page.locator('a[href*="abaExibir"][href*="terminadas"]')
             if await link.count() == 0:
-                raise HTTPException(status_code=409, detail=f"A aba {link_text} não foi encontrada nesta tela.")
-            # A navegação da aba é feita pelo JavaScript original do CBCF.
+                raise HTTPException(status_code=409, detail="A ação da aba solicitada não foi encontrada nesta tela.")
+            link = link.first
+            if not await link.is_visible():
+                raise HTTPException(status_code=409, detail="A aba solicitada não está visível.")
             try:
                 async with _page.expect_navigation(wait_until="domcontentloaded", timeout=20000):
                     await link.click()
@@ -364,7 +370,7 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
               const activeTab = [...document.querySelectorAll('a')].filter(visible).map(a => ({
                 text: norm(a.innerText), className: typeof a.className === 'string' ? a.className : '',
                 ariaCurrent: a.getAttribute('aria-current') || ''
-              })).filter(a => /Fideliza/i.test(a.text));
+              })).filter(a => /Fideliza|Pós-Pago/i.test(a.text));
               return {headings, activeTab, fidelityTables: matches};
             }""")
             return {"ok": True, "tab": tab, "url": _page.url, "data": data}
@@ -372,7 +378,6 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             raise
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Falha ao ler fidelizações: {type(exc).__name__}: {exc}")
-
 
 @app.post("/api/cbcf/stop")
 async def stop_cbcf() -> dict[str, Any]:
