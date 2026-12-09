@@ -261,8 +261,8 @@ async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
     if not _page or _page.is_closed():
         raise HTTPException(status_code=409, detail="Navegador do Both não está aberto.")
     row_index = payload.get("rowIndex")
-    if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index not in (1, 2):
-        raise HTTPException(status_code=422, detail="Informe rowIndex 1 (primeiro contrato) ou 2 (segundo contrato).")
+    if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index < 1 or row_index > 50:
+        raise HTTPException(status_code=422, detail="Informe rowIndex entre 1 e 50.")
     async with _lock:
         try:
             if "cbcf.timbrasil.com.br" not in _page.url.lower():
@@ -439,6 +439,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             "gsmMasked": f"***{gsm[-4:]}",
             "sourceIndexes": source_indexes[gsm],
             "status": "pending",
+            "contractsAvailable": 0,
+            "contractsOmitted": 0,
             "contracts": [],
         }
         try:
@@ -446,13 +448,18 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             # tira o navegador da tela de resultados do cliente.
             await search_gsm({"gsm": gsm})
             contract_count = await _page.locator('tr[onclick*="contratosCliente.htm"]').count() if _page and not _page.is_closed() else 0
+            gsm_result["contractsAvailable"] = contract_count
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
                 results.append(gsm_result)
                 continue
 
-            for row_index in range(1, min(contract_count, 2) + 1):
+            # Consulta todos os contratos encontrados, até um limite defensivo.
+            # Se houver mais de 50, registra a quantidade omitida e não aprova o GSM.
+            contracts_to_read = min(contract_count, 50)
+            gsm_result["contractsOmitted"] = max(0, contract_count - contracts_to_read)
+            for row_index in range(1, contracts_to_read + 1):
                 try:
                     if row_index > 1:
                         await search_gsm({"gsm": gsm})
@@ -499,7 +506,13 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     })
                     totals["errors"] += 1
 
-            gsm_result["status"] = "completed" if gsm_result["contracts"] and all("status" not in c for c in gsm_result["contracts"]) else "partial"
+            gsm_result["status"] = (
+                "completed"
+                if gsm_result["contracts"]
+                and gsm_result["contractsOmitted"] == 0
+                and all("status" not in c for c in gsm_result["contracts"])
+                else "partial"
+            )
         except HTTPException as exc:
             gsm_result.update(status="error", errorCode=exc.status_code, message=str(exc.detail))
             totals["errors"] += 1
