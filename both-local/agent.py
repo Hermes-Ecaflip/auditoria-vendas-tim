@@ -136,7 +136,29 @@ async def inspect_cbcf() -> dict[str, Any]:
             name: e.getAttribute('name') || '',
             placeholder: e.getAttribute('placeholder') || '',
             ariaLabel: e.getAttribute('aria-label') || ''
-          })).slice(0, 100)
+          })).slice(0, 100),
+          forms: [...document.forms].map((form, index) => ({
+            index,
+            id: form.id || '',
+            name: form.getAttribute('name') || '',
+            method: (form.getAttribute('method') || 'get').toLowerCase(),
+            action: form.getAttribute('action') || '',
+            controls: [...form.querySelectorAll('input,select,textarea,button')].map(e => ({
+              tag: e.tagName.toLowerCase(),
+              type: e.getAttribute('type') || '',
+              id: e.id || '',
+              name: e.getAttribute('name') || ''
+            })).slice(0, 80)
+          })).slice(0, 20),
+          tables: [...document.querySelectorAll('table')].map((table, index) => ({
+            index,
+            headers: [...table.querySelectorAll('tr:first-child th, tr:first-child td')].map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 30),
+            rowCount: Math.max(0, table.querySelectorAll('tr').length - 1)
+          })).slice(0, 30),
+          visibleNavigation: [...document.querySelectorAll('a[href]')].map(a => ({
+            text: (a.innerText || '').trim().slice(0, 80),
+            href: a.getAttribute('href') || ''
+          })).filter(a => a.text).slice(0, 80)
         })""")
         return {"ok": True, "url": url, "title": title, "structure": structure}
     except Exception as exc:
