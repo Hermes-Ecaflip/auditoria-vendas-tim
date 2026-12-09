@@ -17,6 +17,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Check Python syntax
-        run: python -m py_compile both-local/agent.py
+        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py
+      - name: Run audit helper unit tests
+        run: python -m unittest discover -s tests -v
       - name: Check JavaScript syntax
         run: node --check script.js
