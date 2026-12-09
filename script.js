@@ -700,10 +700,11 @@
   }
   function showBothStatus(data) {
     const running = data && data.browser === "running";
+    const authenticated = !!(data && data.authenticated === true);
     const status = $("#bot-status");
     if (status) {
-      status.textContent = running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO";
-      status.classList.toggle("connected", running);
+      status.textContent = authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO");
+      status.classList.toggle("connected", authenticated);
     }
     if (bothInspectButton) bothInspectButton.disabled = !running;
     if (bothDetail && data) bothDetail.textContent = data.message || "Status recebido do agente local.";
@@ -742,6 +743,8 @@
       const buttons = (structure.buttons || []).map(item => item.text).filter(Boolean);
       const fields = (structure.fields || []).map(item => item.id).filter(Boolean);
       const hasLogout = buttons.some(text => normalize(text) === "logout");
+      const current = await bothRequest("/api/cbcf/status");
+      showBothStatus({ ...current, authenticated: hasLogout });
       if (bothDetail) bothDetail.textContent = "CBCF acessível. " + (hasLogout ? "Sessão autenticada indicada pelo botão LOGOUT. " : "Autenticação ainda não confirmada. ") + "Campos reconhecidos: " + fields.join(", ") + ".";
       updateMascot(false, hasLogout ? "CBCF CONECTADO" : "CBCF ABERTO — VALIDAR LOGIN");
     } catch (error) {
