@@ -82,7 +82,10 @@ async def run() -> None:
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
                 await page.locator("#analyze-files").click()
-                await page.get_by_text("Auditoria concluída.", exact=True).wait_for(timeout=15000)
+                await page.wait_for_function(
+                    "() => /Nenhuma venda atende aos critérios|Auditoria concluída|Consultas CBCF encerradas/.test(document.querySelector('#import-status')?.textContent || '')",
+                    timeout=15000,
+                )
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "1"
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "1"
                 assert "Cliente Teste" in await page.locator("#sales-rows").inner_text()

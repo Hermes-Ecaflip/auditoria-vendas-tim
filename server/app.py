@@ -87,6 +87,7 @@ class Audit(Base):
     duration_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
 
 class AuditFile(Base):
@@ -202,9 +203,19 @@ class AuditInput(BaseModel):
     duration_seconds: int = Field(default=0, ge=0)
     summary: dict[str, Any] = {}
     results: list[dict[str, Any]] = []
+    revision: int | None = Field(default=None, ge=1)
 
 
 class AuditUpdate(BaseModel):
+    status: str
+    total_sales: int = Field(ge=0)
+    duration_seconds: int = Field(default=0, ge=0)
+    summary: dict[str, Any] = {}
+    results: list[dict[str, Any]] = []
+    revision: int | None = Field(default=None, ge=1)
+
+class AuditCheckpoint(BaseModel):
+    revision: int = Field(ge=1)
     status: str
     total_sales: int = Field(ge=0)
     duration_seconds: int = Field(default=0, ge=0)
@@ -284,11 +295,29 @@ def create_user(payload: UserInput, _: User = Depends(_admin), db: Session = Dep
 def create_audit(payload: AuditInput, user: User = Depends(_authenticated), db: Session = Depends(get_db)):
     if user.role != "admin" and payload.shop_id not in {shop.id for shop in user.shops}:
         raise HTTPException(403, "Sem acesso à loja selecionada")
-    if db.get(Audit, payload.id):
-        raise HTTPException(409, "ID de auditoria já existe")
+    shop = db.get(Shop, payload.shop_id)
+    if not shop or not shop.active:
+        raise HTTPException(422, "Loja selecionada não existe ou está inativa")
+    existing = db.get(Audit, payload.id)
+    if existing:
+        if not (user.role == "admin" or existing.shop_id in {shop.id for shop in user.shops}):
+            raise HTTPException(404, "Auditoria não encontrada")
+        if existing.shop_id != payload.shop_id:
+            raise HTTPException(409, "A auditoria pertence a outra loja")
+        existing.status = payload.status
+        existing.total_sales = payload.total_sales
+        existing.duration_seconds = payload.duration_seconds
+        existing.summary = payload.summary
+        existing.results = payload.results
+        existing.revision += 1
+        db.add(AuditEvent(audit_id=existing.id, actor_id=user.id, event_type="checkpointed",
+                          details={"status": existing.status, "revision": existing.revision, "idempotent": True}))
+        db.commit()
+        return {"id": existing.id, "status": existing.status, "created_at": existing.created_at,
+                "revision": existing.revision, "idempotent": True}
     audit = Audit(id=payload.id, shop_id=payload.shop_id, created_by=user.id, status=payload.status,
                   total_sales=payload.total_sales, duration_seconds=payload.duration_seconds,
-                  summary=payload.summary, results=payload.results)
+                  summary=payload.summary, results=payload.results, revision=1)
     db.add(audit)
     db.add(AuditEvent(audit_id=audit.id, actor_id=user.id, event_type="created", details={"status": audit.status}))
     db.commit()
@@ -298,6 +327,16 @@ def create_audit(payload: AuditInput, user: User = Depends(_authenticated), db: 
 @app.put("/api/audits/{audit_id}")
 def update_audit(audit_id: str, payload: AuditUpdate, user: User = Depends(_authenticated), db: Session = Depends(get_db)):
     audit = _accessible_audit(db, user, audit_id)
+    if payload.revision is not None:
+        if payload.revision < audit.revision:
+            return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at,
+                    "revision": audit.revision, "idempotent": True}
+        if payload.revision > audit.revision + 1:
+            raise HTTPException(409, "Checkpoint recebido fora de sequência")
+        if payload.revision == audit.revision:
+            return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at,
+                    "revision": audit.revision, "idempotent": True}
+        audit.revision = payload.revision
     previous = audit.status
     audit.status, audit.total_sales = payload.status, payload.total_sales
     audit.duration_seconds = payload.duration_seconds
@@ -305,7 +344,7 @@ def update_audit(audit_id: str, payload: AuditUpdate, user: User = Depends(_auth
     db.add(AuditEvent(audit_id=audit.id, actor_id=user.id, event_type="updated",
                       details={"from": previous, "to": payload.status, "total_sales": payload.total_sales}))
     db.commit()
-    return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at}
+    return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at, "revision": audit.revision}
 
 
 @app.get("/api/audits")
@@ -319,8 +358,8 @@ def list_audits(user: User = Depends(_authenticated), db: Session = Depends(get_
     audits = db.scalars(query).all()
     return [{"id": a.id, "shop_id": a.shop_id, "created_by": a.created_by, "status": a.status,
              "created_at": a.created_at, "updated_at": a.updated_at, "total_sales": a.total_sales,
-             "duration_seconds": a.duration_seconds,
-             "summary": a.summary} for a in audits]
+             "duration_seconds": a.duration_seconds, "summary": a.summary, "revision": a.revision}
+            for a in audits]
 
 
 @app.get("/api/audits/{audit_id}")
@@ -329,7 +368,7 @@ def get_audit(audit_id: str, user: User = Depends(_authenticated), db: Session =
     return {"id": audit.id, "shop_id": audit.shop_id, "created_by": audit.created_by, "status": audit.status,
             "created_at": audit.created_at, "updated_at": audit.updated_at, "total_sales": audit.total_sales,
             "duration_seconds": audit.duration_seconds,
-            "summary": audit.summary, "results": audit.results}
+            "summary": audit.summary, "results": audit.results, "revision": audit.revision}
 
 
 @app.get("/api/audits/{audit_id}/events")

@@ -8,7 +8,7 @@ Execute `INICIAR.bat` na raiz do projeto com duplo clique. O script prepara o am
 
 O agente testa primeiro o perfil persistente em segundo plano. Se não encontrar sessão CBCF autenticada, abre uma janela para o usuário fazer login. Após detectar o botão LOGOUT no CBCF, minimiza essa mesma janela e mantém o contexto autenticado em execução, sem fechar e recriar o navegador. Se a sessão expirar durante a auditoria, restaura a janela para novo login e retoma as consultas pendentes. Fechar a aba do painel não encerra o agente local; encerrar o agente ou o navegador CBCF interrompe a sessão ativa.
 
-O perfil persistente fica em \`both-local/.both-profile\`. Não compartilhe essa pasta nem a envie ao GitHub: ela pode conter cookies de sessão.
+O perfil persistente fica em \`%LOCALAPPDATA%\Telecel\Both\cbcf-profile\` no aplicativo instalado e no mesmo diretório no uso via desktop. Para INICIAR.bat em desenvolvimento, o launcher configura explicitamente essa pasta no diretório de dados do Windows. Não compartilhe essa pasta nem a envie ao GitHub: ela pode conter cookies de sessão.
 
 ## Endpoints locais
 

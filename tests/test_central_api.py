@@ -85,6 +85,32 @@ class CentralApiTests(unittest.TestCase):
             response = client.post("/api/auth/login", json={"email": "admin@example.test", "password": "wrong"})
             self.assertEqual(response.status_code, 401)
 
+    def test_idempotent_audit_create_and_shop_validation(self):
+        with TestClient(app) as client:
+            login = client.post("/api/auth/login", json={
+                "email": "admin@example.test", "password": "admin-test-password-123"
+            })
+            headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+            shop = client.post("/api/admin/shops", headers=headers, json={"name": "Loja Idempotente"})
+            self.assertEqual(shop.status_code, 200)
+            shop_id = shop.json()["id"]
+            audit_id = "00000000-0000-4000-8000-000000000002"
+            payload = {
+                "id": audit_id, "shop_id": shop_id, "status": "running",
+                "total_sales": 1, "summary": {"pending": 1}, "results": [{"id": "sale-1"}]
+            }
+            first = client.post("/api/audits", headers=headers, json=payload)
+            second = client.post("/api/audits", headers=headers, json=payload)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(second.status_code, 200)
+            self.assertTrue(second.json()["idempotent"])
+            self.assertEqual(len(client.get("/api/audits/" + audit_id + "/events", headers=headers).json()), 2)
+
+            invalid = client.post("/api/audits", headers=headers, json={
+                "shop_id": "loja-inexistente", "status": "running", "total_sales": 0
+            })
+            self.assertEqual(invalid.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

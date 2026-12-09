@@ -19,8 +19,11 @@ if errorlevel 1 goto setup_error
 "both-local\.venv\Scripts\python.exe" -m playwright install chromium
 if errorlevel 1 goto setup_error
 
+set "BOTH_PROFILE_DIR=%LOCALAPPDATA%\Telecel\Both\cbcf-profile"
+if not exist "%BOTH_PROFILE_DIR%" mkdir "%BOTH_PROFILE_DIR%"
+
 curl --silent --fail http://127.0.0.1:8765/health >nul 2>nul
-if errorlevel 1 start "Telecel Both Agent" /d "%CD%\both-local" /b "%CD%\both-local\.venv\Scripts\pythonw.exe" -m uvicorn agent:app --host 127.0.0.1 --port 8765
+if errorlevel 1 start "Telecel Both Agent" /d "%CD%\both-local" /b cmd /c "set BOTH_PROFILE_DIR=%BOTH_PROFILE_DIR%&& ""%CD%\both-local\.venv\Scripts\python.exe"" -m uvicorn agent:app --host 127.0.0.1 --port 8765"
 
 curl --silent --fail http://127.0.0.1:8000/ >nul 2>nul
 if errorlevel 1 start "Telecel Auditoria Web" /b "%CD%\both-local\.venv\Scripts\pythonw.exe" -m http.server 8000 --directory "%CD%"

@@ -151,7 +151,7 @@
   const centralSyncedAudits = new Set();
   const centralUploadedFiles = new Set();
   async function syncCentralAudit() {
-    if (!centralToken || !centralShopId || !state.auditId || !state.results.length) return;
+    if (!centralToken || !centralShopId || !state.auditId) return;
     const rows = state.results;
     const summary = {
       total: rows.length,
@@ -1318,9 +1318,11 @@
     const gsms = [...new Set(sales.map(sale => sale.gsm))].filter(gsm => !completedGsms.has(gsm));
     if (!gsms.length) {
       const unresolved = state.results.filter(row => row.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
-      if (bothBatchResult) bothBatchResult.textContent = sales.length
+      const message = sales.length
         ? "Consultas CBCF elegíveis encerradas. " + unresolved + " venda(s) continuam pendentes para revisão."
         : "Nenhuma venda atende aos critérios de consulta CBCF: vínculo entre relatórios, Green, data e referência contratual não ambígua.";
+      if (bothBatchResult) bothBatchResult.textContent = message;
+      if ($("#import-status")) $("#import-status").textContent = message;
       state.auditStatus = finalAuditStatus(unresolved); await persistAudit(); updateResumeButton();
       if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(unresolved);
       return;
