@@ -1,31 +1,59 @@
 # Both — agente local CBCF
 
-Este serviço é a ponte local entre a auditoria e um navegador controlado pelo Both. Ele foi preparado para Windows 11 e não recebe senha, usuário PDV ou token RSA por API.
+Este serviço faz a ponte entre o painel de auditoria e o navegador autenticado no CBCF. Foi preparado para Windows 11 e não recebe senha, usuário PDV ou token RSA por API.
 
 ## Primeira execução
 
-1. Abra a pasta do projeto no VS Code.
-2. Execute `both-local/iniciar-both.bat` (duplo clique ou pelo terminal).
-3. Na primeira execução, o script cria um ambiente Python, instala as dependências e instala o Chromium do Playwright.
-4. O navegador do Both será aberto diretamente no portal CBCF.
-5. Faça a autenticação diretamente na janela do navegador, quando solicitada.
+1. Execute \`both-local/iniciar-both.bat\`.
+2. Na primeira execução, o script cria o ambiente Python, instala as dependências e instala o Chromium do Playwright.
+3. O navegador do Both abre o portal CBCF.
+4. Faça a autenticação diretamente nessa janela.
 
-O perfil persistente fica em `both-local/.both-profile`, no seu computador. Não compartilhe essa pasta e não a envie ao GitHub. Ela pode conter cookies de sessão.
+O perfil persistente fica em \`both-local/.both-profile\`. Não compartilhe essa pasta nem a envie ao GitHub: ela pode conter cookies de sessão.
 
 ## Endpoints locais
 
-- `GET http://127.0.0.1:8765/health`
-- `GET http://127.0.0.1:8765/api/cbcf/status`
-- `POST http://127.0.0.1:8765/api/cbcf/start`
-- `GET http://127.0.0.1:8765/api/cbcf/inspect`
-- `POST http://127.0.0.1:8765/api/cbcf/stop`
+- \`GET /health\`
+- \`GET /api/cbcf/status\`
+- \`POST /api/cbcf/start\`
+- \`GET /api/cbcf/inspect\`
+- \`POST /api/cbcf/search-gsm\`
+- \`POST /api/cbcf/open-contract\`
+- \`POST /api/cbcf/read-fidelities\`
+- \`POST /api/cbcf/inspect-fidelity-actions\`
+- \`POST /api/cbcf/batch-fidelities\`
+- \`POST /api/cbcf/stop\`
 
-A inspeção retorna apenas a estrutura da interface (rótulos, controles e seletores), nunca valores preenchidos nem dados pessoais de clientes.
+Base local: \`http://127.0.0.1:8765\`.
 
-## Segurança e estado atual
+### Inspeção segura das ações de fidelização
 
-- O serviço escuta somente em `127.0.0.1`.
-- Nenhuma senha, token RSA ou cookie é enviado ao site público ou gravado no código.
+Com um contrato aberto na janela do Both, consulte a estrutura da aba atual:
+
+\`\`\`powershell
+$body = @{ tab = "current" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8765/api/cbcf/inspect-fidelity-actions" -ContentType "application/json" -Body $body | ConvertTo-Json -Depth 10
+\`\`\`
+
+Para a aba encerrada, use \`tab = "terminated"\`.
+
+Essa rota informa cabeçalhos, quantidade de linhas, posição de possíveis controles, rótulos e se a linha/célula parece clicável. Não retorna valores das células, GSM, nome, contrato, URL ou código JavaScript. A presença de um controle clicável não prova que ele abre detalhes; a ação precisa ser validada no portal antes de automatizar o clique.
+
+## Consulta em lote
+
+O painel envia GSMs e referências locais de venda (GSM, número do contrato e data). O agente consulta até 50 contratos por GSM, lê abas correntes e terminadas e tenta localizar o número exato do contrato em uma célula visível da linha do CBCF.
+
+A avaliação temporal só é produzida quando:
+- existe um único número de contrato confiável no registro da venda;
+- a linha do contrato CBCF contém esse número completo em uma célula;
+- as duas abas de fidelização foram lidas;
+- a data da venda e as datas de criação/expiração são reconhecidas.
+
+Casos ambíguos, incompletos ou sem datas ficam pendentes. A coleta não libera vendas automaticamente. Os detalhes internos de cada fidelização, benefício e multa ainda não estão implementados/homologados.
+
+## Segurança
+
+- O serviço escuta somente em \`127.0.0.1\`.
 - A autenticação acontece manualmente no navegador local.
-- O agente ainda não executa pesquisas de GSM nem classifica fidelizações. Primeiro precisamos validar os seletores e o fluxo real do CBCF nessa sessão autenticada; depois conectaremos o processamento em lote à fila de vendas da auditoria.
-- Não exponha a porta 8765 à rede e não publique `.both-profile`.
+- Não exponha a porta 8765 à rede.
+- Não compartilhe \`.both-profile\`, credenciais, tokens, capturas ou respostas contendo dados de clientes.
