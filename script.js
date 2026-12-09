@@ -29,14 +29,160 @@
   });
   const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null };
   const auditStore = window.TelecelAuditStore;
+  const centralMeta = document.querySelector('meta[name="both-central-api"]');
+  const centralUrlInput = $("#central-api-url");
+  let centralApiBase = (centralMeta?.content || "").trim().replace(/\/+$/, "");
+  let centralToken = "";
+  let centralShopId = "";
+  let centralSyncTail = Promise.resolve();
+  try {
+    centralApiBase = localStorage.getItem("telecel-central-api") || centralApiBase;
+    centralToken = sessionStorage.getItem("telecel-central-token") || "";
+    centralShopId = localStorage.getItem("telecel-central-shop") || "";
+  } catch (_) {}
+  if (centralUrlInput) centralUrlInput.value = centralApiBase;
+  function setCentralStatus(message, isError = false) {
+    const target = $("#central-auth-status");
+    if (target) {
+      target.textContent = message;
+      target.style.color = isError ? "#c83f42" : "";
+    }
+  }
+  async function centralRequest(path, options = {}) {
+    const base = (centralUrlInput?.value || centralApiBase).trim().replace(/\/+$/, "");
+    if (!base) throw new Error("Informe a URL do servidor Both.");
+    centralApiBase = base;
+    const headers = { ...(options.headers || {}) };
+    if (centralToken) headers.Authorization = "Bearer " + centralToken;
+    if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
+    const response = await fetch(base + path, { ...options, headers });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || "Falha no servidor Both (HTTP " + response.status + ")");
+    return payload;
+  }
+  async function loadCentralShops() {
+    const shops = await centralRequest("/api/shops");
+    const select = $("#central-shop");
+    if (!select) return;
+    select.replaceChildren(new Option(shops.length ? "Selecione sua loja" : "Nenhuma loja atribuída", ""));
+    shops.forEach(shop => select.add(new Option(shop.name, shop.id)));
+    const saved = shops.some(shop => shop.id === centralShopId) ? centralShopId : (shops.length === 1 ? shops[0].id : "");
+    select.value = saved;
+    centralShopId = saved;
+    select.disabled = !shops.length;
+    if (saved) localStorage.setItem("telecel-central-shop", saved);
+  }
+  async function establishCentralSession() {
+    centralApiBase = (centralUrlInput?.value || "").trim().replace(/\/+$/, "");
+    if (!centralApiBase) throw new Error("Informe a URL do servidor Both.");
+    const api = centralApiBase;
+    const login = await fetch(api + "/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: $("#central-email")?.value || "", password: $("#central-password")?.value || "" })
+    });
+    const payload = await login.json().catch(() => ({}));
+    if (!login.ok) throw new Error(payload.detail || "Não foi possível entrar no Both.");
+    centralToken = payload.access_token;
+    sessionStorage.setItem("telecel-central-token", centralToken);
+    localStorage.setItem("telecel-central-api", centralApiBase);
+    await loadCentralShops();
+    $("#central-password").value = "";
+    $("#central-logout").hidden = false;
+    $("#central-login-toggle").textContent = payload.user?.email || "Both conectado";
+    setCentralStatus("Acesso confirmado. Selecione a loja desta auditoria.");
+  }
+  async function restoreCentralSession() {
+    if (!centralToken || !centralApiBase) return;
+    try {
+      const user = await centralRequest("/api/auth/me");
+      await loadCentralShops();
+      $("#central-logout").hidden = false;
+      $("#central-login-toggle").textContent = user.email;
+      setCentralStatus("Sessão Both restaurada.");
+    } catch (_) {
+      centralToken = "";
+      sessionStorage.removeItem("telecel-central-token");
+      setCentralStatus("Sessão Both expirada. Entre novamente.", true);
+    }
+  }
+  $("#central-login-toggle")?.addEventListener("click", () => {
+    const panel = $("#central-login-panel");
+    if (panel) panel.hidden = !panel.hidden;
+  });
+  $("#central-login-submit")?.addEventListener("click", async () => {
+    const button = $("#central-login-submit");
+    button.disabled = true;
+    try { await establishCentralSession(); }
+    catch (error) { setCentralStatus(error.message, true); }
+    finally { button.disabled = false; }
+  });
+  $("#central-shop")?.addEventListener("change", event => {
+    centralShopId = event.target.value;
+    try { localStorage.setItem("telecel-central-shop", centralShopId); } catch (_) {}
+    setCentralStatus(centralShopId ? "Loja selecionada para novas auditorias." : "Selecione uma loja para sincronizar auditorias.");
+  });
+  $("#central-logout")?.addEventListener("click", () => {
+    centralToken = ""; centralShopId = "";
+    sessionStorage.removeItem("telecel-central-token");
+    $("#central-shop").replaceChildren(new Option("Entre para selecionar a loja", ""));
+    $("#central-shop").disabled = true;
+    $("#central-logout").hidden = true;
+    $("#central-login-toggle").textContent = "Entrar no Both";
+    setCentralStatus("Sessão encerrada.");
+  });
+  restoreCentralSession();
+
   const makeAuditId = () => window.crypto?.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
   function auditRecord() {
-    return { id: state.auditId, createdAt: state.auditCreatedAt || new Date().toISOString(), updatedAt: new Date().toISOString(), status: state.auditStatus, files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm };
+    const createdAt = state.auditCreatedAt || new Date().toISOString();
+    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm };
   }
   async function persistAudit() {
     if (!auditStore || !state.auditId || !state.results.length) return;
     try { await auditStore.save(auditRecord()); await refreshAuditHistory(false); }
     catch (error) { console.warn("Não foi possível salvar o checkpoint local da auditoria.", error); }
+    if (centralToken && centralShopId) {
+      centralSyncTail = centralSyncTail.then(syncCentralAudit).catch(error => {
+        console.warn("Não foi possível sincronizar a auditoria central.", error);
+        setCentralStatus("Auditoria salva localmente; sincronização central falhou: " + error.message, true);
+      });
+    }
+  }
+  const centralSyncedAudits = new Set();
+  const centralUploadedFiles = new Set();
+  async function syncCentralAudit() {
+    if (!centralToken || !centralShopId || !state.auditId || !state.results.length) return;
+    const rows = state.results;
+    const summary = {
+      total: rows.length,
+      approved: rows.filter(row => resultState(row).released).length,
+      rejected: rows.filter(row => categoryOf(row) === "error").length,
+      pending: rows.filter(row => categoryOf(row) === "pending").length,
+      errors: rows.filter(row => row.cbcfSaleCheck?.status === "cbcf_lookup_error").length
+    };
+    const record = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary, results: rows };
+    if (!centralSyncedAudits.has(state.auditId)) {
+      try {
+        await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...record }) });
+      } catch (error) {
+        if (!/409|já existe/i.test(error.message)) throw error;
+        await centralRequest("/api/audits/" + encodeURIComponent(state.auditId));
+        await centralRequest("/api/audits/" + encodeURIComponent(state.auditId), { method: "PUT", body: JSON.stringify(record) });
+      }
+      centralSyncedAudits.add(state.auditId);
+    } else {
+      await centralRequest("/api/audits/" + encodeURIComponent(state.auditId), { method: "PUT", body: JSON.stringify(record) });
+    }
+    for (const file of [state.datasysFile, state.thallesFile]) {
+      if (!file) continue;
+      const key = state.auditId + ":" + file.name + ":" + file.size + ":" + file.lastModified;
+      if (centralUploadedFiles.has(key)) continue;
+      const body = new FormData();
+      body.append("file", file, file.name);
+      await centralRequest("/api/audits/" + encodeURIComponent(state.auditId) + "/files", { method: "POST", body });
+      centralUploadedFiles.add(key);
+    }
+    setCentralStatus("Auditoria sincronizada no servidor central.");
   }
   async function refreshAuditHistory(selectCurrent = true) {
     if (!auditStore) return;
@@ -51,6 +197,22 @@
         const label = (Number.isNaN(date.getTime()) ? "Auditoria" : date.toLocaleString("pt-BR")) + " · " + statusLabel + " · " + (record.results?.length || 0) + " vendas";
         select.add(new Option(label, record.id));
       });
+      if (centralToken) {
+        try {
+          const remoteRecords = await centralRequest("/api/audits");
+          const localIds = new Set(records.map(record => record.id));
+          remoteRecords.forEach(record => {
+            if (localIds.has(record.id)) return;
+            const date = new Date(record.updated_at || record.created_at);
+            const label = (Number.isNaN(date.getTime()) ? "Auditoria central" : date.toLocaleString("pt-BR")) +
+              " · " + (record.status === "complete" ? "concluída" : record.status === "review" ? "revisão necessária" : "central") +
+              " · " + (record.total_sales || 0) + " vendas · servidor";
+            select.add(new Option(label, record.id));
+          });
+        } catch (error) {
+          console.warn("Não foi possível carregar o histórico central do Both.", error);
+        }
+      }
       if (selectCurrent) select.value = state.auditId || "";
       updateResumeButton();
     } catch (error) { console.warn("Não foi possível carregar o histórico local.", error); }
@@ -131,15 +293,27 @@
     if (!auditStore || !id) return;
     try {
       const record = await auditStore.get(id);
-      if (!record) return;
-      state.auditId = record.id; state.auditCreatedAt = record.createdAt; state.auditStatus = record.status === "running" ? "paused" : (record.status || "paused");
-      state.results = Array.isArray(record.results) ? record.results : [];
-      state.cbcfByGsm = record.cbcfByGsm || {};
+      let audit = record;
+      if (!audit && centralToken) {
+        const remote = await centralRequest("/api/audits/" + encodeURIComponent(id));
+        audit = {
+          id: remote.id, createdAt: remote.created_at, updatedAt: remote.updated_at,
+          status: remote.status, durationSeconds: remote.duration_seconds || 0, files: [], results: remote.results || [],
+          cbcfByGsm: Object.fromEntries((remote.results || []).filter(row => row.cbcfBatch)
+            .map(row => [digits(row.gsm), row.cbcfBatch]))
+        };
+        centralSyncedAudits.add(audit.id);
+      }
+      if (!audit) return;
+      state.auditId = audit.id; state.auditCreatedAt = audit.createdAt; state.auditStatus = audit.status === "running" ? "paused" : (audit.status || "paused");
+      state.results = Array.isArray(audit.results) ? audit.results : [];
+      state.cbcfByGsm = audit.cbcfByGsm || {};
       reconcileCachedCbcf();
       state.analyzed = state.results.length > 0; state.datasysFile = null; state.thallesFile = null;
       state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null;
       $("#sales-search").value = "";
-      $("#import-status").textContent = "Auditoria local restaurada (" + (record.files || []).join(" + ") + "). Arquivos e resultados permanecem neste navegador.";
+      $("#import-status").textContent = (record ? "Auditoria local restaurada" : "Auditoria central restaurada") +
+        (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico.";
       $("#audit-progress").hidden = false;
       const total = state.results.length;
       const done = state.results.filter(isTerminalAuditResult).length;
@@ -173,6 +347,7 @@
     contract: ["numerodocontrato", "contrato"],
     transactionId: ["numeroordemsiebel", "numerodaordemsiebel", "protocolo"],
     accessorySerial: ["serialacessorio", "serialdoacessorio"],
+    iccid: ["iccid", "serialchip", "numeroseriedochip"],
     status: ["statusdetalhado", "statustimcapture", "status", "situacao", "resultado", "andamento"]
   };
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -323,6 +498,7 @@
       headers.forEach((header, index) => raw[header] = values[index] ?? "");
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
+      if (!item.imei && item.iccid) item.imei = item.iccid;
       item.sourceRow = headerIndex + sourceIndex + 2;
       item.saleDateISO = parseDateOnly(item.date);
       item.gsmKey = digits(item.gsm);
@@ -331,7 +507,12 @@
       item.cpfCnpjAmbiguous = document.ambiguous;
       item.cpfCnpj = item.cpfCnpjKey;
       item.portedGsmKey = digits(item.portedGsm);
-      item.imeiKey = digits(item.imei);
+      const serialContext = source === "Datasys"
+        ? classifyDatasysItem(item)
+        : (/aparelho|smartphone|celular/.test(normalize(item.operation + " " + item.modality)) ? "aparelho" : "");
+      item.serialType = window.TelecelAuditMatch.classifySerialIdentifier(item.imei, serialContext);
+      item.iccidKey = digits(item.iccid) || (item.serialType === "iccid" ? digits(item.imei) : "");
+      item.imeiKey = item.serialType === "iccid" ? "" : digits(item.imei);
       item.transactionKey = digits(item.transactionId);
       item.accessorySerialKey = normalize(item.accessorySerial);
       item.planKey = normalize(item.plan);
@@ -560,6 +741,7 @@
         seller: displaySale.seller || (other && other.seller) || "Não identificado",
         store: displaySale.store || (other && other.store) || "Não identificada",
         imei: groupDatasys.map(item => item.imei).find(Boolean) || "",
+        serialType: groupDatasys.map(item => item.serialType).find(type => type && type !== "unidentified") || "unidentified",
         plan: groupDatasys.map(item => item.plan).find(Boolean) || (other && other.plan) || "",
         other,
         otherRows,
@@ -618,6 +800,7 @@
         seller: sale.seller || "Não identificado",
         store: sale.store || "Não identificada",
         imei: sale.imei,
+        serialType: sale.serialType || "unidentified",
         plan: sale.plan,
         other: null,
         otherRows: [sale],
@@ -890,7 +1073,7 @@
       const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
       const check = selected.provisional ? selected.matchType : selected.errors.length ? selected.errors.join(" · ") : (selected.greenConfirmed ? "Green · " : "Status não Green · ") + selected.matchType;
       const cbcfText = !selected.cbcfRequired ? "Não aplicável" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
-      $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / SERIAL</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+renderContractDetails(batch,selected);
+      $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / ICCID</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+renderContractDetails(batch,selected);
     } else $("#sale-detail").innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
   }
   function updateDashboard() {
@@ -997,7 +1180,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
@@ -1065,6 +1248,16 @@
     }
   }
   async function startAuditBot() {
+    const centralConfigured = Boolean((centralUrlInput?.value || centralApiBase).trim());
+    if (centralConfigured && (!centralToken || !centralShopId)) {
+      state.auditStatus = "paused";
+      await persistAudit();
+      updateResumeButton();
+      const message = "Entre no Both e selecione uma loja antes de iniciar a auditoria centralizada.";
+      if ($("#progress-stage")) $("#progress-stage").textContent = message;
+      if ($("#import-status")) $("#import-status").textContent = message + " Os dados importados continuam salvos localmente.";
+      return;
+    }
     state.auditStatus = "running"; updateResumeButton(); await persistAudit();
     activateView("conferencia");
     const progressBox=$("#audit-progress");

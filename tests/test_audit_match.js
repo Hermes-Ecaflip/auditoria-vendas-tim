@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -33,6 +33,9 @@ assert.equal(parseDateOnly("20261208"), "2026-12-08");
 assert.equal(parseDateOnly("08/12/2026 00:00:00"), "2026-12-08");
 assert.equal(parseDateOnly("08/12/26"), "2026-12-08");
 assert.equal(parseDateOnly("31/11/2026"), "");
+assert.equal(classifySerialIdentifier("89550320000599702306", "aparelho"), "iccid");
+assert.equal(classifySerialIdentifier("490154203237518", "aparelho"), "imei");
+assert.equal(classifySerialIdentifier("12345", "aparelho"), "unidentified");
 
 const documentHeaders = customerDocumentColumns(["CPF Vendedor", "CPF Cliente", "CNPJ", "Nome Cliente"]);
 assert.deepEqual(documentHeaders, ["CPF Cliente", "CNPJ"]);

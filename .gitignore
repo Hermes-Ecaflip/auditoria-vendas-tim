@@ -1,2 +1,10 @@
 __pycache__/
 *.py[cod]
+both-local/.venv/
+server/.env
+server/*.db
+server/data/
+server/backups/
+build/
+dist/
+TelecelBoth.spec

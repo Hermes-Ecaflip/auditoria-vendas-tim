@@ -1,0 +1,36 @@
+services:
+  database:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: both
+      POSTGRES_USER: both
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - both-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U both -d both"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://both:${POSTGRES_PASSWORD}@database:5432/both
+      BOTH_JWT_SECRET: ${BOTH_JWT_SECRET:?Set BOTH_JWT_SECRET}
+      BOTH_BOOTSTRAP_ADMIN_EMAIL: ${BOTH_BOOTSTRAP_ADMIN_EMAIL:?Set BOTH_BOOTSTRAP_ADMIN_EMAIL}
+      BOTH_BOOTSTRAP_ADMIN_PASSWORD: ${BOTH_BOOTSTRAP_ADMIN_PASSWORD:?Set BOTH_BOOTSTRAP_ADMIN_PASSWORD}
+      BOTH_FILE_ROOT: /data/audits
+    volumes:
+      - both-files:/data/audits
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      database:
+        condition: service_healthy
+volumes:
+  both-postgres:
+  both-files:

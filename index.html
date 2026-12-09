@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ff5a1f">
   <meta name="description" content="Sistema de auditoria de vendas TIM do Grupo Telecel.">
+  <meta name="both-central-api" content="">
   <title>Auditoria de Vendas TIM | Grupo Telecel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -18,6 +19,19 @@
       <img class="brand-logo" src="./telecel-logo.png?v=transparent-20261209" alt="Grupo Telecel" width="180" height="90">
     </a>
     <span class="workspace-label"><i></i> AMBIENTE OPERACIONAL</span>
+    <section class="central-login" id="central-login" aria-label="Acesso ao Both">
+      <button class="theme-toggle" id="central-login-toggle" type="button">Entrar no Both</button>
+      <div class="central-login-panel" id="central-login-panel" hidden>
+        <label>Servidor Both <input id="central-api-url" type="url" placeholder="https://auditoria.suaempresa.com"></label>
+        <label>E-mail <input id="central-email" type="email" autocomplete="username"></label>
+        <label>Senha <input id="central-password" type="password" autocomplete="current-password"></label>
+        <small class="central-data-disclosure">Ao selecionar uma loja, os resultados da auditoria e os arquivos Datasys/Thalles serão enviados ao servidor configurado para compor o histórico central.</small>
+        <label>Loja <select id="central-shop" disabled><option value="">Entre para selecionar a loja</option></select></label>
+        <button class="button button-primary" id="central-login-submit" type="button">Entrar</button>
+        <button class="theme-toggle" id="central-logout" type="button" hidden>Sair</button>
+        <small id="central-auth-status" role="status"></small>
+      </div>
+    </section>
     <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Ativar tema escuro" aria-pressed="false"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Escuro</span></button>
   </header>
 
@@ -35,7 +49,7 @@
         <div class="date-select">◷ <span>Últimos 7 dias</span>⌄</div>
       </div>
       <section class="import-workspace" aria-labelledby="import-title">
-        <div class="import-heading"><div><p class="kicker">CENTRAL DE IMPORTAÇÃO</p><h3 id="import-title">Comece pelos relatórios</h3><p>Adicione os dois arquivos para cruzar as vendas. Os arquivos são processados localmente no seu navegador.</p></div><span class="privacy-note">🔒 Arquivos não são enviados para um servidor</span></div>
+        <div class="import-heading"><div><p class="kicker">CENTRAL DE IMPORTAÇÃO</p><h3 id="import-title">Comece pelos relatórios</h3><p>Adicione os dois arquivos para cruzar as vendas. A leitura e a auditoria CBCF são executadas neste computador.</p></div><span class="privacy-note">🔒 Sem login central, os arquivos ficam neste computador. Com login e loja selecionada, arquivos e resultados são enviados ao servidor configurado.</span></div>
         <div class="upload-grid">
           <label class="upload-card" for="datasys-file"><span class="upload-type xls">XLS</span><span class="upload-copy"><b>Relatório Datasys</b><small>Arquivo Excel (.xls ou .xlsx)</small><strong id="datasys-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="datasys-file" type="file" accept=".xls,.xlsx"></label>
           <label class="upload-card" for="thalles-file"><span class="upload-type csv">CSV/XLSX</span><span class="upload-copy"><b>Relatório Thalles</b><small>Arquivo CSV ou Excel (.csv, .xls, .xlsx)</small><strong id="thalles-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="thalles-file" type="file" accept=".csv,.xls,.xlsx"></label>
@@ -117,7 +131,7 @@
           </section>
         </div>
       </div>
-      <p class="disclaimer">Após importar os relatórios, os resultados exibidos são calculados a partir dos arquivos selecionados. O processamento ocorre localmente no navegador; nenhum arquivo é enviado ao servidor.</p>
+      <p class="disclaimer">O processamento dos relatórios e as consultas CBCF ocorrem localmente. O histórico central envia resultados e arquivos de origem apenas quando há login no Both e uma loja selecionada.</p>
     </section>
 
   <footer class="footer">
@@ -125,9 +139,9 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel</span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="xlsx.full.min.js?v=0.18.5-telecel"></script>
   <script src="audit-store.js?v=local-history-20261209"></script>
-  <script src="audit-match.js?v=cpf-gsm-match-20261209"></script>
-  <script src="script.js?v=eligible-cbcf-20261209"></script>
+  <script src="audit-match.js?v=serial-class-20261209"></script>
+  <script src="script.js?v=central-api-20261209"></script>
 </body>
 </html>

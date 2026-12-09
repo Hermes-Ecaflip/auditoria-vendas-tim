@@ -1,58 +1,90 @@
 # Auditoria de Vendas TIM · Grupo Telecel
 
-Sistema local de apoio à conferência das vendas, com cruzamento de relatórios Datasys e Thalles e consulta assistida de fidelização no CBCF pelo agente Both.
+Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys/Thalles e agente Playwright para consulta assistida ao CBCF. A API central opcional fornece histórico compartilhado, contas por loja e persistência em PostgreSQL.
 
-## Iniciar no Windows
+## Aplicativo Windows
 
-Execute `INICIAR.bat` com duplo clique. O inicializador prepara as dependências se necessário, inicia o agente CBCF e a interface local, e abre o sistema no navegador. Depois, basta adicionar os relatórios Datasys e Thalles e clicar em **Conferir vendas**. O primeiro login CBCF é feito pelo próprio usuário na janela aberta pelo agente.
+O instalador está em `dist/installer/TelecelBothSetup.exe` após o build. Ele instala o Both sem exigir terminal no uso normal. Ao iniciar, o Both abre a interface e inicia o agente local automaticamente. No primeiro uso, o próprio operador autentica no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil não é enviado à API central nem deve ser copiado entre usuários.
 
-O perfil persistente do navegador fica em `both-local/.both-profile` e não deve ser compartilhado nem enviado ao GitHub.
+Para compilar em uma máquina Windows com Python 3.12 e Inno Setup 6:
 
-**Painel público de demonstração:** https://hermes-ecaflip.github.io/auditoria-vendas-tim/ (sem acesso ao agente local, a menos que ele já esteja rodando neste computador).
-**Apresentação:** https://hermes-ecaflip.github.io/auditoria-vendas-tim/apresentacao.html
+```powershell
+py -3.12 -m venv both-local/.venv
+both-local/.venv/Scripts/python.exe -m pip install -r both-local/requirements.txt -r server/requirements.txt -r desktop/requirements.txt
+./desktop/build-windows.ps1
+```
 
-## Fluxo atual
+O script instala o Chromium do Playwright, empacota UI, leitor Excel local (SheetJS Community Edition 0.18.5, Apache-2.0; licença incluída), agente e runtime local e cria o instalador. O arquivo JS bundled tem SHA-256 `C9506197CAF809A075B6DEE1DA0D36FB19DA7158FFE8A88E7B0C96C5D8623C99`. Para gerar pelo GitHub Actions, execute manualmente o workflow `Build Telecel Both Windows installer`; o artefato publicado chama-se `TelecelBothSetup`.
 
-1. Carregar localmente o relatório Datasys e o arquivo Thalles.
-2. Consolidar registros pelo identificador transacional: \`Número Ordem Siebel\` no Datasys e \`Protocolo\` no Thalles.
-3. Usar GSM, plano e identificadores de aparelho/acessório como evidências complementares, sem tratar GSM isoladamente como identificador de venda.
-4. Clicar em Conferir vendas; o sistema verifica a sessão e abre a janela de login CBCF apenas quando necessário.
-5. O Both pesquisa cada GSM, percorre até 500 contratos visíveis, consulta o histórico por CPF/CNPJ quando o relatório contém documento válido e lê as abas de fidelizações correntes e terminadas.
-6. Quando o relatório contém um único contrato e uma única data consistentes, o agente tenta localizar o número exato do contrato em uma célula visível da linha do CBCF e compara os períodos reconhecidos com a data da venda.
-7. O painel mantém o resultado como pendente quando o vínculo ou a leitura não pode ser comprovado.
+## Uso
 
-## Regras de conciliação
+1. Abra **Auditoria de Vendas TIM** pelo atalho do menu Iniciar.
+2. Faça login no Both central e escolha a loja, se o servidor estiver configurado.
+3. Selecione os arquivos Datasys e Thalles.
+4. Clique em **Conferir vendas**. O agente abre o CBCF para login humano apenas quando a sessão não é válida; em seguida minimiza a janela e executa as consultas.
+5. Acompanhe o progresso, os resultados e as pendências. Consultas incompletas podem ser retomadas.
 
-- O vínculo transacional prioritário é Siebel ↔ Protocolo.
-- GSM identifica a linha/cliente e direciona a pesquisa CBCF; sozinho, não confirma que duas linhas representam a mesma venda.
-- Para aparelho, Datasys \`Serial\` é comparado com Thalles \`IMEI\`.
-- Para acessório, Datasys \`Serial\` é comparado com Thalles \`Serial Acessório\`. Seriais alfanuméricos são preservados.
-- Várias linhas com o mesmo protocolo podem representar uma única venda com múltiplos itens; não devem ser contadas como vendas independentes.
-- Green é uma validação independente do Thalles e não substitui a conferência CBCF.
-- Troca isolada de chip e venda isolada de SIM pré-pago ficam fora do escopo. Registros de chip vinculados a migração, mudança de plano ou venda de aparelho/acessório devem permanecer associados à operação.
-- Fibra e móvel devem ser classificados separadamente.
-- Contrato encerrado não significa, por si só, que a fidelização terminou; o histórico e as datas precisam ser avaliados.
+Sem login central, histórico e arquivos permanecem neste navegador e dispositivo. Com login e loja selecionada, os resultados e arquivos de origem são enviados à URL central configurada. A tela informa essa transmissão antes do envio. Credenciais e cookies CBCF permanecem locais.
 
-## Estado e limitações atuais
+## Regras de auditoria
 
-- O painel lê os arquivos no navegador; não os envia a um servidor de aplicação.
-- O agente Both roda localmente em \`127.0.0.1:8765\`, controla um Chromium do Playwright e mantém o perfil autenticado em \`both-local/.both-profile\`.
-- A autenticação CBCF é feita pelo usuário na janela do navegador. Após confirmação, o agente minimiza a mesma janela e mantém o contexto autenticado ativo; fechar a aba do painel não encerra o agente local. Se o CBCF expirar a sessão, a janela será restaurada para novo login.
-- A consulta em lote lê no máximo 500 contratos por GSM. Quando há contratos além desse limite, a coleta fica parcial.
-- A correspondência contratual exige o número completo em uma célula visível da linha do contrato; correspondências parciais não são aceitas.
-- A comparação temporal depende de o CBCF apresentar cabeçalhos de criação/início e expiração/fim reconhecidos e datas interpretáveis. Ausência ou ambiguidade mantém a venda pendente.
-- O lote abre controles de fidelização explicitamente rotulados como visualização/detalhes e tenta capturar os campos permitidos; o fluxo ainda precisa de homologação numa consulta CBCF real.
-- Se o portal não expuser um controle de leitura reconhecível, detalhes internos de benefício, multa e método de cálculo continuam pendentes.
-- A interface classifica cada venda com base no cruzamento dos relatórios, no Green e na evidência temporal CBCF. Resultado aprovado na auditoria não executa liberação operacional no CBCF.
-- O histórico e os checkpoints ficam no IndexedDB deste navegador/dispositivo; não há sincronização entre usuários ou navegadores.
-- A lista da conferência usa categorias, pesquisa, detalhe sob seleção e carregamento em páginas de 100 itens. A barra de progresso reflete o estado publicado pelo agente.
-- A auditoria mais recente é restaurada ao abrir a interface e consultas pendentes podem ser retomadas. Resultados CBCF concluídos são reaproveitados; se um lote falhar antes de salvar, suas consultas poderão se repetir.
-- Os arquivos selecionados não são armazenados no histórico. Para uma nova auditoria, selecione os dois relatórios e clique em Conferir vendas.
+- O vínculo transacional prioritário é Siebel ↔ Protocolo; GSM é usado para direcionar a pesquisa e não confirma sozinho uma venda.
+- Para aparelho, o serial Datasys cruza com IMEI Thalles. Prefixo `8955` identifica ICCID e permanece separado de IMEI na exportação.
+- Para acessório, cruza serial com serial de acessório; seriais alfanuméricos são mantidos.
+- Linhas do mesmo protocolo podem ser itens da mesma venda e não são contadas como operações distintas.
+- Green, fidelização no CBCF e conferência de documentos são evidências separadas. Resultado inconclusivo continua pendente; o sistema não libera vendas no CBCF.
+- Troca isolada de chip e venda isolada de SIM pré-pago ficam fora do escopo. Só se examinam quando há vínculo comprovado com uma operação elegível.
+- Contratos e fidelizações atuais e encerradas são tratados separadamente. A aprovação não ocorre sem evidência do vínculo e período.
 
-## Validação técnica
+## Servidor central PostgreSQL
 
-O GitHub Actions executa \`py_compile\` em \`both-local/agent.py\` e \`node --check\` em \`script.js\` a cada push/PR. Isso verifica sintaxe, não substitui teste funcional no CBCF autenticado.
+O servidor fica separado do agente CBCF. A API não recebe nem compartilha perfil de navegador, cookies ou credenciais TIM.
 
-## Privacidade
+1. Instale Docker Desktop e copie `server/.env.example` para `server/.env`.
+2. Gere segredos privados, defina senha longa para o administrador inicial e não publique o arquivo `.env`.
+3. Na raiz do projeto, execute:
 
-Use os relatórios e o CBCF apenas no ambiente autorizado da operação. Não publique nomes, GSMs, CPFs, IMEIs, números de contrato, capturas com dados de clientes, credenciais ou o perfil \`.both-profile\` em issues, commits ou mensagens. Não exponha a porta local 8765 à rede.
+```powershell
+docker compose --env-file server/.env -f server/docker-compose.yml up --build -d
+```
+
+As migrações Alembic são aplicadas ao iniciar a API em `http://127.0.0.1:8001`. Essa publicação é local ao servidor. Para acesso remoto, configure domínio, proxy HTTPS, firewall e política de backup/retenção antes de abrir acesso à rede. Não exponha as portas do agente local `8000` e `8765`.
+
+O primeiro administrador é criado por `BOTH_BOOTSTRAP_ADMIN_EMAIL` e `BOTH_BOOTSTRAP_ADMIN_PASSWORD`. Ele pode criar lojas e usuários por `/docs` ou API. Não existe cadastro público; auditores enxergam apenas lojas atribuídas.
+
+### Backup PostgreSQL
+
+Com `.env` configurado e os containers ativos, rode:
+
+```powershell
+python server/backup_postgres.py
+```
+
+O dump PostgreSQL no formato custom é criado em `server/backups/`, que está ignorado pelo Git. Os arquivos fonte ficam num volume Docker separado (`both-files`), portanto devem ser incluídos num plano de backup/restauração próprio e criptografado. Teste uma restauração isolada antes de depender de qualquer backup.
+
+## API e dados
+
+- Autenticação: `POST /api/auth/login`, consulta de sessão em `GET /api/auth/me`.
+- Lojas e usuários: `GET /api/shops`, `POST /api/admin/shops`, `POST /api/admin/users`.
+- Auditorias, resultados e retomada: `POST/PUT/GET /api/audits`, `GET /api/audits/{id}/events`.
+- Fontes: `POST /api/audits/{id}/files`, listagem e download sob autorização da loja.
+- O servidor salva auditorias, resumo, resultados, duração, usuário, loja, timestamps, arquivos de origem e trilha de eventos.
+- Senhas são armazenadas com scrypt; tokens expiram após oito horas. O armazenamento PostgreSQL e o volume de arquivos precisam de criptografia e backup operacional no ambiente implantado.
+
+## Verificação local
+
+```powershell
+both-local/.venv/Scripts/python.exe -m unittest discover -s tests -v
+node --check script.js
+node tests/test_audit_match.js
+git diff --check
+```
+
+Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acesso ao ambiente da operadora. Eles não devem ser simulados; conclua a homologação no ambiente da Telecel antes de operar em produção.
+
+## Limites operacionais
+
+- Desktop e agente local são Windows; o Chromium Playwright é instalado dentro do pacote do aplicativo. O WebView2 Runtime do Windows é pré-requisito da janela nativa.
+- A API/PostgreSQL estão implementados e têm testes de autenticação, persistência, isolamento por loja, upload/download e trilha de eventos; implantação real e backup/restauração dependem do Docker/servidor da Telecel.
+- A coleta CBCF depende do que o portal autenticado torna visível e dos controles de segurança próprios. MFA e login são feitos pelo operador; a automação não tenta contorná-los.
+- Exportações e histórico local continuam disponíveis; a sincronização central é ativada apenas com login e loja selecionada.

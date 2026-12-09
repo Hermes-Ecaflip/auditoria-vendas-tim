@@ -1,0 +1,41 @@
+name: Build Telecel Both Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "both-local/**"
+      - "index.html"
+      - "script.js"
+      - "audit-match.js"
+      - "audit-store.js"
+      - "styles.css"
+      - "xlsx.full.min.js"
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Inno Setup compiler
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Prepare Python environment
+        shell: pwsh
+        run: |
+          py -3.12 -m venv both-local/.venv
+          both-local/.venv/Scripts/python.exe -m pip install -r both-local/requirements.txt -r server/requirements.txt -r desktop/requirements.txt
+      - name: Build application and installer
+        shell: pwsh
+        run: ./desktop/build-windows.ps1
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TelecelBothSetup
+          path: dist/installer/TelecelBothSetup.exe
+          if-no-files-found: error

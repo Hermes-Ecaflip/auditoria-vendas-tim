@@ -16,7 +16,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from audit_helpers import can_infer_unique_gsm_contract, contract_number_matches, digits_only, fidelity_period, parse_audit_date
 
 ROOT = Path(__file__).resolve().parent
-PROFILE_DIR = ROOT / ".both-profile"
+PROFILE_DIR = Path(os.environ.get("BOTH_PROFILE_DIR", str(ROOT / ".both-profile"))).expanduser().resolve()
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
 MAX_CONTRACTS_PER_GSM = 500
 

@@ -36,6 +36,14 @@
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   }
 
+  function classifySerialIdentifier(value, itemType = "") {
+    const digits = String(value ?? "").replace(/\D/g, "");
+    if (!digits) return "unidentified";
+    if (digits.startsWith("8955")) return "iccid";
+    if (normalizeHeader(itemType) === "aparelho" && digits.length >= 14 && digits.length <= 16) return "imei";
+    return "unidentified";
+  }
+
   function customerDocumentColumns(headers) {
     return headers.filter(header => {
       const key = normalizeHeader(header);
@@ -102,5 +110,5 @@
     });
   }
 
-  return { buildFallbackMatches, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly };
 });
