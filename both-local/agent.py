@@ -194,8 +194,16 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
             radio = _page.locator("#busca4")
             phone = _page.locator("#txtTelefone")
             submit = _page.locator("#btnBuscar")
+            # A consulta anterior pode deixar o CBCF em clientes.htm (detalhes do cliente).
+            # Retorna à tela inicial de busca mantendo o perfil autenticado do navegador.
             if not await radio.count() or not await phone.count() or not await submit.count():
-                raise HTTPException(status_code=409, detail="Os controles de busca por GSM não foram encontrados nesta tela.")
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+                await _page.wait_for_timeout(700)
+                radio = _page.locator("#busca4")
+                phone = _page.locator("#txtTelefone")
+                submit = _page.locator("#btnBuscar")
+            if not await radio.count() or not await phone.count() or not await submit.count():
+                raise HTTPException(status_code=409, detail="Não foi possível retornar à tela de busca do CBCF. Verifique se a sessão continua autenticada.")
             await radio.check(force=True)
             await phone.fill(gsm)
             try:
