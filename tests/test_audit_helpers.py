@@ -1,0 +1,38 @@
+import sys
+import unittest
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
+
+from audit_helpers import contract_number_matches, fidelity_period, parse_audit_date
+
+
+class AuditHelpersTests(unittest.TestCase):
+    def test_parse_iso_and_brazilian_dates(self):
+        self.assertEqual(parse_audit_date("2026-12-08"), date(2026, 12, 8))
+        self.assertEqual(parse_audit_date("08/12/2026 00:00"), date(2026, 12, 8))
+
+    def test_invalid_date_is_indeterminate(self):
+        self.assertIsNone(parse_audit_date("31/02/2026"))
+        self.assertIsNone(parse_audit_date(""))
+
+    def test_portuguese_fidelity_headers(self):
+        start, end = fidelity_period({
+            "Criação": "01/10/2026",
+            "Expiração": "01/10/2027",
+        })
+        self.assertEqual(start, date(2026, 10, 1))
+        self.assertEqual(end, date(2027, 10, 1))
+
+    def test_contract_match_requires_full_cell_number(self):
+        self.assertTrue(contract_number_matches("0012345", ["Contrato 0012345"]))
+        self.assertFalse(contract_number_matches("12345", ["Contrato 912345"]))
+        self.assertFalse(contract_number_matches("12345", ["Protocolo 12345 e outro número 999"]))
+
+    def test_empty_contract_never_matches(self):
+        self.assertFalse(contract_number_matches("", ["12345"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
