@@ -27,7 +27,7 @@
     window.clearTimeout(themeTransitionTimer);
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], thalles: [], pendingRows: [], results: [], cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1 };
   const auditStore = window.TelecelAuditStore;
   const centralMeta = document.querySelector('meta[name="both-central-api"]');
   const centralUrlInput = $("#central-api-url");
@@ -135,7 +135,7 @@
   const makeAuditId = () => window.crypto?.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
   function auditRecord() {
     const createdAt = state.auditCreatedAt || new Date().toISOString();
-    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm };
+    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm };
   }
   async function persistAudit() {
     if (!auditStore || !state.auditId || !state.results.length) return;
@@ -160,10 +160,13 @@
       pending: rows.filter(row => categoryOf(row) === "pending").length,
       errors: rows.filter(row => row.cbcfSaleCheck?.status === "cbcf_lookup_error").length
     };
-    const record = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary, results: rows };
+    state.auditRevision = Math.max(1, Number(state.auditRevision || 1));
+    if (centralSyncedAudits.has(state.auditId)) state.auditRevision += 1;
+    const record = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary, results: rows, revision: state.auditRevision };
     if (!centralSyncedAudits.has(state.auditId)) {
       try {
-        await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...record }) });
+        const created = await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...record }) });
+        if (Number(created.revision)) state.auditRevision = Number(created.revision);
       } catch (error) {
         if (!/409|já existe/i.test(error.message)) throw error;
         await centralRequest("/api/audits/" + encodeURIComponent(state.auditId));

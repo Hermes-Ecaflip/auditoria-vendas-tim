@@ -36,6 +36,8 @@ assert.equal(parseDateOnly("31/11/2026"), "");
 assert.equal(classifySerialIdentifier("89550320000599702306", "aparelho"), "iccid");
 assert.equal(classifySerialIdentifier("490154203237518", "aparelho"), "imei");
 assert.equal(classifySerialIdentifier("12345", "aparelho"), "unidentified");
+assert.equal(classifySerialIdentifier("CABO-USB-A1", "acessório"), "accessory_serial");
+assert.equal(classifySerialIdentifier("89551122334455667788", "acessório"), "iccid");
 
 const documentHeaders = customerDocumentColumns(["CPF Vendedor", "CPF Cliente", "CNPJ", "Nome Cliente"]);
 assert.deepEqual(documentHeaders, ["CPF Cliente", "CNPJ"]);

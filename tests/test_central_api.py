@@ -106,6 +106,10 @@ class CentralApiTests(unittest.TestCase):
             self.assertTrue(second.json()["idempotent"])
             self.assertEqual(len(client.get("/api/audits/" + audit_id + "/events", headers=headers).json()), 2)
 
+            retried = client.post("/api/audits", headers=headers, json={**payload, "revision": 1})
+            self.assertEqual(retried.status_code, 200)
+            self.assertTrue(retried.json()["idempotent"])
+
             invalid = client.post("/api/audits", headers=headers, json={
                 "shop_id": "loja-inexistente", "status": "running", "total_sales": 0
             })

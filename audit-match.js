@@ -40,6 +40,7 @@
     const digits = String(value ?? "").replace(/\D/g, "");
     if (!digits) return "unidentified";
     if (digits.startsWith("8955")) return "iccid";
+    if (/acessorio|acessório|acessory/.test(normalizeHeader(itemType))) return "accessory_serial";
     if (normalizeHeader(itemType) === "aparelho" && digits.length >= 14 && digits.length <= 16) return "imei";
     return "unidentified";
   }

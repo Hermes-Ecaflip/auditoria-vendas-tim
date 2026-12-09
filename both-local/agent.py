@@ -72,10 +72,12 @@ async def _launch_browser(headless: bool) -> None:
     global _playwright, _context, _page, _headless, _window_minimized, _restore_window_bounds
     _playwright = await async_playwright().start()
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    executable_path = _find_browser_executable()
     _context = await _playwright.chromium.launch_persistent_context(
         user_data_dir=str(PROFILE_DIR), headless=headless,
         viewport={"width": 1440, "height": 950},
         args=["--disable-blink-features=AutomationControlled"],
+        **({"executable_path": executable_path} if executable_path else {}),
     )
     _page = _context.pages[0] if _context.pages else await _context.new_page()
     _headless = headless
@@ -89,6 +91,26 @@ def _on_browser_page(page: Page) -> None:
     if _headless or not (_window_minimized or _state.get("progress", {}).get("running")):
         return
     asyncio.create_task(_minimize_page_window(page))
+
+
+def _find_browser_executable() -> str | None:
+    roots = [
+        Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")),
+        ROOT.parent / "build" / "windows" / "playwright-browsers",
+    ]
+    candidates = [
+        "chromium-1255/chrome-win64/chrome.exe",
+        "chromium-1255/chrome-win/chrome.exe",
+        "chromium-1255/chrome-win64/chrome-headless-shell.exe",
+    ]
+    for root in roots:
+        if not str(root):
+            continue
+        for relative in candidates:
+            candidate = root / relative
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
 async def _minimize_page_window(page: Page) -> None:
@@ -241,7 +263,7 @@ async def start_cbcf() -> dict[str, Any]:
         try:
             # Checa primeiro o perfil salvo em segundo plano. Abre janela para login
             # somente se o CBCF não confirmar uma sessão ativa.
-            await _launch_browser(headless=True)
+            await _launch_browser(headless=False)
             await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
             await _page.wait_for_timeout(700)
             authenticated = await _has_authenticated_session()

@@ -304,12 +304,23 @@ def create_audit(payload: AuditInput, user: User = Depends(_authenticated), db: 
             raise HTTPException(404, "Auditoria não encontrada")
         if existing.shop_id != payload.shop_id:
             raise HTTPException(409, "A auditoria pertence a outra loja")
+        if payload.revision is not None:
+            if payload.revision < existing.revision:
+                return {"id": existing.id, "status": existing.status, "created_at": existing.created_at,
+                        "revision": existing.revision, "idempotent": True}
+            if payload.revision == existing.revision:
+                return {"id": existing.id, "status": existing.status, "created_at": existing.created_at,
+                        "revision": existing.revision, "idempotent": True}
+            if payload.revision > existing.revision + 1:
+                raise HTTPException(409, "Checkpoint recebido fora de sequência")
+            existing.revision = payload.revision
+        else:
+            existing.revision += 1
         existing.status = payload.status
         existing.total_sales = payload.total_sales
         existing.duration_seconds = payload.duration_seconds
         existing.summary = payload.summary
         existing.results = payload.results
-        existing.revision += 1
         db.add(AuditEvent(audit_id=existing.id, actor_id=user.id, event_type="checkpointed",
                           details={"status": existing.status, "revision": existing.revision, "idempotent": True}))
         db.commit()
