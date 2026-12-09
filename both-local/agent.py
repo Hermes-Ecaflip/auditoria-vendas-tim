@@ -64,14 +64,22 @@ async def cbcf_status() -> dict[str, Any]:
             current_url = _page.url
             title = await _page.title()
             on_cbcf = "cbcf.timbrasil.com.br" in current_url.lower()
-            _state["cbcfsession"] = "portal_open" if on_cbcf else "browser_open"
-            _state["message"] = "Portal CBCF aberto. A autenticação e a validade da sessão devem ser confirmadas no próprio portal." if on_cbcf else "Navegador aberto; portal CBCF ainda não está na página atual."
+            authenticated = False
+            if on_cbcf:
+                authenticated = await _page.evaluate("""() => [...document.querySelectorAll('a[href]')].some(a => {
+                  const text = (a.innerText || '').trim().toLocaleUpperCase();
+                  const visible = !!(a.offsetWidth || a.offsetHeight || a.getClientRects().length);
+                  return visible && text === 'LOGOUT';
+                })""")
+            _state["browser"] = "running"
+            _state["cbcfsession"] = "authenticated" if authenticated else ("portal_open" if on_cbcf else "browser_open")
+            _state["message"] = "CBCF conectado: sessão autenticada indicada pelo botão LOGOUT." if authenticated else ("Portal CBCF aberto; autenticação ainda não confirmada." if on_cbcf else "Navegador aberto; portal CBCF ainda não está na página atual.")
             return {
                 **_state,
                 "url": current_url,
                 "title": title,
-                "authenticated": None,
-                "authenticated_note": "O agente não presume autenticação apenas porque o portal abriu.",
+                "authenticated": bool(authenticated),
+                "authenticated_note": "Indicação baseada no botão LOGOUT visível; a validade pode expirar posteriormente.",
             }
         except Exception:
             pass
