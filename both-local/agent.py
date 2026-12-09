@@ -216,11 +216,17 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
                 headings: [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(text).filter(Boolean).slice(0,30),
                 pageText: text(document.querySelector('main') || document.body).slice(0,18000),
                 tables: [...document.querySelectorAll('table')].filter(visible).map((table,index) => {
-                  const allRows = [...table.querySelectorAll('tr')].slice(0,101).map(row => [...row.querySelectorAll(':scope > th, :scope > td')].map(text));
+                  const rowElements = [...table.querySelectorAll('tr')].slice(0,101);
+                  const allRows = rowElements.map(row => [...row.querySelectorAll(':scope > th, :scope > td')].map(text));
                   return {
                     index,
                     headers: [...table.querySelectorAll('th')].map(text).filter(Boolean).slice(0,40),
-                    rows: allRows.filter(row => row.some(Boolean)).slice(0,100)
+                    rows: allRows.filter(row => row.some(Boolean)).slice(0,100),
+                    rowLinks: rowElements.map(row => [...row.querySelectorAll('a[href]')].filter(visible).map(a => ({
+                      text: text(a),
+                      href: a.getAttribute('href') || '',
+                      onclick: a.getAttribute('onclick') || ''
+                    }))).filter(links => links.length).slice(0,100)
                   };
                 }).slice(0,30),
                 links: [...document.querySelectorAll('a[href]')].filter(visible).map(a => ({text:text(a),href:a.getAttribute('href')||''})).filter(a => a.text).slice(0,100)
