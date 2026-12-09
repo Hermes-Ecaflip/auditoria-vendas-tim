@@ -713,8 +713,11 @@
   const bothApi = "http://127.0.0.1:8765";
   const bothConnectButton = $("#both-connect");
   const bothInspectButton = $("#both-inspect");
+  const bothBatchButton = $("#both-batch");
+  const bothBatchResult = $("#both-batch-result");
   const bothDetail = $("#both-connection-detail");
   let bothPollHandle = null;
+  let bothAuthenticated = false;
   async function bothRequest(path, options = {}) {
     const response = await fetch(bothApi + path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
     const payload = await response.json().catch(() => ({}));
@@ -729,7 +732,9 @@
       status.textContent = authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO");
       status.classList.toggle("connected", authenticated);
     }
+    bothAuthenticated = authenticated;
     if (bothInspectButton) bothInspectButton.disabled = !running;
+    if (bothBatchButton) bothBatchButton.disabled = !authenticated || !state.analyzed || !state.results.some(row => digits(row.gsm).length >= 10);
     if (bothDetail && data) bothDetail.textContent = data.message || "Status recebido do agente local.";
     if (bothConnectButton) bothConnectButton.textContent = running ? "Reabrir portal CBCF" : "Conectar Both ao CBCF";
   }
@@ -755,6 +760,39 @@
       updateMascot(false, "AGENTE LOCAL INDISPONÍVEL");
     } finally {
       bothConnectButton.disabled = false;
+    }
+  });
+  bothBatchButton?.addEventListener("click", async () => {
+    const gsms = [...new Set(state.results.map(row => digits(row.gsm)).filter(gsm => gsm.length >= 10 && gsm.length <= 13))];
+    if (!gsms.length) {
+      if (bothBatchResult) bothBatchResult.textContent = "Nenhum GSM válido foi encontrado nos resultados carregados.";
+      return;
+    }
+    if (!bothAuthenticated) {
+      if (bothBatchResult) bothBatchResult.textContent = "Autentique o CBCF antes de iniciar a consulta.";
+      return;
+    }
+    bothBatchButton.disabled = true;
+    bothBatchButton.textContent = "Consultando...";
+    updateMascot(true, "CONSULTANDO FIDELIZAÇÕES...");
+    let totals = { requested: gsms.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
+    try {
+      const chunks = [];
+      for (let i = 0; i < gsms.length; i += 200) chunks.push(gsms.slice(i, i + 200));
+      for (let i = 0; i < chunks.length; i++) {
+        if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + Math.min((i + 1) * 200, gsms.length) + " de " + gsms.length + " GSMs enviados. Não feche o navegador do Both.";
+        const response = await bothRequest("/api/cbcf/batch-fidelities", { method: "POST", body: JSON.stringify({ gsms: chunks[i] }) });
+        const part = response.summary || {};
+        ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));
+      }
+      if (bothBatchResult) bothBatchResult.textContent = "Consulta técnica concluída: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização encontrados · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado ainda não libera vendas: falta vincular cada contrato à operação e conferir os dados completos da fidelização.";
+      updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
+    } catch (error) {
+      if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
+      updateMascot(false, "CONSULTA CBCF INTERROMPIDA");
+    } finally {
+      bothBatchButton.disabled = !bothAuthenticated || !state.analyzed;
+      bothBatchButton.textContent = "Consultar fidelizações em lote";
     }
   });
   bothInspectButton?.addEventListener("click", async () => {
