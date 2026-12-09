@@ -132,6 +132,24 @@
       : (!thallesRows.length || !dsPlans.length || !thPlans.length
         ? "sem dados"
         : (dsPlans.length === thPlans.length && dsPlans.every(value => thPlans.includes(value)) ? "confere" : "diverge"));
+
+    // Serial é evidência por tipo de item: aparelho (Datasys Serial ↔ Thalles IMEI)
+    // e acessório (Datasys Serial ↔ Thalles Serial Acessório). Nunca cruzar os dois.
+    const deviceRows = datasysRows.filter(item => classifyDatasysItem(item) === "aparelho");
+    const accessoryRows = datasysRows.filter(item => classifyDatasysItem(item) === "acessorio");
+    const dsImeis = [...new Set(deviceRows.map(item => item.imeiKey).filter(Boolean))];
+    const thImeis = [...new Set(thallesRows.map(item => item.imeiKey).filter(Boolean))];
+    const dsAccessorySerials = [...new Set(accessoryRows.map(item => item.accessorySerialKey || item.imeiKey).filter(Boolean))];
+    const thAccessorySerials = [...new Set(thallesRows.map(item => item.accessorySerialKey).filter(Boolean))];
+    const serialApplicable = deviceRows.length > 0 || accessoryRows.length > 0;
+    const serialDataMissing = (deviceRows.length > 0 && (!dsImeis.length || !thImeis.length)) ||
+      (accessoryRows.length > 0 && (!dsAccessorySerials.length || !thAccessorySerials.length));
+    const serialMatches = (deviceRows.length === 0 || (dsImeis.length === thImeis.length && dsImeis.every(value => thImeis.includes(value)))) &&
+      (accessoryRows.length === 0 || (dsAccessorySerials.length === thAccessorySerials.length && dsAccessorySerials.every(value => thAccessorySerials.includes(value))));
+    const serialStatus = !serialApplicable
+      ? "não aplicável"
+      : (!thallesRows.length || serialDataMissing ? "sem dados" : (serialMatches ? "confere" : "diverge"));
+
     return {
       gsmStatus,
       gsmKind: [...new Set(gsmEntries.map(item => item.kind))].join(" / ") || "não aplicável",
@@ -139,7 +157,12 @@
       gsmThallesCount: thallesGsms.length,
       planStatus,
       planDatasysCount: dsPlans.length,
-      planThallesCount: thPlans.length
+      planThallesCount: thPlans.length,
+      serialStatus,
+      serialDeviceDatasysCount: dsImeis.length,
+      serialDeviceThallesCount: thImeis.length,
+      serialAccessoryDatasysCount: dsAccessorySerials.length,
+      serialAccessoryThallesCount: thAccessorySerials.length
     };
   };
   const findColumn = (headers, kind) => {
@@ -309,7 +332,7 @@
         ? "operações Thalles: " + thallesOperations.join(", ")
         : "operação Thalles não informada";
       const fieldSummary = "GSM (" + fieldChecks.gsmKind + "): " + fieldChecks.gsmStatus +
-        "; plano: " + fieldChecks.planStatus;
+        "; plano: " + fieldChecks.planStatus + "; serial por tipo: " + fieldChecks.serialStatus;
       if (otherRows.length) {
         matchType += " — " + fieldSummary;
         if (isGroup) matchType += "; " + thallesOperationSummary + "; Green " + thallesGreenCount + "/" + otherRows.length;
@@ -673,7 +696,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando consulta",Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável","Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.imei||"",Origem:row.source,Cruzamento:row.matchType,"Linhas Thalles":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando consulta",Green:row.greenConfirmed?"Sim":"Não","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando Both"}[row.cbcf]||"Aguardando Both"):"Não aplicável","Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
