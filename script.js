@@ -139,7 +139,7 @@
     const accessoryRows = datasysRows.filter(item => classifyDatasysItem(item) === "acessorio");
     const dsImeis = [...new Set(deviceRows.map(item => item.imeiKey).filter(Boolean))];
     const thImeis = [...new Set(thallesRows.map(item => item.imeiKey).filter(Boolean))];
-    const dsAccessorySerials = [...new Set(accessoryRows.map(item => item.accessorySerialKey || item.imeiKey).filter(Boolean))];
+    const dsAccessorySerials = [...new Set(accessoryRows.map(item => normalize(item.imei)).filter(Boolean))];
     const thAccessorySerials = [...new Set(thallesRows.map(item => item.accessorySerialKey).filter(Boolean))];
     const serialApplicable = deviceRows.length > 0 || accessoryRows.length > 0;
     const serialDataMissing = (deviceRows.length > 0 && (!dsImeis.length || !thImeis.length)) ||
