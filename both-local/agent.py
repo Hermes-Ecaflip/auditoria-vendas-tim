@@ -357,14 +357,31 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 const headerIndex = rows.findIndex(row => row.some(cell => /categoria/i.test(cell)) && row.some(cell => /motivo/i.test(cell)));
                 if (headerIndex < 0) continue;
                 const headers = rows[headerIndex];
-                const values = rows.slice(headerIndex + 1).filter(row => row.some(Boolean)).map(row => {
+                const dataRows = [...table.querySelectorAll('tr')].slice(headerIndex + 1).filter(row =>
+                  [...row.querySelectorAll(':scope > th, :scope > td')].some(cell => norm(cell.innerText))
+                );
+                const values = dataRows.map(row => {
+                  const cells = [...row.querySelectorAll(':scope > th, :scope > td')];
                   const item = {};
                   headers.forEach((header, index) => {
-                    if (header) item[header] = row[index] || '';
+                    if (header) item[header] = norm(cells[index]?.innerText || '');
                   });
                   return item;
                 });
-                matches.push({headers, rows: values});
+                const rowActions = dataRows.map((row, rowIndex) => {
+                  const controls = [...row.querySelectorAll('a,button,input[type=button],input[type=submit],[role=button]')];
+                  return {
+                    rowIndex,
+                    rowClickable: !!row.getAttribute('onclick') || row.getAttribute('role') === 'button',
+                    controls: controls.slice(0, 10).map(el => ({
+                      tag: el.tagName.toLowerCase(),
+                      label: norm(el.innerText || el.value || el.getAttribute('aria-label') || '').slice(0, 80),
+                      hasLink: el.tagName.toLowerCase() === 'a' && !!el.getAttribute('href'),
+                      hasClickAction: !!el.getAttribute('onclick') || typeof el.onclick === 'function'
+                    }))
+                  };
+                });
+                matches.push({headers, rows: values, rowActions});
               }
               const headings = [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(e => norm(e.innerText)).filter(Boolean);
               const activeTab = [...document.querySelectorAll('a')].filter(visible).map(a => ({
