@@ -759,6 +759,8 @@
   const bothInspectButton = $("#both-inspect");
   const bothBatchButton = $("#both-batch");
   const bothBatchResult = $("#both-batch-result");
+  const bothFidelityInspectButton = $("#both-fidelity-inspect");
+  const bothFidelityInspectResult = $("#both-fidelity-inspect-result");
   const bothDetail = $("#both-connection-detail");
   let bothPollHandle = null;
   let bothAuthenticated = false;
@@ -778,6 +780,7 @@
     }
     bothAuthenticated = authenticated;
     if (bothInspectButton) bothInspectButton.disabled = !running;
+    if (bothFidelityInspectButton) bothFidelityInspectButton.disabled = !authenticated;
     if (bothBatchButton) bothBatchButton.disabled = !authenticated || !state.analyzed || !state.results.some(row => digits(row.gsm).length >= 10);
     if (bothDetail && data) bothDetail.textContent = data.message || "Status recebido do agente local.";
     if (bothConnectButton) bothConnectButton.textContent = running ? "Reabrir portal CBCF" : "Conectar Both ao CBCF";
@@ -922,6 +925,50 @@
     } finally {
       bothBatchButton.disabled = !bothAuthenticated || !state.analyzed || !state.results.some(row => digits(row.gsm).length >= 10);
       bothBatchButton.textContent = "Consultar fidelizações em lote";
+    }
+  });
+  bothFidelityInspectButton?.addEventListener("click", async () => {
+    if (!bothAuthenticated) {
+      if (bothFidelityInspectResult) bothFidelityInspectResult.textContent = "Autentique o CBCF no navegador do Both antes de inspecionar.";
+      return;
+    }
+    bothFidelityInspectButton.disabled = true;
+    bothFidelityInspectButton.textContent = "Inspecionando...";
+    if (bothFidelityInspectResult) bothFidelityInspectResult.textContent = "Lendo a estrutura das abas corrente e terminada do contrato atualmente aberto. Nenhum controle será acionado.";
+    try {
+      const summaries = [];
+      for (const tab of ["current", "terminated"]) {
+        const response = await bothRequest("/api/cbcf/inspect-fidelity-actions", {
+          method: "POST",
+          body: JSON.stringify({ tab })
+        });
+        const tables = Array.isArray(response.tables) ? response.tables : [];
+        const rows = tables.flatMap(table => Array.isArray(table.rows) ? table.rows : []);
+        const actionable = rows.filter(row =>
+          row.rowClickable || row.rowDoubleClickable || row.rowHasPointer ||
+          (Array.isArray(row.clickableCells) && row.clickableCells.length) ||
+          (Array.isArray(row.controls) && row.controls.some(control => control.hasClickAction || control.hasLink))
+        );
+        const labels = [...new Set(actionable.flatMap(row =>
+          (Array.isArray(row.controls) ? row.controls : [])
+            .map(control => String(control.label || "").trim())
+            .filter(Boolean)))].slice(0, 5);
+        summaries.push(
+          tab === "current" ? "Correntes" : "Terminadas" +
+          ": " + tables.length + " tabela(s), " + rows.length + " linha(s), " +
+          actionable.length + " linha(s) com possível ação" +
+          (labels.length ? " · rótulos: " + labels.join(", ") : "")
+        );
+      }
+      if (bothFidelityInspectResult) bothFidelityInspectResult.textContent =
+        summaries.join(" | ") + ". Inspeção estrutural concluída; nenhum detalhe foi aberto ou alterado.";
+    } catch (error) {
+      if (bothFidelityInspectResult) bothFidelityInspectResult.textContent =
+        "Não foi possível inspecionar as ações: " + error.message +
+        ". Confirme se um contrato está aberto no navegador do Both.";
+    } finally {
+      bothFidelityInspectButton.disabled = !bothAuthenticated;
+      bothFidelityInspectButton.textContent = "Inspecionar ações das fidelizações";
     }
   });
   bothInspectButton?.addEventListener("click", async () => {
