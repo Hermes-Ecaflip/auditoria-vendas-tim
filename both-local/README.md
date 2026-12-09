@@ -2,12 +2,11 @@
 
 Este serviço faz a ponte entre o painel de auditoria e o navegador autenticado no CBCF. Foi preparado para Windows 11 e não recebe senha, usuário PDV ou token RSA por API.
 
-## Primeira execução
+## Inicialização do sistema
 
-1. Execute \`both-local/iniciar-both.bat\`.
-2. Na primeira execução, o script cria o ambiente Python, instala as dependências e instala o Chromium do Playwright.
-3. O navegador do Both abre o portal CBCF.
-4. Faça a autenticação diretamente nessa janela.
+Execute `INICIAR.bat` na raiz do projeto com duplo clique. O script prepara o ambiente Python e o Chromium quando necessário, inicia o agente e a interface local e abre o sistema no navegador. Para cada auditoria, carregue os dois relatórios e clique em **Conferir vendas**.
+
+O agente testa primeiro o perfil persistente em segundo plano. Se não encontrar sessão CBCF autenticada, abre uma janela para o usuário fazer login. Após detectar o botão LOGOUT no CBCF, fecha a janela e continua em modo headless. Se a sessão expirar durante a auditoria, o agente volta a abrir o portal para novo login e retoma as consultas pendentes.
 
 O perfil persistente fica em \`both-local/.both-profile\`. Não compartilhe essa pasta nem a envie ao GitHub: ela pode conter cookies de sessão.
 

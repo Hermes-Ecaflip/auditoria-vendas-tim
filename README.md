@@ -2,17 +2,21 @@
 
 Sistema local de apoio à conferência das vendas, com cruzamento de relatórios Datasys e Thalles e consulta assistida de fidelização no CBCF pelo agente Both.
 
-## Acesso
+## Iniciar no Windows
 
-- **Painel:** https://hermes-ecaflip.github.io/auditoria-vendas-tim/
-- **Apresentação:** https://hermes-ecaflip.github.io/auditoria-vendas-tim/apresentacao.html
+Execute `INICIAR.bat` com duplo clique. O inicializador prepara as dependências se necessário, inicia o agente CBCF e a interface local, e abre o sistema no navegador. Depois, basta adicionar os relatórios Datasys e Thalles e clicar em **Conferir vendas**. O primeiro login CBCF é feito pelo próprio usuário na janela aberta pelo agente.
+
+O perfil persistente do navegador fica em `both-local/.both-profile` e não deve ser compartilhado nem enviado ao GitHub.
+
+**Painel público de demonstração:** https://hermes-ecaflip.github.io/auditoria-vendas-tim/ (sem acesso ao agente local, a menos que ele já esteja rodando neste computador).
+**Apresentação:** https://hermes-ecaflip.github.io/auditoria-vendas-tim/apresentacao.html
 
 ## Fluxo atual
 
 1. Carregar localmente o relatório Datasys e o arquivo Thalles.
 2. Consolidar registros pelo identificador transacional: \`Número Ordem Siebel\` no Datasys e \`Protocolo\` no Thalles.
 3. Usar GSM, plano e identificadores de aparelho/acessório como evidências complementares, sem tratar GSM isoladamente como identificador de venda.
-4. Conectar o agente Both, autenticar manualmente no CBCF e executar a consulta em lote.
+4. Clicar em Conferir vendas; o sistema verifica a sessão e abre a janela de login CBCF apenas quando necessário.
 5. O Both pesquisa cada GSM, percorre até 50 contratos visíveis e lê as abas de fidelizações correntes e terminadas.
 6. Quando o relatório contém um único contrato e uma única data consistentes, o agente tenta localizar o número exato do contrato em uma célula visível da linha do CBCF e compara os períodos reconhecidos com a data da venda.
 7. O painel mantém o resultado como pendente quando o vínculo ou a leitura não pode ser comprovado.
@@ -33,14 +37,17 @@ Sistema local de apoio à conferência das vendas, com cruzamento de relatórios
 
 - O painel lê os arquivos no navegador; não os envia a um servidor de aplicação.
 - O agente Both roda localmente em \`127.0.0.1:8765\`, controla um Chromium do Playwright e mantém o perfil autenticado em \`both-local/.both-profile\`.
-- A autenticação CBCF é feita manualmente na janela do navegador. Não coloque senha, token RSA ou cookies no código.
+- A autenticação CBCF é feita pelo usuário na janela do navegador. Após confirmação, o perfil persistente é reutilizado pelo agente em modo headless. Não coloque senha, token RSA ou cookies no código.
 - A consulta em lote lê no máximo 50 contratos por GSM. Quando há contratos além desse limite, a coleta fica parcial.
 - A correspondência contratual exige o número completo em uma célula visível da linha do contrato; correspondências parciais não são aceitas.
 - A comparação temporal depende de o CBCF apresentar cabeçalhos de criação/início e expiração/fim reconhecidos e datas interpretáveis. Ausência ou ambiguidade mantém a venda pendente.
 - A inspeção estrutural de ações das fidelizações identifica linhas, células e controles potencialmente clicáveis, mas ainda não abre automaticamente os detalhes individuais.
 - Benefício detalhado, multa, método de cálculo e outros campos de telas internas ainda não estão homologados.
 - A interface mantém os registros como provisórios; a aprovação/liberação automática ainda não está habilitada.
-- Não há persistência compartilhada nem histórico central entre usuários.
+- O histórico e os checkpoints ficam no IndexedDB deste navegador/dispositivo; não há sincronização entre usuários ou navegadores.
+- A lista da conferência usa categorias, pesquisa, detalhe sob seleção e carregamento em páginas de 100 itens. A barra de progresso reflete o estado publicado pelo agente.
+- A auditoria mais recente é restaurada ao abrir a interface e consultas pendentes podem ser retomadas. Resultados CBCF concluídos são reaproveitados; se um lote falhar antes de salvar, suas consultas poderão se repetir.
+- Os arquivos selecionados não são armazenados no histórico. Para uma nova auditoria, selecione os dois relatórios e clique em Conferir vendas.
 
 ## Validação técnica
 

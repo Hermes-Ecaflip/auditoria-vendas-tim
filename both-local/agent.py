@@ -42,11 +42,13 @@ _state: dict[str, Any] = {
     "browser": "stopped",
     "cbcfsession": "not_started",
     "message": "Agente local iniciado; navegador ainda não aberto.",
+    "progress": {"running": False, "total": 0, "processed": 0, "errors": 0, "pending": 0, "stage": "Aguardando início."},
 }
+_headless = False
 
 
 async def _close_browser() -> None:
-    global _context, _playwright, _page
+    global _context, _playwright, _page, _headless
     if _context:
         await _context.close()
     if _playwright:
@@ -54,7 +56,64 @@ async def _close_browser() -> None:
     _context = None
     _playwright = None
     _page = None
+    _headless = False
     _state.update(browser="stopped", cbcfsession="not_started")
+
+
+async def _launch_browser(headless: bool) -> None:
+    global _playwright, _context, _page, _headless
+    _playwright = await async_playwright().start()
+    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    _context = await _playwright.chromium.launch_persistent_context(
+        user_data_dir=str(PROFILE_DIR), headless=headless,
+        viewport={"width": 1440, "height": 950},
+        args=["--disable-blink-features=AutomationControlled"],
+    )
+    _page = _context.pages[0] if _context.pages else await _context.new_page()
+    _headless = headless
+
+
+async def _has_authenticated_session() -> bool:
+    if not _page or _page.is_closed() or "cbcf.timbrasil.com.br" not in _page.url.lower():
+        return False
+    return bool(await _page.evaluate("""() => [...document.querySelectorAll('a[href]')].some(a => {
+      const text = (a.innerText || '').trim().toLocaleUpperCase();
+      const visible = !!(a.offsetWidth || a.offsetHeight || a.getClientRects().length);
+      return visible && text === 'LOGOUT';
+    })"""))
+
+
+async def _ensure_user_login() -> bool:
+    global _playwright, _context, _page, _headless
+    if await _has_authenticated_session():
+        return True
+    if not _page or _page.is_closed() or _headless:
+        if _context:
+            await _context.close()
+        if _playwright:
+            await _playwright.stop()
+        await _launch_browser(headless=False)
+        await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+    _state.update(browser="running", cbcfsession="portal_open", message="A sessão CBCF expirou. Faça login na janela aberta para continuar a auditoria.")
+    _state["progress"].update(stage="Aguardando novo login no CBCF.")
+    for _ in range(400):
+        await asyncio.sleep(1.5)
+        if await _has_authenticated_session():
+            await _context.close()
+            await _playwright.stop()
+            await _launch_browser(headless=True)
+            await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+            await _page.wait_for_timeout(700)
+            if not await _has_authenticated_session():
+                await _context.close()
+                await _playwright.stop()
+                await _launch_browser(headless=False)
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+                _state.update(browser="running", cbcfsession="portal_open", message="Confirme novamente o login CBCF na janela aberta.")
+                continue
+            _state.update(browser="running", cbcfsession="authenticated", message="CBCF autenticado. Retomando consultas pendentes em segundo plano.")
+            return True
+    return False
 
 
 @app.get("/health")
@@ -64,27 +123,40 @@ async def health() -> dict[str, Any]:
 
 @app.get("/api/cbcf/status")
 async def cbcf_status() -> dict[str, Any]:
+    global _playwright, _context, _page, _headless
     if _page and not _page.is_closed():
         try:
             current_url = _page.url
             title = await _page.title()
             on_cbcf = "cbcf.timbrasil.com.br" in current_url.lower()
-            authenticated = False
-            if on_cbcf:
-                authenticated = await _page.evaluate("""() => [...document.querySelectorAll('a[href]')].some(a => {
-                  const text = (a.innerText || '').trim().toLocaleUpperCase();
-                  const visible = !!(a.offsetWidth || a.offsetHeight || a.getClientRects().length);
-                  return visible && text === 'LOGOUT';
-                })""")
+            authenticated = await _has_authenticated_session() if on_cbcf else False
             _state["browser"] = "running"
             _state["cbcfsession"] = "authenticated" if authenticated else ("portal_open" if on_cbcf else "browser_open")
             _state["message"] = "CBCF conectado: sessão autenticada indicada pelo botão LOGOUT." if authenticated else ("Portal CBCF aberto; autenticação ainda não confirmada." if on_cbcf else "Navegador aberto; portal CBCF ainda não está na página atual.")
+            if authenticated and not _headless and not _state["progress"].get("running"):
+                # Depois do login humano, mantém a sessão persistente e troca a janela
+                # visível por uma instância em segundo plano usando o mesmo perfil.
+                await _context.close()
+                await _playwright.stop()
+                await _launch_browser(headless=True)
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+                await _page.wait_for_timeout(700)
+                authenticated = await _has_authenticated_session()
+                if not authenticated:
+                    await _context.close()
+                    await _playwright.stop()
+                    await _launch_browser(headless=False)
+                    await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+                    _state.update(cbcfsession="portal_open", message="Confirme novamente o login CBCF na janela aberta.")
+                current_url = _page.url
+                title = await _page.title()
             return {
                 **_state,
                 "url": current_url,
                 "title": title,
                 "authenticated": bool(authenticated),
                 "authenticated_note": "Indicação baseada no botão LOGOUT visível; a validade pode expirar posteriormente.",
+                "progress": dict(_state["progress"]),
             }
         except Exception:
             pass
@@ -93,30 +165,42 @@ async def cbcf_status() -> dict[str, Any]:
 
 @app.post("/api/cbcf/start")
 async def start_cbcf() -> dict[str, Any]:
-    global _playwright, _context, _page
+    global _playwright, _context, _page, _headless
     async with _lock:
         if _page and not _page.is_closed():
             await _page.goto(CBCF_URL, wait_until="domcontentloaded")
-            return {"ok": True, "message": "CBCF aberto no navegador controlado.", "url": _page.url}
+            await _page.wait_for_timeout(700)
+            authenticated = await _has_authenticated_session()
+            if not authenticated and _headless:
+                await _context.close()
+                await _playwright.stop()
+                await _launch_browser(headless=False)
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+            _state.update(browser="running", cbcfsession="authenticated" if authenticated else "portal_open",
+                message="Sessão CBCF reutilizada em segundo plano." if authenticated else "Sessão ausente ou expirada. Faça login na janela do CBCF.")
+            return {"ok": True, "authenticated": authenticated,
+                "message": _state["message"], "url": _page.url}
         try:
-            _playwright = await async_playwright().start()
-            PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-            _context = await _playwright.chromium.launch_persistent_context(
-                user_data_dir=str(PROFILE_DIR),
-                headless=False,
-                viewport={"width": 1440, "height": 950},
-                args=["--disable-blink-features=AutomationControlled"],
-            )
-            _page = _context.pages[0] if _context.pages else await _context.new_page()
+            # Checa primeiro o perfil salvo em segundo plano. Abre janela para login
+            # somente se o CBCF não confirmar uma sessão ativa.
+            await _launch_browser(headless=True)
             await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
+            await _page.wait_for_timeout(700)
+            authenticated = await _has_authenticated_session()
+            if not authenticated:
+                await _context.close()
+                await _playwright.stop()
+                await _launch_browser(headless=False)
+                await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
             _state.update(
                 browser="running",
-                cbcfsession="portal_open",
-                message="CBCF aberto. Faça login diretamente na janela do navegador, se solicitado.",
+                cbcfsession="authenticated" if authenticated else "portal_open",
+                message="Sessão CBCF reutilizada em segundo plano." if authenticated else "CBCF aberto. Faça login diretamente na janela, se solicitado.",
             )
             return {
                 "ok": True,
-                "message": "Navegador do Both aberto. Entre no CBCF diretamente nele, se solicitado.",
+                "authenticated": authenticated,
+                "message": "Sessão CBCF reutilizada em segundo plano." if authenticated else "Navegador CBCF aberto. Faça o login diretamente nele.",
                 "url": _page.url,
             }
         except Exception as exc:
@@ -539,8 +623,16 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         "noContracts": 0,
         "errors": 0,
     }
+    total_sales = payload.get("totalSales", len(normalized))
+    if isinstance(total_sales, bool) or not isinstance(total_sales, int) or total_sales < len(normalized) or total_sales > 100000:
+        total_sales = len(normalized)
+    processed_offset = payload.get("processedOffset", 0)
+    if isinstance(processed_offset, bool) or not isinstance(processed_offset, int) or processed_offset < 0 or processed_offset > total_sales:
+        processed_offset = 0
+    _state["progress"] = {"running": True, "total": total_sales, "uniqueGsms": len(unique_gsms), "requested": len(normalized), "processed": processed_offset, "errors": 0, "pending": total_sales - processed_offset, "stage": "Preparando consultas no CBCF."}
 
     for gsm_index, gsm in enumerate(unique_gsms, start=1):
+        _state["progress"].update(stage=f"Consultando fidelizações no CBCF · {gsm_index} de {len(unique_gsms)}.")
         gsm_result: dict[str, Any] = {
             "item": gsm_index,
             "gsmMasked": f"***{gsm[-4:]}",
@@ -551,6 +643,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             "contracts": [],
         }
         try:
+            if not await _ensure_user_login():
+                raise HTTPException(status_code=401, detail="O login CBCF não foi confirmado. As consultas restantes não foram realizadas.")
             # A busca é repetida antes de cada contrato porque abrir um contrato
             # tira o navegador da tela de resultados do cliente.
             await search_gsm({"gsm": gsm})
@@ -584,6 +678,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
                 results.append(gsm_result)
+                completed_sales = min(total_sales, int(_state["progress"].get("processed", 0)) + len(source_indexes[gsm]))
+                _state["progress"].update(processed=completed_sales, errors=totals["errors"], pending=total_sales - completed_sales)
                 continue
 
             # Consulta todos os contratos encontrados, até um limite defensivo.
@@ -708,6 +804,10 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             totals["errors"] += 1
 
         results.append(gsm_result)
+        completed_sales = min(total_sales, int(_state["progress"].get("processed", 0)) + len(source_indexes[gsm]))
+        _state["progress"].update(processed=completed_sales, errors=totals["errors"], pending=total_sales - completed_sales)
+        if gsm_result.get("errorCode") == 401:
+            break
 
     # Calcula a situação temporal apenas quando existe exatamente um contrato
     # visível que corresponde ao número informado no relatório da venda.
@@ -798,6 +898,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     "label": "Nenhuma vigência listada inclui a data da venda",
                 })
 
+    stopped_for_login = len(results) < len(unique_gsms)
+    _state["progress"].update(running=False, stage="Pausado: autentique o CBCF e retome os itens pendentes." if stopped_for_login else "Consultas CBCF concluídas.")
     return {
         "ok": totals["errors"] == 0,
         "summary": totals,
