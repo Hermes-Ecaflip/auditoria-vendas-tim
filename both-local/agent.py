@@ -12,6 +12,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from playwright.async_api import BrowserContext, Page, async_playwright
 
+from audit_helpers import contract_number_matches, digits_only, fidelity_period, parse_audit_date
+
 ROOT = Path(__file__).resolve().parent
 PROFILE_DIR = ROOT / ".both-profile"
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
@@ -522,32 +524,6 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             "saleDate": sale_date,
         })
 
-    def parse_audit_date(value: Any) -> date | None:
-        text = str(value or "").strip()
-        if not text:
-            return None
-        for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y"):
-            try:
-                return datetime.strptime(text[:10], fmt).date()
-            except ValueError:
-                continue
-        return None
-
-    def normalized_header(value: Any) -> str:
-        ascii_text = unicodedata.normalize("NFKD", str(value or ""))
-        ascii_text = "".join(ch for ch in ascii_text if not unicodedata.combining(ch))
-        return re.sub(r"[^a-z]", "", ascii_text.casefold())
-
-    def fidelity_period(row: dict[str, Any]) -> tuple[date | None, date | None]:
-        start_value = end_value = None
-        for key, value in row.items():
-            key_norm = normalized_header(key)
-            if key_norm in ("criacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"):
-                start_value = value
-            elif key_norm in ("expiracao", "dataexpiracao", "fim", "datafim", "fimvigencia"):
-                end_value = value
-        return parse_audit_date(start_value), parse_audit_date(end_value)
-
     # Remove duplicidades preservando a ordem, sem registrar os números em logs.
     source_indexes: dict[str, list[int]] = {}
     for index, gsm in enumerate(normalized, start=1):
@@ -592,10 +568,6 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 )""")
             matched_sales_by_row: dict[int, list[str]] = {}
             for row_number, cells in enumerate(visible_contract_rows, start=1):
-                cell_digits = {
-                    "".join(ch for ch in str(cell) if ch.isdigit())
-                    for cell in cells
-                }
                 row_matches = []
                 for sale in expected_for_gsm:
                     expected = sale.get("contract", "")
@@ -604,7 +576,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     # Exige que todos os dígitos de uma célula correspondam
                     # ao contrato informado; não aceita correspondência parcial
                     # com GSM, protocolo ou outro texto da mesma linha.
-                    if expected in cell_digits:
+                    if contract_number_matches(expected, cells):
                         row_matches.append(sale["saleId"])
                 if row_matches:
                     matched_sales_by_row[row_number] = sorted(set(row_matches))
