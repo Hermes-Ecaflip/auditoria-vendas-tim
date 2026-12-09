@@ -272,7 +272,7 @@ async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
                 raise HTTPException(status_code=409, detail="A página atual não é do CBCF.")
             # Não presume que a tabela de contratos seja a segunda tabela do DOM:
             # o CBCF pode manter tabelas ocultas antes dela.
-            contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]')
+            contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible')
             count = await contract_rows.count()
             if count < row_index:
                 raise HTTPException(status_code=409, detail="A página não apresenta a linha de contrato selecionada. Pesquise o GSM novamente.")
@@ -501,7 +501,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             # A busca é repetida antes de cada contrato porque abrir um contrato
             # tira o navegador da tela de resultados do cliente.
             await search_gsm({"gsm": gsm})
-            contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]') if _page and not _page.is_closed() else None
+            contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
             contract_count = await contract_rows.count() if contract_rows is not None else 0
             gsm_result["contractsAvailable"] = contract_count
             expected_for_gsm = expected_sales_by_gsm.get(gsm, [])
@@ -519,14 +519,15 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     "".join(ch for ch in str(cell) if ch.isdigit())
                     for cell in cells
                 }
-                row_text = " ".join(str(cell) for cell in cells)
                 row_matches = []
                 for sale in expected_for_gsm:
                     expected = sale.get("contract", "")
                     if not expected:
                         continue
-                    # Match exato em uma célula ou token numérico isolado na linha.
-                    if expected in cell_digits or re.search(r"(?<!\d)" + re.escape(expected) + r"(?!\d)", row_text):
+                    # Exige que todos os dígitos de uma célula correspondam
+                    # ao contrato informado; não aceita correspondência parcial
+                    # com GSM, protocolo ou outro texto da mesma linha.
+                    if expected in cell_digits:
                         row_matches.append(sale["saleId"])
                 if row_matches:
                     matched_sales_by_row[row_number] = sorted(set(row_matches))
