@@ -16,18 +16,51 @@ if ($LASTEXITCODE -ne 0) { throw "Falha instalando dependências de empacotament
 
 New-Item -ItemType Directory -Force -Path $browserRoot, $prerequisiteRoot | Out-Null
 
-# Create a multi-size Windows icon from the Both vector logo.
-& $python -m pip install cairosvg pillow
-if ($LASTEXITCODE -ne 0) { throw "Falha instalando ferramentas para gerar o ícone do Both." }
-& $python -c "import cairosvg,io; from PIL import Image; p=cairosvg.svg2png(url=r'$repo/both.svg',output_width=256,output_height=256); Image.open(io.BytesIO(p)).convert('RGBA').save(r'$appIcon',format='ICO',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appIcon)) { throw "Falha gerando o ícone do aplicativo." }
-
-# Bundle Microsoft's official WebView2 bootstrapper so the installer can
-# provision the runtime on a clean Windows PC without requiring Python.
-$webView2Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
-Invoke-WebRequest -Uri $webView2Url -OutFile $webView2Bootstrapper
-if (-not (Test-Path -LiteralPath $webView2Bootstrapper) -or (Get-Item $webView2Bootstrapper).Length -lt 100KB) {
-  throw "Não foi possível baixar o instalador oficial do Microsoft Edge WebView2 Runtime."
+# Create a multi-size Windows ICO from the Both SVG using Sharp (no Cairo native dependency).
+$iconToolRoot = Join-Path $buildRoot "icon-tool"
+New-Item -ItemType Directory -Force -Path $iconToolRoot | Out-Null
+Push-Location $iconToolRoot
+try {
+  npm init -y | Out-Null
+  npm install sharp --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw "Falha instalando Sharp para gerar o ícone do Both." }
+  $iconScript = @'
+const fs = require("fs");
+const sharp = require("sharp");
+(async () => {
+  const svg = fs.readFileSync(process.argv[2]);
+  const sizes = [16, 32, 48, 64, 128, 256];
+  const images = [];
+  for (const size of sizes) {
+    images.push(await sharp(svg).resize(size, size, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 0 } }).png().toBuffer());
+  }
+  const header = Buffer.alloc(6 + sizes.length * 16);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(sizes.length, 4);
+  let offset = header.length;
+  images.forEach((png, i) => {
+    const p = 6 + i * 16;
+    const size = sizes[i] === 256 ? 0 : sizes[i];
+    header.writeUInt8(size, p);
+    header.writeUInt8(size, p + 1);
+    header.writeUInt8(0, p + 2);
+    header.writeUInt8(0, p + 3);
+    header.writeUInt16LE(1, p + 4);
+    header.writeUInt16LE(32, p + 6);
+    header.writeUInt32LE(png.length, p + 8);
+    header.writeUInt32LE(offset, p + 12);
+    offset += png.length;
+  });
+  fs.writeFileSync(process.argv[3], Buffer.concat([header, ...images]));
+})().catch(err => { console.error(err); process.exit(1); });
+'@
+  $iconScriptPath = Join-Path $iconToolRoot "make-icon.cjs"
+  Set-Content -LiteralPath $iconScriptPath -Value $iconScript -Encoding UTF8
+  node $iconScriptPath (Join-Path $repo "both.svg") $appIcon
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appIcon)) { throw "Falha gerando o ícone do aplicativo." }
+} finally {
+  Pop-Location
 }
 $env:PLAYWRIGHT_BROWSERS_PATH = $browserRoot
 Get-ChildItem -LiteralPath $browserRoot -Directory -Filter "chromium_headless_shell-*" -ErrorAction SilentlyContinue |
