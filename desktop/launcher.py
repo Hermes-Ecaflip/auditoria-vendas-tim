@@ -52,8 +52,10 @@ class DesktopApi:
         window = self.window or webview.active_window()
         if window is None:
             return {"saved": False, "cancelled": True}
+        file_dialog_enum = getattr(webview, "FileDialog", None)
+        save_dialog_type = file_dialog_enum.SAVE if file_dialog_enum else webview.SAVE_DIALOG
         selected = window.create_file_dialog(
-            webview.SAVE_DIALOG,
+            save_dialog_type,
             save_filename=safe_name,
             file_types=("Planilhas Excel (*.xlsx)",),
         )
