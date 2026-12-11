@@ -62,6 +62,13 @@ const sharp = require("sharp");
 } finally {
   Pop-Location
 }
+# Download Microsoft's official WebView2 bootstrapper for clean Windows PCs.
+$webView2Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
+Invoke-WebRequest -Uri $webView2Url -OutFile $webView2Bootstrapper
+if (-not (Test-Path -LiteralPath $webView2Bootstrapper) -or (Get-Item -LiteralPath $webView2Bootstrapper).Length -lt 100KB) {
+  throw "Não foi possível baixar o instalador oficial do Microsoft Edge WebView2 Runtime."
+}
+
 $env:PLAYWRIGHT_BROWSERS_PATH = $browserRoot
 Get-ChildItem -LiteralPath $browserRoot -Directory -Filter "chromium_headless_shell-*" -ErrorAction SilentlyContinue |
   ForEach-Object {
