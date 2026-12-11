@@ -378,21 +378,13 @@
   const isIgnored = (row, transactionRows = []) => {
     const op = [row.operation, row.modality, row.orderType].map(normalize).join(" ");
     const itemClass = classifyDatasysItem(row);
-    const relatedRows = [row, ...transactionRows];
-    const hasPlanOrDevice = relatedRows.some(item => {
-      const plan = normalize(item.plan || item.raw?.["Plano Habilitação"] || item.raw?.["Plano Antigo"] || "");
-      const planPresent = Boolean(plan && !["0", "nao", "naoaplicavel", "naoinformado", "-"].includes(plan));
-      const relatedOperation = [item.operation, item.modality, item.orderType].map(normalize).join(" ");
-      const isPlanMigration = planPresent && /(migr|portabilidade|trocadeplano|mudancadeplano|upgrade)/.test(relatedOperation);
-      return isPlanMigration || classifyDatasysItem(item) === "aparelho" || Boolean(item.imeiKey) || classifyDatasysItem(item) === "acessorio" || Boolean(item.accessorySerialKey);
-    });
     const prepaid = /ativacaopre|prepaid|prepag/.test(op);
-    const chipSwap = /trocadechip|trcchip/.test(op);
     const isChip = itemClass === "chip" || /chip|simcard/.test(op);
     if (op.includes("trocadetecnologiaesim") || op.includes("esim")) return true;
     if (row.source === "Thalles") return false;
     if (isChip && prepaid && !row.imeiKey) return true;
-    return isChip && chipSwap && !hasPlanOrDevice;
+    // Troca de chip é decidida depois, com Datasys e Thales juntos, pelo protocolo/Siebel.
+    return false;
   };
   const classifyDatasysItem = item => {
     const stock = normalize(item.raw["Grupo Estoque"] || "");
