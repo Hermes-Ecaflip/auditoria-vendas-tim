@@ -234,9 +234,13 @@
     button.hidden = !state.analyzed || !remaining || state.auditStatus === "running";
   }
   function hasResumableAuditRows() {
-    return state.results.some(row => {
+    // Só é retomável uma venda que passou pelos critérios para consulta CBCF.
+    // Linhas sem Green, vínculo, data ou referência contratual ficam para revisão,
+    // não devem deixar a auditoria aparentando estar interrompida.
+    return window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).some(row => {
       const gsm = digits(row.gsm), check = row.cbcfSaleCheck?.status;
-      return gsm.length >= 10 && gsm.length <= 13 && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(check) && !["completed", "no_contract_found"].includes(state.cbcfByGsm[gsm]?.status);
+      return !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(check)
+        && !["completed", "no_contract_found"].includes(state.cbcfByGsm[gsm]?.status);
     });
   }
   function finalAuditStatus(pending) {
@@ -1562,11 +1566,19 @@
       const unresolved = state.results.filter(row => row.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
       const message = sales.length
         ? "Consultas CBCF elegíveis encerradas. " + unresolved + " venda(s) continuam pendentes para revisão."
-        : "Nenhuma venda atende aos critérios de consulta CBCF: vínculo entre relatórios, Green, data e referência contratual não ambígua.";
+        : "Etapa automática concluída: nenhuma venda atende aos critérios de consulta CBCF. " + unresolved + " venda(s) ficam para revisão manual.";
       if (bothBatchResult) bothBatchResult.textContent = message;
       if ($("#import-status")) $("#import-status").textContent = message;
       state.auditStatus = finalAuditStatus(unresolved); await persistAudit(); updateResumeButton();
+      const total = state.results.length;
+      if ($("#audit-progress")) $("#audit-progress").hidden = false;
+      if ($("#audit-percent")) $("#audit-percent").textContent = "100% com resultado";
+      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = "100%";
+      if ($("#progress-processed")) $("#progress-processed").textContent = total + " / " + total + " vendas processadas";
+      if ($("#progress-pending")) $("#progress-pending").textContent = unresolved + " aguardando revisão";
+      if ($("#progress-errors")) $("#progress-errors").textContent = state.results.filter(row => categoryOf(row) === "error").length + " com erro";
       if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(unresolved);
+      if ($("#bot-activity")) $("#bot-activity").textContent = unresolved ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO";
       return;
     }
     if (!bothAuthenticated) throw new Error("Autenticação CBCF pendente.");
