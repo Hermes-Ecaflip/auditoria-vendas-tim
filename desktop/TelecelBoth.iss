@@ -21,9 +21,7 @@ UninstallDisplayIcon={app}\{#AppExeName}
 
 [Files]
 Source: "..\dist\TelecelBoth\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-
-[Files]
-Source: "..\\build\\windows\\prerequisites\\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "..\build\windows\prerequisites\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{group}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"
@@ -33,4 +31,5 @@ Name: "{autodesktop}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"; 
 Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; GroupDescription: "Atalhos opcionais:"
 
 [Run]
+Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Instalando componente Microsoft WebView2..."; Flags: waituntilterminated
 Filename: "{app}\{#AppExeName}"; Description: "Abrir Auditoria Telecel"; Flags: postinstall nowait skipifsilent
