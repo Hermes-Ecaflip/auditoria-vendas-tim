@@ -347,7 +347,7 @@
     portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
     imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie"],
-    plan: ["plano", "nomeplano", "planocontratado", "pacote", "oferta"],
+    plan: ["nomeplano", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
     seller: ["vendedor", "consultor", "nomedovendedor", "nomedoconsultor", "usuario", "operador"],
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
     customer: ["cliente", "nomecliente", "assinante", "nome", "titular"],
