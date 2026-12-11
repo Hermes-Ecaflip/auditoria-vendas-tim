@@ -75,4 +75,16 @@ const unrelatedMigration = filterStandaloneChipSwaps(
 );
 assert.equal(unrelatedMigration.datasys.length, 0);
 
+
+const rawPlanMigration = { transactionKey: "9006", operation: "migr_pre_pos_fat", raw: { "Plano Habilitação": "TIM Black" } };
+const rawChipSwap = { transactionKey: "9006", operation: "TROCA DE CHIP POS" };
+const rawPlanCompanion = filterStandaloneChipSwaps([rawChipSwap], [rawPlanMigration]);
+assert.equal(rawPlanCompanion.datasys.length, 1, "A coluna real Plano Habilitação deve reconhecer migração vinculada.");
+
+const chipWithOnlyPlanValue = filterStandaloneChipSwaps(
+  [{ transactionKey: "9007", operation: "TROCA DE CHIP POS", raw: { "Plano Habilitação": "TIM Black" } }],
+  []
+);
+assert.equal(chipWithOnlyPlanValue.datasys.length, 0, "Plano preenchido sozinho não transforma troca de chip em migração.");
+
 console.log("Fallback report matching tests passed.");
