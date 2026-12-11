@@ -124,7 +124,11 @@ try {
     }
   }
   if ($iscc) {
+    if (-not (Test-Path -LiteralPath $webView2Bootstrapper)) { throw "Instalador WebView2 ausente: $webView2Bootstrapper" }
+    $setupWebView2 = Join-Path $PSScriptRoot "MicrosoftEdgeWebView2Setup.exe"
+    Copy-Item -LiteralPath $webView2Bootstrapper -Destination $setupWebView2 -Force
     & $iscc (Join-Path $PSScriptRoot "TelecelBoth.iss")
+    Remove-Item -LiteralPath $setupWebView2 -Force -ErrorAction SilentlyContinue
     if ($LASTEXITCODE -ne 0) { throw "Compilação do instalador Inno Setup falhou." }
   } else {
     Write-Warning "Build da aplicação concluído; ISCC.exe não instalado, então o instalador .exe não foi gerado."
