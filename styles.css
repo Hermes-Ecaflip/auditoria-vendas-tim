@@ -446,3 +446,15 @@ html.theme-animating body *::after{
 @media(max-width:560px){.sales-browser{grid-template-columns:1fr}.sales-categories{grid-row:auto;flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.sales-category{white-space:nowrap}.sales-list-pane{border:0}.sale-detail{grid-column:auto}.progress-heading{align-items:flex-start;flex-direction:column}.sales-toolbar>span{display:none}}
 :root[data-theme="dark"] .sales-browser,:root[data-theme="dark"] .sales-list-pane,:root[data-theme="dark"] .sale-detail{background:#20242d;border-color:#383e4a}:root[data-theme="dark"] .sales-categories{background:#191d25;border-color:#383e4a}:root[data-theme="dark"] .sale-item{background:#20242d;border-color:#343a45;color:#e4e8ee}:root[data-theme="dark"] .sale-item:hover,:root[data-theme="dark"] .sale-item.selected{background:#332720}:root[data-theme="dark"] .sales-toolbar{border-color:#383e4a}:root[data-theme="dark"] .sales-search{background:#2d323d}:root[data-theme="dark"] .sales-search input{color:#e4e8ee}:root[data-theme="dark"] .audit-progress{background:#292621;border-color:#514137}:root[data-theme="dark"] .progress-heading strong,:root[data-theme="dark"] .detail-empty b{color:#e4e8ee}:root[data-theme="dark"] .detail-heading,:root[data-theme="dark"] .detail-fields{border-color:#383e4a}
 :root[data-theme="dark"] .contract-detail{border-color:#383e4a}:root[data-theme="dark"] .fidelity-record{background:#292e38}:root[data-theme="dark"] .fidelity-group{border-color:#383e4a}:root[data-theme="dark"] .fidelity-group>b{color:#d7dce4}
+
+
+/* Identidade Both: símbolo enviado pelo usuário no cabeçalho e rodapé */
+.topbar>.brand{min-width:76px!important;min-height:78px!important;gap:0!important}
+.topbar>.brand .brand-logo{width:68px!important;height:68px!important;flex:0 0 68px!important;object-fit:contain!important;object-position:center!important}
+.footer-brand{min-width:48px}
+.footer-brand .brand-logo{width:46px!important;height:46px!important;flex:0 0 46px!important;object-fit:contain!important;object-position:center!important}
+@media(max-width:650px){
+  .topbar>.brand{min-width:62px!important;min-height:66px!important}
+  .topbar>.brand .brand-logo{width:58px!important;height:58px!important;flex-basis:58px!important}
+  .footer-brand .brand-logo{width:42px!important;height:42px!important;flex-basis:42px!important}
+}
