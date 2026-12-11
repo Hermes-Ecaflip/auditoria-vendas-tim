@@ -3,6 +3,8 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $python = Join-Path $repo "both-local/.venv/Scripts/python.exe"
 $buildRoot = Join-Path $repo "build/windows"
 $browserRoot = Join-Path $buildRoot "playwright-browsers"
+$prerequisiteRoot = Join-Path $buildRoot "prerequisites"
+$webView2Bootstrapper = Join-Path $prerequisiteRoot "MicrosoftEdgeWebView2Setup.exe"
 
 if (-not (Test-Path -LiteralPath $python)) {
   throw "Ambiente Python de build ausente. Crie both-local/.venv antes de compilar."
@@ -11,7 +13,15 @@ if (-not (Test-Path -LiteralPath $python)) {
 & $python -m pip install -r (Join-Path $repo "both-local/requirements.txt") -r (Join-Path $PSScriptRoot "requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "Falha instalando dependências de empacotamento." }
 
-New-Item -ItemType Directory -Force -Path $browserRoot | Out-Null
+New-Item -ItemType Directory -Force -Path $browserRoot, $prerequisiteRoot | Out-Null
+
+# Bundle Microsoft's official WebView2 bootstrapper so the installer can
+# provision the runtime on a clean Windows PC without requiring Python.
+$webView2Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
+Invoke-WebRequest -Uri $webView2Url -OutFile $webView2Bootstrapper
+if (-not (Test-Path -LiteralPath $webView2Bootstrapper) -or (Get-Item $webView2Bootstrapper).Length -lt 100KB) {
+  throw "Não foi possível baixar o instalador oficial do Microsoft Edge WebView2 Runtime."
+}
 $env:PLAYWRIGHT_BROWSERS_PATH = $browserRoot
 Get-ChildItem -LiteralPath $browserRoot -Directory -Filter "chromium_headless_shell-*" -ErrorAction SilentlyContinue |
   ForEach-Object {
