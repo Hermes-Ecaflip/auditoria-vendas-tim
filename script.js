@@ -347,7 +347,7 @@
     portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
     imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie"],
-    plan: ["nomeplano", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
+    plan: ["nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
     seller: ["vendedor", "consultor", "nomedovendedor", "nomedoconsultor", "usuario", "operador"],
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
     customer: ["cliente", "nomecliente", "assinante", "nome", "titular"],
@@ -380,9 +380,11 @@
     const itemClass = classifyDatasysItem(row);
     const relatedRows = [row, ...transactionRows];
     const hasPlanOrDevice = relatedRows.some(item => {
-      const plan = normalize(item.plan);
+      const plan = normalize(item.plan || item.raw?.["Plano Habilitação"] || item.raw?.["Plano Antigo"] || "");
       const planPresent = Boolean(plan && !["0", "nao", "naoaplicavel", "naoinformado", "-"].includes(plan));
-      return planPresent || classifyDatasysItem(item) === "aparelho" || Boolean(item.imeiKey) || classifyDatasysItem(item) === "acessorio" || Boolean(item.accessorySerialKey);
+      const relatedOperation = [item.operation, item.modality, item.orderType].map(normalize).join(" ");
+      const isPlanMigration = planPresent && /(migr|portabilidade|trocadeplano|mudancadeplano|upgrade)/.test(relatedOperation);
+      return isPlanMigration || classifyDatasysItem(item) === "aparelho" || Boolean(item.imeiKey) || classifyDatasysItem(item) === "acessorio" || Boolean(item.accessorySerialKey);
     });
     const prepaid = /ativacaopre|prepaid|prepag/.test(op);
     const chipSwap = /trocadechip|trcchip/.test(op);
