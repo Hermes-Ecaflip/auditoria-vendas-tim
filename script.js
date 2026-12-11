@@ -1583,11 +1583,12 @@
     let totals = { requested: gsms.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
     try {
       const chunks = [];
-      for (let i = 0; i < gsms.length; i += 25) chunks.push(gsms.slice(i, i + 25));
+      const chunkSize = 5;
+      for (let i = 0; i < gsms.length; i += chunkSize) chunks.push(gsms.slice(i, i + chunkSize));
       const pendingQuerySales = sales.filter(sale => gsms.includes(sale.gsm));
       let processedOffset = Math.max(0, state.results.length - pendingQuerySales.length);
       for (let i = 0; i < chunks.length; i++) {
-        if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + Math.min((i + 1) * 25, gsms.length) + " de " + gsms.length + " GSMs enviados.";
+        if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + Math.min((i + 1) * chunkSize, gsms.length) + " de " + gsms.length + " GSMs enviados.";
         const chunkSales = sales.filter(sale => chunks[i].includes(sale.gsm));
         const response = await bothRequest("/api/cbcf/batch-fidelities", {
           method: "POST",
