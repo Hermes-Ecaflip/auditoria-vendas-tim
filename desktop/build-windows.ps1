@@ -5,6 +5,7 @@ $buildRoot = Join-Path $repo "build/windows"
 $browserRoot = Join-Path $buildRoot "playwright-browsers"
 $prerequisiteRoot = Join-Path $buildRoot "prerequisites"
 $webView2Bootstrapper = Join-Path $prerequisiteRoot "MicrosoftEdgeWebView2Setup.exe"
+$appIcon = Join-Path $buildRoot "both-app.ico"
 
 if (-not (Test-Path -LiteralPath $python)) {
   throw "Ambiente Python de build ausente. Crie both-local/.venv antes de compilar."
@@ -14,6 +15,12 @@ if (-not (Test-Path -LiteralPath $python)) {
 if ($LASTEXITCODE -ne 0) { throw "Falha instalando dependências de empacotamento." }
 
 New-Item -ItemType Directory -Force -Path $browserRoot, $prerequisiteRoot | Out-Null
+
+# Create a multi-size Windows icon from the Both vector logo.
+& $python -m pip install cairosvg pillow
+if ($LASTEXITCODE -ne 0) { throw "Falha instalando ferramentas para gerar o ícone do Both." }
+& $python -c "import cairosvg,io; from PIL import Image; p=cairosvg.svg2png(url=r'$repo/both.svg',output_width=256,output_height=256); Image.open(io.BytesIO(p)).convert('RGBA').save(r'$appIcon',format='ICO',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appIcon)) { throw "Falha gerando o ícone do aplicativo." }
 
 # Bundle Microsoft's official WebView2 bootstrapper so the installer can
 # provision the runtime on a clean Windows PC without requiring Python.
@@ -51,7 +58,7 @@ $dataFiles += @(
 )
 $pyInstallerArgs = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
-  "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"),
+  "--name", "TelecelBoth", "--icon", $appIcon, "--paths", (Join-Path $repo "both-local"),
   "--hidden-import", "agent", "--collect-all", "fastapi", "--collect-all", "uvicorn",
   "--collect-all", "playwright", "--collect-all", "webview",
   "--exclude-module", "webview.platforms.android", "--exclude-module", "webview.platforms.cocoa",
