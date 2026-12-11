@@ -2,24 +2,27 @@ name: Build Telecel Both Windows installer
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Versão para publicar (ex.: v1.0.1). Deixe vazio para apenas gerar o instalador."
+        required: false
+        type: string
   push:
     branches: [main]
-    paths:
-      - "desktop/**"
-      - "both-local/**"
-      - "index.html"
-      - "script.js"
-      - "audit-match.js"
-      - "audit-thales.js"
-      - "audit-store.js"
-      - "styles.css"
-      - "xlsx.full.min.js"
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  actions: write
 
 jobs:
   build-installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -40,3 +43,16 @@ jobs:
           name: TelecelBothSetup
           path: dist/installer/TelecelBothSetup.exe
           if-no-files-found: error
+          retention-days: 30
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          target_commitish: main
+          name: Telecel Both ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          generate_release_notes: true
+          files: dist/installer/TelecelBothSetup.exe
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
