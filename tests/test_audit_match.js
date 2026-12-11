@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, parseDateOnly } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -51,5 +51,28 @@ assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, transactionMatched: fal
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, greenConfirmed: false }]).length, 0);
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, saleDate: "" }]).length, 0);
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, contract: "" }, { ...eligibleSale, contract: "", saleDate: "08122026" }]).length, 0);
+
+
+const standalone = filterStandaloneChipSwaps([{ transactionKey: "9001", operation: "trc_chip" }], []);
+assert.equal(standalone.datasys.length, 0);
+assert.equal(standalone.ignoredCount, 1);
+
+const migration = { transactionKey: "9002", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" };
+const chipWithMigration = filterStandaloneChipSwaps([{ transactionKey: "9002", operation: "trc_chip" }, migration], []);
+assert.equal(chipWithMigration.datasys.length, 2);
+
+const handset = { transactionKey: "9003", operation: "venda_aparelho", serialType: "imei", imeiKey: "353510849723706" };
+const chipWithHandset = filterStandaloneChipSwaps([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
+assert.equal(chipWithHandset.datasys.length, 1);
+
+const accessory = { transactionKey: "9004", operation: "venda_acessorio", accessorySerialKey: "cabo123" };
+const chipWithAccessory = filterStandaloneChipSwaps([], [{ transactionKey: "9004", operation: "trc_chip" }, accessory]);
+assert.equal(chipWithAccessory.thalles.length, 2);
+
+const unrelatedMigration = filterStandaloneChipSwaps(
+  [{ transactionKey: "9005", operation: "trc_chip" }],
+  [{ transactionKey: "9999", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" }]
+);
+assert.equal(unrelatedMigration.datasys.length, 0);
 
 console.log("Fallback report matching tests passed.");

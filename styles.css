@@ -446,3 +446,12 @@ html.theme-animating body *::after{
 @media(max-width:560px){.sales-browser{grid-template-columns:1fr}.sales-categories{grid-row:auto;flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.sales-category{white-space:nowrap}.sales-list-pane{border:0}.sale-detail{grid-column:auto}.progress-heading{align-items:flex-start;flex-direction:column}.sales-toolbar>span{display:none}}
 :root[data-theme="dark"] .sales-browser,:root[data-theme="dark"] .sales-list-pane,:root[data-theme="dark"] .sale-detail{background:#20242d;border-color:#383e4a}:root[data-theme="dark"] .sales-categories{background:#191d25;border-color:#383e4a}:root[data-theme="dark"] .sale-item{background:#20242d;border-color:#343a45;color:#e4e8ee}:root[data-theme="dark"] .sale-item:hover,:root[data-theme="dark"] .sale-item.selected{background:#332720}:root[data-theme="dark"] .sales-toolbar{border-color:#383e4a}:root[data-theme="dark"] .sales-search{background:#2d323d}:root[data-theme="dark"] .sales-search input{color:#e4e8ee}:root[data-theme="dark"] .audit-progress{background:#292621;border-color:#514137}:root[data-theme="dark"] .progress-heading strong,:root[data-theme="dark"] .detail-empty b{color:#e4e8ee}:root[data-theme="dark"] .detail-heading,:root[data-theme="dark"] .detail-fields{border-color:#383e4a}
 :root[data-theme="dark"] .contract-detail{border-color:#383e4a}:root[data-theme="dark"] .fidelity-record{background:#292e38}:root[data-theme="dark"] .fidelity-group{border-color:#383e4a}:root[data-theme="dark"] .fidelity-group>b{color:#d7dce4}
+
+
+/* Histórico de auditorias: seletor alinhado aos demais controles do Both. */
+.audit-history-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0}
+.audit-history-select{max-width:min(100%,320px);min-width:190px;height:34px;padding:0 30px 0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:600 9px var(--font);outline:none}
+.audit-history-select:focus{border-color:var(--orange);box-shadow:0 0 0 3px #ff5a1f1c}
+.audit-history-select option{font:500 10px var(--font)}
+:root[data-theme="dark"] .audit-history-select{background:#2d323d;border-color:#383e4a;color:#e4e8ee}
+@media(max-width:650px){.audit-history-controls{width:100%;justify-content:space-between}.audit-history-select{min-width:0;flex:1}}

@@ -87,10 +87,8 @@ async def _launch_browser(headless: bool) -> None:
 
 
 def _on_browser_page(page: Page) -> None:
-    """Keep CBCF popups in the background once authenticated/auditing."""
-    if _headless or not (_window_minimized or _state.get("progress", {}).get("running")):
-        return
-    asyncio.create_task(_minimize_page_window(page))
+    """Não minimiza nem alterna o estado da janela quando o CBCF abre uma aba."""
+    return
 
 
 def _find_browser_executable() -> str | None:
@@ -114,58 +112,13 @@ def _find_browser_executable() -> str | None:
 
 
 async def _minimize_page_window(page: Page) -> None:
-    if not _context or page.is_closed():
-        return
-    session = None
-    try:
-        session = await _context.new_cdp_session(page)
-        window = await session.send("Browser.getWindowForTarget")
-        if window.get("bounds", {}).get("windowState") != "minimized":
-            await session.send("Browser.setWindowBounds", {
-                "windowId": window["windowId"], "bounds": {"windowState": "minimized"}
-            })
-    except Exception:
-        # Popups CBCF podem ser bloqueados ou fechados antes de obter o alvo CDP.
-        pass
-    finally:
-        if session:
-            try:
-                await session.detach()
-            except Exception:
-                pass
+    """Compatibilidade com chamadas antigas; a janela CBCF permanece visível."""
+    return
 
 
 async def _set_browser_minimized(minimized: bool) -> None:
-    """Minimiza/restaura a janela mantendo o contexto CBCF e os cookies ativos."""
-    global _window_minimized, _restore_window_bounds
-    if not _context or not _page or _page.is_closed() or _headless:
-        return
-    session = await _context.new_cdp_session(_page)
-    try:
-        window = await session.send("Browser.getWindowForTarget")
-        window_id = window["windowId"]
-        current = window.get("bounds", {})
-        if (current.get("windowState") == "minimized") == minimized:
-            _window_minimized = minimized
-            return
-        if minimized:
-            _restore_window_bounds = {
-                key: int(current[key]) for key in ("left", "top", "width", "height") if key in current
-            }
-            await session.send("Browser.setWindowBounds", {
-                "windowId": window_id, "bounds": {"windowState": "minimized"}
-            })
-        else:
-            bounds = dict(_restore_window_bounds or {})
-            bounds["windowState"] = "normal"
-            await session.send("Browser.setWindowBounds", {"windowId": window_id, "bounds": bounds})
-            _restore_window_bounds = None
-        _window_minimized = minimized
-    except Exception as exc:
-        _window_minimized = False
-        _state["message"] = "CBCF autenticado, mas a janela não pôde ser minimizada: " + str(exc)
-    finally:
-        await session.detach()
+    """Não altera o estado da janela CBCF automaticamente."""
+    return
 
 
 async def _has_authenticated_session() -> bool:
@@ -182,7 +135,7 @@ async def _ensure_user_login() -> bool:
     global _playwright, _context, _page, _headless
     if await _has_authenticated_session():
         # A sessão pode ter sido autenticada manualmente e a janela restaurada
-        # entre execuções. Sempre reenvia o navegador para segundo plano.
+        # entre execuções. Mantém o navegador visível e reutiliza a sessão autenticada.
         if not _headless:
             await _set_browser_minimized(True)
         return True
@@ -201,7 +154,7 @@ async def _ensure_user_login() -> bool:
         await asyncio.sleep(1.5)
         if await _has_authenticated_session():
             await _set_browser_minimized(True)
-            _state.update(browser="running", cbcfsession="authenticated", message="CBCF autenticado. Retomando consultas pendentes em segundo plano.")
+            _state.update(browser="running", cbcfsession="authenticated", message="CBCF autenticado. Consultas continuarão com a janela do navegador aberta.")
             return True
     return False
 
@@ -257,7 +210,7 @@ async def start_cbcf() -> dict[str, Any]:
                 await _set_browser_minimized(False)
                 await _page.goto(CBCF_URL, wait_until="domcontentloaded", timeout=60000)
             _state.update(browser="running", cbcfsession="authenticated" if authenticated else "portal_open",
-                message="Sessão CBCF reutilizada em segundo plano." if authenticated else "Sessão ausente ou expirada. Faça login na janela do CBCF.")
+                message="Sessão CBCF reutilizada; janela mantida aberta." if authenticated else "Sessão ausente ou expirada. Faça login na janela do CBCF, que permanecerá aberta.")
             return {"ok": True, "authenticated": authenticated,
                 "message": _state["message"], "url": _page.url}
         try:
@@ -275,12 +228,12 @@ async def start_cbcf() -> dict[str, Any]:
             _state.update(
                 browser="running",
                 cbcfsession="authenticated" if authenticated else "portal_open",
-                message="Sessão CBCF reutilizada em segundo plano." if authenticated else "CBCF aberto. Faça login diretamente na janela, se solicitado.",
+                message="Sessão CBCF reutilizada; janela mantida aberta." if authenticated else "CBCF aberto. Faça login diretamente na janela, se solicitado.",
             )
             return {
                 "ok": True,
                 "authenticated": authenticated,
-                "message": "Sessão CBCF reutilizada em segundo plano." if authenticated else "Navegador CBCF aberto. Faça o login diretamente nele.",
+                "message": "Sessão CBCF reutilizada; janela mantida aberta." if authenticated else "Navegador CBCF aberto. Faça o login diretamente nele.",
                 "url": _page.url,
             }
         except Exception as exc:
@@ -892,8 +845,10 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(processed_offset, bool) or not isinstance(processed_offset, int) or processed_offset < 0 or processed_offset > total_sales:
         processed_offset = 0
     _state["progress"] = {"running": True, "total": total_sales, "uniqueGsms": len(unique_gsms), "requested": len(normalized), "processed": processed_offset, "queriesProcessed": 0, "errors": 0, "pending": total_sales - processed_offset, "stage": "Preparando consultas no CBCF."}
+    processed_sale_count = 0
 
     for gsm_index, gsm in enumerate(unique_gsms, start=1):
+        sales_for_gsm = expected_sales_by_gsm.get(gsm, [])
         _state["progress"].update(queriesProcessed=gsm_index, stage=f"Consultando fidelizações no CBCF · GSM {gsm_index} de {len(unique_gsms)}.")
         gsm_result: dict[str, Any] = {
             "item": gsm_index,
@@ -998,7 +953,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
                 results.append(gsm_result)
-                _state["progress"].update(errors=totals["errors"], pending=total_sales - processed_offset)
+                processed_sale_count += len(sales_for_gsm)
+                processed_now = min(total_sales, processed_offset + processed_sale_count)
+                _state["progress"].update(processed=processed_now, errors=totals["errors"], pending=max(0, total_sales - processed_now))
                 continue
 
             # A lista inteira já foi examinada para identificar correspondências
@@ -1128,7 +1085,10 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             totals["errors"] += 1
 
         results.append(gsm_result)
-        _state["progress"].update(errors=totals["errors"], pending=total_sales - processed_offset)
+        if gsm_result.get("errorCode") != 401:
+            processed_sale_count += len(sales_for_gsm)
+        processed_now = min(total_sales, processed_offset + processed_sale_count)
+        _state["progress"].update(processed=processed_now, errors=totals["errors"], pending=max(0, total_sales - processed_now))
         if gsm_result.get("errorCode") == 401:
             break
 
@@ -1246,14 +1206,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     "label": "Nenhuma vigência listada inclui a data da venda",
                 })
 
-    terminal_statuses = {
-        "fidelity_active_on_sale_date", "no_fidelity_on_sale_date",
-        "no_contract_found", "cbcf_lookup_error",
-    }
-    terminal_sale_ids = {check["saleId"] for check in sale_checks if check.get("status") in terminal_statuses}
-    processed_sales = min(total_sales, processed_offset + len(terminal_sale_ids))
+    processed_sales = min(total_sales, processed_offset + processed_sale_count)
 
-    stopped_for_login = len(results) < len(unique_gsms)
+    stopped_for_login = len(results) < len(unique_gsms) or any(item.get("errorCode") == 401 for item in results)
     _state["progress"].update(
         running=False, processed=processed_sales, pending=max(0, total_sales - processed_sales),
         errors=totals["errors"],

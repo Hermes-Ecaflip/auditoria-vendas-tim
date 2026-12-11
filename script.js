@@ -201,7 +201,7 @@
       const select = $("#audit-history");
       if (!select) return;
       select.replaceChildren(new Option("Auditoria atual", ""));
-      records.forEach(record => {
+      records.filter(record => record.id !== state.auditId).forEach(record => {
         const date = new Date(record.updatedAt || record.createdAt);
         const statusLabel = record.status === "complete" ? "concluída" : record.status === "review" ? "revisão necessária" : ["running", "paused"].includes(record.status) ? "interrompida" : "pendente";
         const label = (Number.isNaN(date.getTime()) ? "Auditoria" : date.toLocaleString("pt-BR")) + " · " + statusLabel + " · " + (record.results?.length || 0) + " vendas";
@@ -212,7 +212,7 @@
           const remoteRecords = await centralRequest("/api/audits");
           const localIds = new Set(records.map(record => record.id));
           remoteRecords.forEach(record => {
-            if (localIds.has(record.id)) return;
+            if (record.id === state.auditId || localIds.has(record.id)) return;
             const date = new Date(record.updated_at || record.created_at);
             const label = (Number.isNaN(date.getTime()) ? "Auditoria central" : date.toLocaleString("pt-BR")) +
               " · " + (record.status === "complete" ? "concluída" : record.status === "review" ? "revisão necessária" : "central") +
@@ -329,7 +329,7 @@
         (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico.";
       $("#audit-progress").hidden = false;
       const total = state.results.length;
-      const done = state.results.filter(isTerminalAuditResult).length;
+      const done = ["complete", "review"].includes(state.auditStatus) ? total : state.results.filter(isTerminalAuditResult).length;
       $("#audit-percent").textContent = (total ? Math.round(done / total * 100) : 0) + "%" + (state.auditStatus === "complete" ? " concluído" : " com resultado");
       $("#audit-progress-bar").style.width = (total ? Math.round(done / total * 100) : 0) + "%";
       $("#progress-processed").textContent = done + " / " + total + " vendas processadas";
@@ -382,7 +382,7 @@
     const hasPlanOrDevice = relatedRows.some(item => {
       const plan = normalize(item.plan);
       const planPresent = Boolean(plan && !["0", "nao", "naoaplicavel", "naoinformado", "-"].includes(plan));
-      return planPresent || classifyDatasysItem(item) === "aparelho" || Boolean(item.imeiKey);
+      return planPresent || classifyDatasysItem(item) === "aparelho" || Boolean(item.imeiKey) || classifyDatasysItem(item) === "acessorio" || Boolean(item.accessorySerialKey);
     });
     const prepaid = /ativacaopre|prepaid|prepag/.test(op);
     const chipSwap = /trocadechip|trcchip/.test(op);
@@ -1168,7 +1168,10 @@
     renderIssues();
     updateChart(filteredResults());
     const stateLabel = $("#table-state");
-    if (stateLabel) stateLabel.textContent = state.analyzed ? "DADOS IMPORTADOS" : "AGUARDANDO ARQUIVOS";
+    if (stateLabel) {
+      const auditLabels = { running: "AUDITORIA EM ANDAMENTO", paused: "AUDITORIA PAUSADA", review: "REVISÃO NECESSÁRIA", complete: "AUDITORIA CONCLUÍDA" };
+      stateLabel.textContent = state.analyzed ? (auditLabels[state.auditStatus] || "DADOS IMPORTADOS") : "AGUARDANDO ARQUIVOS";
+    }
     const count = $("#sidebar-error-count");
     if (count) count.textContent = String(errors);
     updateMascot(false, "CBCF NÃO CONECTADO");
@@ -1212,17 +1215,22 @@
         convertSheet(sheet.matrix, "Thalles", sheet.sheetName, (index + 1) * 1000000));
       const thallesAllRows = thallesParsed.flatMap(sheet => sheet.allRows);
       const thallesDeduped = window.TelecelAuditThales.deduplicateThallesRows(thallesAllRows);
-      const thallesRows = thallesDeduped.rows.filter(row => row.gsmKey);
-      const thallesPending = thallesDeduped.rows.filter(row => !row.gsmKey);
-      if (!datasys.allRows.length && !thallesDeduped.rows.length) {
+      const chipSwapFilter = window.TelecelAuditMatch.filterStandaloneChipSwaps(datasys.allRows, thallesDeduped.rows);
+      const datasysEligibleRows = chipSwapFilter.datasys;
+      const thallesEligibleRows = chipSwapFilter.thalles;
+      const datasysRows = datasysEligibleRows.filter(row => row.gsmKey);
+      const datasysPending = datasysEligibleRows.filter(row => !row.gsmKey);
+      const thallesRows = thallesEligibleRows.filter(row => row.gsmKey);
+      const thallesPending = thallesEligibleRows.filter(row => !row.gsmKey);
+      if (!datasysEligibleRows.length && !thallesEligibleRows.length) {
         throw new Error("Não encontrei registros nos relatórios Datasys e Thales. Confira as abas e os cabeçalhos.");
       }
-      state.datasys = datasys.rows;
+      state.datasys = datasysRows;
       state.datasysAllRows = datasys.allRows;
       state.thalles = thallesRows;
       state.thallesAllRows = thallesDeduped.rows;
-      state.pendingRows = [...datasys.pending, ...thallesPending];
-      state.results = compareReports(datasys.rows, thallesRows).concat(state.pendingRows.map((row, index) => ({
+      state.pendingRows = [...datasysPending, ...thallesPending];
+      state.results = compareReports(datasysRows, thallesRows).concat(state.pendingRows.map((row, index) => ({
         id: "p" + index,
         provisional: true,
         protocol: row.transactionId || row.saleId || "",
@@ -1266,12 +1274,13 @@
       });
       state.duplicateRecords = [
         ...thallesDeduped.duplicates,
-        ...collectRepeatedKeys(datasys.allRows, "Datasys", row => row.saleId)
+        ...collectRepeatedKeys(datasysEligibleRows, "Datasys", row => row.saleId)
       ];
       state.sourceSummary = {
         datasys: datasys.totalRead,
         thallesRows: thallesAllRows.length,
-        thallesUnique: thallesDeduped.rows.length,
+        thallesUnique: thallesEligibleRows.length,
+        ignoredChipSwaps: chipSwapFilter.ignoredCount,
         thallesSheets: thallesFile.sheets.map(sheet => sheet.sheetName)
       };
       const reconciliation = {
@@ -1282,7 +1291,7 @@
       };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas (" + thallesDeduped.duplicates.length + " cópias entre abas separadas) · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
+      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas (" + thallesDeduped.duplicates.length + " cópias entre abas separadas) · " + chipSwapFilter.ignoredCount + " trocas de chip isoladas ignoradas · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
       $("#mapping-hint").textContent = "O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
@@ -1299,7 +1308,31 @@
   $("#analyze-files")?.addEventListener("click", analyze);
 
 
-  function exportExcel(mode) {
+  async function saveWorkbook(workbook, filename) {
+    const status = $("#import-status");
+    try {
+      const api = window.pywebview && window.pywebview.api;
+      if (api && typeof api.save_file === "function") {
+        const base64 = XLSX.write(workbook, { bookType: "xlsx", type: "base64", compression: true });
+        const result = await api.save_file(filename, base64);
+        if (result && result.cancelled) {
+          if (status) status.textContent = "Exportação cancelada. Nenhum arquivo foi salvo.";
+          return false;
+        }
+        if (!result || result.saved !== true) throw new Error(result?.message || "O Windows não confirmou o salvamento do relatório.");
+        if (status) status.textContent = "Relatório salvo em: " + (result.path || result.name || filename);
+        return true;
+      }
+      XLSX.writeFile(workbook, filename, { compression: true });
+      if (status) status.textContent = "Download do relatório iniciado pelo navegador.";
+      return true;
+    } catch (error) {
+      if (status) status.textContent = "Falha ao exportar relatório: " + (error?.message || String(error));
+      return false;
+    }
+  }
+
+  async function exportExcel(mode) {
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
@@ -1307,9 +1340,9 @@
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
-    XLSX.writeFile(workbook,"auditoria-vendas-telecel-"+mode+".xlsx");
+    await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
-  function exportTwoSourceReport() {
+  async function exportTwoSourceReport() {
     if (!state.analyzed || !state.results.length) {
       $("#import-status").textContent = "Conclua a conferência dos relatórios Datasys e Thales antes de exportar.";
       return;
@@ -1397,7 +1430,7 @@
     addSheet("Registros exclusivos Datasys", headers, exclusiveDatasys.map(rowData));
     addSheet("Registros exclusivos Thales", headers, exclusiveThalles.map(rowData));
     addSheet("Duplicidades", ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação", "Status original", "Observação"], duplicates);
-    XLSX.writeFile(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
+    await saveWorkbook(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
   }
   $("#export-two-source")?.addEventListener("click", exportTwoSourceReport);
   $("#export-full")?.addEventListener("click",()=>exportExcel("full"));
@@ -1551,14 +1584,25 @@
     try {
       const chunks = [];
       for (let i = 0; i < gsms.length; i += 25) chunks.push(gsms.slice(i, i + 25));
+      const pendingQuerySales = sales.filter(sale => gsms.includes(sale.gsm));
+      let processedOffset = Math.max(0, state.results.length - pendingQuerySales.length);
       for (let i = 0; i < chunks.length; i++) {
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + Math.min((i + 1) * 25, gsms.length) + " de " + gsms.length + " GSMs enviados.";
         const chunkSales = sales.filter(sale => chunks[i].includes(sale.gsm));
-        const processedOffset = state.results.filter(isTerminalAuditResult).length;
         const response = await bothRequest("/api/cbcf/batch-fidelities", {
           method: "POST",
           body: JSON.stringify({ gsms: chunks[i], sales: chunkSales, totalSales: state.results.length, processedOffset })
         });
+        const attemptedGsms = new Set();
+        (Array.isArray(response.results) ? response.results : []).forEach(item => {
+          if (Number(item.errorCode) === 401) return;
+          const indexes = Array.isArray(item.sourceIndexes) && item.sourceIndexes.length ? item.sourceIndexes : [item.item];
+          indexes.forEach(index => {
+            const gsm = chunks[i][Number(index) - 1];
+            if (gsm) attemptedGsms.add(gsm);
+          });
+        });
+        processedOffset += chunkSales.filter(sale => attemptedGsms.has(sale.gsm)).length;
         const part = response.summary || {};
         ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));
         (Array.isArray(response.results) ? response.results : []).forEach(item => {

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import os
+import re
 import socket
 import sys
 import threading
@@ -24,6 +27,46 @@ def show_error(message: str) -> None:
 def resource_path(relative: str) -> Path:
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     return root / relative
+
+
+class DesktopApi:
+    """Expose the native Windows Save As dialog to the packaged WebView2 UI."""
+
+    def __init__(self) -> None:
+        self.window = None
+
+    def save_file(self, filename: str, base64_content: str) -> dict[str, object]:
+        if not isinstance(base64_content, str) or len(base64_content) > 140_000_000:
+            raise ValueError("Conteúdo do relatório inválido ou muito grande.")
+        safe_name = Path(str(filename or "relatorio.xlsx")).name
+        safe_name = re.sub(r"[^A-Za-z0-9_.() -]", "_", safe_name).strip(" .") or "relatorio.xlsx"
+        if not safe_name.lower().endswith(".xlsx"):
+            safe_name += ".xlsx"
+        try:
+            content = base64.b64decode(base64_content, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("Não foi possível decodificar o relatório Excel.") from exc
+        if not content or len(content) > 100 * 1024 * 1024:
+            raise ValueError("O relatório está vazio ou excede o limite de 100 MB.")
+
+        window = self.window or webview.active_window()
+        if window is None:
+            return {"saved": False, "cancelled": True}
+        selected = window.create_file_dialog(
+            webview.SAVE_DIALOG,
+            save_filename=safe_name,
+            file_types=("Planilhas Excel (*.xlsx)",),
+        )
+        if isinstance(selected, (tuple, list)):
+            selected = selected[0] if selected else None
+        if not selected:
+            return {"saved": False, "cancelled": True}
+        target = Path(str(selected)).expanduser()
+        if target.suffix.lower() != ".xlsx":
+            target = target.with_suffix(".xlsx")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        return {"saved": True, "name": target.name, "path": str(target)}
 
 
 def main() -> int:
@@ -77,14 +120,17 @@ def main() -> int:
         return 1
 
     try:
-        webview.create_window(
+        desktop_api = DesktopApi()
+        app_window = webview.create_window(
             "Auditoria de Vendas TIM · Telecel",
             "http://127.0.0.1:8000/index.html",
             width=1440,
             height=950,
             min_size=(1024, 680),
             text_select=True,
+            js_api=desktop_api,
         )
+        desktop_api.window = app_window
         webview.start(debug=False)
     except Exception as exc:
         show_error("Não foi possível abrir a janela do Both. Verifique se o WebView2 está instalado.\n\n" + str(exc))

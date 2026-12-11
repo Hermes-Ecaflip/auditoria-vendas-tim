@@ -111,5 +111,45 @@
     });
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, parseDateOnly };
+
+  function isChipSwapOperation(row) {
+    const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
+    return operation.includes("trocadechip") || operation.includes("trcchip");
+  }
+
+  function isQualifyingPlanDeviceOrAccessory(row) {
+    const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
+    const plan = normalizeHeader(row?.planKey || row?.plan || "");
+    const hasPlan = Boolean(plan && !["0", "nao", "naoaplicavel", "naoinformado", "naoinformada", "-"].includes(plan));
+    const raw = row?.raw || {};
+    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
+    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
+    const isDevice = stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey);
+    const isAccessory = stock.includes("acessorio") || productType === "ac" || Boolean(row?.accessorySerialKey || row?.accessorySerial);
+    const isPlanMigration = hasPlan && /(migracao|trocadeplano|mudancadeplano|trcplano|upgrade)/.test(operation);
+    return isPlanMigration || isDevice || isAccessory;
+  }
+
+  function filterStandaloneChipSwaps(datasysRows, thallesRows) {
+    const datasys = Array.isArray(datasysRows) ? datasysRows : [];
+    const thalles = Array.isArray(thallesRows) ? thallesRows : [];
+    const allRows = [...datasys, ...thalles];
+    const qualifiedTransactions = new Set(allRows
+      .filter(isQualifyingPlanDeviceOrAccessory)
+      .map(row => String(row?.transactionKey || "").trim())
+      .filter(Boolean));
+    const shouldIgnore = row => isChipSwapOperation(row) &&
+      (!String(row?.transactionKey || "").trim() || !qualifiedTransactions.has(String(row.transactionKey).trim()));
+    const ignoredDatasys = datasys.filter(shouldIgnore);
+    const ignoredThalles = thalles.filter(shouldIgnore);
+    return {
+      datasys: datasys.filter(row => !shouldIgnore(row)),
+      thalles: thalles.filter(row => !shouldIgnore(row)),
+      ignoredDatasys,
+      ignoredThalles,
+      ignoredCount: ignoredDatasys.length + ignoredThalles.length
+    };
+  }
+
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, parseDateOnly };
 });

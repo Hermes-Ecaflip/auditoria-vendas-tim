@@ -1,5 +1,5 @@
 #define AppName "Auditoria de Vendas TIM - Telecel"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.2"
 #define AppPublisher "Grupo Telecel"
 #define AppExeName "TelecelBoth.exe"
 
@@ -9,6 +9,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Programs\Telecel Both
+DisableDirPage=no
 DefaultGroupName=Telecel Both
 PrivilegesRequired=lowest
 OutputDir=..\dist\installer
