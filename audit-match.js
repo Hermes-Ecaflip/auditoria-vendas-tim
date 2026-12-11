@@ -119,9 +119,9 @@
 
   function isQualifyingPlanDeviceOrAccessory(row) {
     const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
+    const raw = row?.raw || {};
     const plan = normalizeHeader(row?.planKey || row?.plan || raw["Nome do Plano"] || raw["Plano Habilitação"] || raw["Plano Habilita"] || raw["Plano Antigo"] || "");
     const hasPlan = Boolean(plan && !["0", "nao", "naoaplicavel", "naoinformado", "naoinformada", "-"].includes(plan));
-    const raw = row?.raw || {};
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
     const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
     const isDevice = stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey);
