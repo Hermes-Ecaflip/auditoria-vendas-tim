@@ -126,7 +126,7 @@
     const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
     const isDevice = stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey);
     const isAccessory = stock.includes("acessorio") || productType === "ac" || Boolean(row?.accessorySerialKey || row?.accessorySerial);
-    const isPlanMigration = hasPlan && /(migracao|trocadeplano|mudancadeplano|trcplano|upgrade)/.test(operation);
+    const isPlanMigration = hasPlan && /(migr|trocadeplano|mudancadeplano|trcplano|upgrade)/.test(operation);
     return isPlanMigration || isDevice || isAccessory;
   }
 
