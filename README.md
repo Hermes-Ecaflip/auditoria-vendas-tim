@@ -4,6 +4,12 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
+### Baixar e instalar (Windows)
+
+**[⬇️ BAIXAR E INSTALAR O TELECEL BOTH — TelecelBothSetup.exe](https://github.com/Hermes-Ecaflip/auditoria-vendas-tim/releases/latest/download/TelecelBothSetup.exe)**
+
+Clique no link para baixar o instalador mais recente. Quando o download terminar, abra `TelecelBothSetup.exe` e siga as etapas do assistente. O navegador/Windows não permite que um link execute um `.exe` automaticamente; é necessário confirmar a abertura do arquivo. Como este repositório é privado, o usuário precisa estar autenticado no GitHub e ter acesso ao repositório. O link ficará disponível assim que a primeira GitHub Release for publicada.
+
 O instalador está em `dist/installer/TelecelBothSetup.exe` após o build. Ele instala o Both sem exigir terminal no uso normal. Ao iniciar, o Both abre a interface e inicia o agente local automaticamente. `INICIAR_BOTH.bat` também pode abrir o executável gerado em `dist/TelecelBoth/TelecelBoth.exe`. No primeiro uso, o próprio operador autentica no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil não é enviado à API central nem deve ser copiado entre usuários.
 
 Para compilar em uma máquina Windows com Python 3.12 e Inno Setup 6:
