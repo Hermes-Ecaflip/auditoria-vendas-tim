@@ -778,14 +778,10 @@
       const transactionMatched = Boolean(matched || (isGroup && transactionCandidates.length > 0));
       const validationErrors = [];
       const duplicateConflict = otherRows.some(row => row.duplicateConflict);
-      const documentationTypes = [...new Set(groupDatasys
-        .map(item => window.TelecelAuditMatch.requiredThallesDocumentType(item))
-        .filter(Boolean))];
-      const datasysContractNumbers = [...new Set(groupDatasys.map(item => digits(item.contract)).filter(Boolean))];
-      const thallesContractNumbers = new Set(thalles.map(item => digits(item.contract)).filter(Boolean));
-      const expectedContractNumber = datasysContractNumbers.length === 1 ? datasysContractNumbers[0] : "";
-      const documentationMissing = documentationTypes.length > 0 &&
-        Boolean(expectedContractNumber) && !thallesContractNumbers.has(expectedContractNumber);
+      const documentationCheck = window.TelecelAuditMatch.evaluateThallesDocumentation(groupDatasys, thalles);
+      const documentationTypes = documentationCheck.types;
+      const expectedContractNumber = documentationCheck.contract;
+      const documentationMissing = documentationCheck.missing;
       if (documentationMissing) {
         validationErrors.push("Documentação não enviada — " + documentationTypes.join(", ") +
           ": contrato " + expectedContractNumber + " não localizado no relatório Thalles.");
