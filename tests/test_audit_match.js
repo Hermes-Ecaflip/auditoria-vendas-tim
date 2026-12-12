@@ -66,9 +66,18 @@ const handset = { transactionKey: "9003", operation: "venda_aparelho", serialTyp
 const chipWithHandset = filterStandaloneChipSwaps([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
 assert.equal(chipWithHandset.datasys.length, 1);
 
-const accessory = { transactionKey: "9004", operation: "venda_acessorio", accessorySerialKey: "cabo123" };
+const accessory = { transactionKey: "9004", operation: "venda_acessorio", raw: { "Cod Produto": "4017240", "Tipo Produto": "AC" } };
 const chipWithAccessory = filterStandaloneChipSwaps([], [{ transactionKey: "9004", operation: "trc_chip" }, accessory]);
 assert.equal(chipWithAccessory.thalles.length, 2);
+
+const thirdPartyAccessory = { transactionKey: "9010", operation: "venda_acessorio", raw: { "Cod Produto": "9999999", "Tipo Produto": "AC", "Grupo Estoque": "Acessório" } };
+const chipWithThirdPartyAccessory = filterStandaloneChipSwaps(
+  [{ transactionKey: "9010", operation: "trc_chip" }],
+  [thirdPartyAccessory]
+);
+assert.equal(chipWithThirdPartyAccessory.thalles.length, 0,
+  "A third-party accessory must not qualify a standalone chip swap as an eligible sale.");
+assert.equal(chipWithThirdPartyAccessory.ignoredCount, 2);
 
 const unrelatedMigration = filterStandaloneChipSwaps(
   [{ transactionKey: "9005", operation: "trc_chip" }],
