@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -154,5 +154,61 @@ const released = describeAuditResult({
 });
 assert.match(released.reason, /Liberado/);
 assert.match(released.action, /Nenhuma ação pendente/);
+
+
+assert.equal(isNamedStore("Não identificada"), false);
+assert.equal(isNamedStore("Não identificado"), false);
+
+const thallesHeaders = [
+  "MSISDN", "CPF", "ID do pacote", "Operação", "Tipo de cliente",
+  "Nome do Plano", "Código da Loja", "Usuário criador do pacote"
+];
+assert.equal(resolveSemanticHeader(thallesHeaders, "customer"), null,
+  "Tipo de cliente must not be mistaken for the customer's name.");
+assert.equal(resolveSemanticHeader(thallesHeaders, "plan"), "Nome do Plano",
+  "Nome do Plano must be preferred over ID do pacote.");
+assert.equal(resolveSemanticHeader(thallesHeaders, "seller"), null,
+  "Usuário criador do pacote must not be mistaken for the seller.");
+assert.equal(resolveSemanticHeader(["Nome Cliente", "Nome Vendedor", "Plano Habilitação"], "customer"), "Nome Cliente");
+assert.equal(resolveSemanticHeader(["Nome Cliente", "Nome Vendedor", "Plano Habilitação"], "seller"), "Nome Vendedor");
+assert.equal(resolveSemanticHeader(["Nome Cliente", "Nome Vendedor", "Plano Habilitação"], "plan"), "Plano Habilitação");
+
+const datasysSameDay = [
+  { gsmKey: "61991570561", cpfCnpjKey: "07164274193", transactionKey: "", planKey: "timblackdependente", saleDateISO: "2026-12-08", store: "PLANALTINA" },
+  { gsmKey: "61991570561", cpfCnpjKey: "07164274193", transactionKey: "", planKey: "timblackdependente", saleDateISO: "2026-12-10", store: "PLANALTINA" }
+];
+const thallesSameDay = [{
+  gsmKey: "61991570561", cpfCnpjKey: "07164274193", transactionKey: "2026847389362",
+  planKey: "timblackdependente", saleDateISO: "2026-12-08", storeCode: "CS60_MGBSBI_RV3063_A007",
+  raw: { "Código da Loja": "CS60_MGBSBI_RV3063_A007" }
+}];
+const compositeMatches = buildFallbackMatches(datasysSameDay, thallesSameDay);
+assert.equal(compositeMatches.size, 1, "Unique GSM + CPF + target plan + date should consolidate.");
+assert.equal(compositeMatches.get(0).index, 0, "The matching Datasys sale should be selected by date.");
+assert.equal(compositeMatches.get(0).matchMethod, "gsm_cpf_plan_date");
+const inferredStores = inferThallesStoreNames(datasysSameDay, thallesSameDay, compositeMatches);
+assert.equal(inferredStores.get("CS60_MGBSBI_RV3063_A007"), "PLANALTINA");
+
+const safeNoPlanDate = buildFallbackMatches(
+  [{ gsmKey: "61992857170", cpfCnpjKey: "41811917100", transactionKey: "111" }],
+  [{ gsmKey: "61992857170", cpfCnpjKey: "41811917100", transactionKey: "222" }]
+);
+assert.equal(safeNoPlanDate.size, 0, "Conflicting transactions without corroborating plan/date must not merge.");
+
+const cpfDateMatch = buildFallbackMatches(
+  [{ gsmKey: "61999990000", cpfCnpjKey: "12345678901", planKey: "timblack", saleDateISO: "2026-12-10" }],
+  [{ gsmKey: "", cpfCnpjKey: "12345678901", planKey: "timblack", saleDateISO: "2026-12-10", transactionKey: "999" }]
+);
+assert.equal(cpfDateMatch.size, 1, "CPF/CNPJ + target plan + date may match when one side lacks GSM.");
+assert.equal(cpfDateMatch.get(0).matchMethod, "cpf_plan_date");
+
+const ambiguousComposite = buildFallbackMatches(
+  [
+    { gsmKey: "61999990000", cpfCnpjKey: "12345678901", planKey: "timblack", saleDateISO: "2026-12-10" },
+    { gsmKey: "61999990000", cpfCnpjKey: "12345678901", planKey: "timblack", saleDateISO: "2026-12-10" }
+  ],
+  [{ gsmKey: "61999990000", cpfCnpjKey: "12345678901", planKey: "timblack", saleDateISO: "2026-12-10" }]
+);
+assert.equal(ambiguousComposite.size, 0, "Ambiguous source rows must remain unmerged.");
 
 console.log("Audit matching and diagnostic tests passed.");

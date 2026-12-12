@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.0.6.**
+**Versão do instalador: 1.0.7.**
 
 **Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, as colunas Motivo / evidência e Ação recomendada explicam todas as pendências, mesmo sem divergência confirmada. As colunas de cliente e resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome; ativação, troca de plano e migração para planos faturados entram na auditoria e exigem CBCF. Planos Fit e Express entram como venda, mas não exigem contrato ou fidelização.
 
@@ -104,3 +104,6 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 - A API/PostgreSQL estão implementados e têm testes de autenticação, persistência, isolamento por loja, upload/download e trilha de eventos; implantação real e backup/restauração dependem do Docker/servidor da Telecel.
 - A coleta CBCF depende do que o portal autenticado torna visível e dos controles de segurança próprios. MFA e login são feitos pelo operador; a automação não tenta contorná-los.
 - Exportações e histórico local continuam disponíveis; a sincronização central é ativada apenas com login e loja selecionada.
+
+
+**Conciliação de fontes e progresso (1.0.7):** a leitura identifica os cabeçalhos exatos de Nome do Cliente, Nome do Plano e Nome do Vendedor, evitando confundir tipo de cliente, ID do pacote ou usuário criador com esses dados. O cruzamento alternativo exige combinações únicas de GSM, CPF/CNPJ, plano de destino e data; quando um GSM estiver ausente, pode usar CPF/CNPJ, plano e data sem conflito. Códigos de PDV do Thalles recebem nome de loja somente quando uma única loja Datasys é corroborada pelos cruzamentos. O painel separa registros analisados, liberados, reprovados e pendentes, sem tratar a fila CBCF como o total da auditoria.

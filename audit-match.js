@@ -5,33 +5,141 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  const semanticHeaderAliases = {
+    customer: ["nomecliente", "nomedocliente", "cliente", "assinante", "titular", "nome"],
+    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "oferta", "plano", "pacote"],
+    seller: ["nomevendedor", "nomedovendedor", "nomeconsultor", "nomedoconsultor", "consultor", "vendedor"]
+  };
+
+  function resolveSemanticHeader(headers, kind) {
+    const choices = semanticHeaderAliases[kind];
+    if (!Array.isArray(choices)) return null;
+    const normalized = headers.map(normalizeHeader);
+    for (const choice of choices) {
+      const index = normalized.findIndex(value => value === choice);
+      if (index >= 0) return headers[index];
+    }
+    return null;
+  }
+
   function buildFallbackMatches(datasys, thalles) {
-    const indexByIdentity = rows => {
+    const matches = new Map();
+    const usedThalles = new Set();
+    const indexRows = (rows, keyOf) => {
       const index = new Map();
       rows.forEach((row, rowIndex) => {
-        if (!row.gsmKey || !row.cpfCnpjKey) return;
-        const key = row.gsmKey + "|" + row.cpfCnpjKey;
+        const key = keyOf(row);
+        if (!key) return;
         if (!index.has(key)) index.set(key, []);
         index.get(key).push({ row, index: rowIndex });
       });
       return index;
     };
-    const datasysByIdentity = indexByIdentity(datasys);
-    const thallesByIdentity = indexByIdentity(thalles);
-    const matches = new Map();
-    for (const [key, datasysRows] of datasysByIdentity) {
-      const thallesRows = thallesByIdentity.get(key) || [];
-      if (datasysRows.length !== 1 || thallesRows.length !== 1) continue;
-      const datasysRow = datasysRows[0], thallesRow = thallesRows[0];
-      const leftTransaction = datasysRow.row.transactionKey || "";
-      const rightTransaction = thallesRow.row.transactionKey || "";
-      if (leftTransaction && rightTransaction && leftTransaction !== rightTransaction) continue;
-      if (leftTransaction && leftTransaction === rightTransaction) continue;
-      matches.set(datasysRow.index, thallesRow);
-    }
+    const rawValue = (row, names) => {
+      const raw = row?.raw || {};
+      const wanted = new Set(names.map(normalizeHeader));
+      const header = Object.keys(raw).find(name => wanted.has(normalizeHeader(name)));
+      return header ? String(raw[header] ?? "").trim() : "";
+    };
+    const gsmOf = row => String(row?.gsmKey || row?.gsm || "").replace(/\\D/g, "");
+    const docOf = row => String(row?.cpfCnpjKey || row?.cpfCnpj || rawValue(row, ["CPF", "CNPJ", "CPF Cliente", "CNPJ Cliente"])).replace(/\\D/g, "");
+    const planOf = row => normalizeHeader(row?.planKey || row?.plan || rawValue(row, ["Nome do Plano", "Nome Plano", "Plano Habilitação", "Plano Contratado"]));
+    const dateOf = row => parseDateOnly(row?.saleDateISO || row?.saleDate || row?.date || rawValue(row, ["Data da Transação", "Data Pedido", "Data Venda"]));
+    const transactionOf = row => String(row?.transactionKey || row?.transactionId || rawValue(row, ["Protocolo", "Número Ordem Siebel"])).replace(/\\D/g, "");
+
+    const addTier = (keyOf, method, allowDifferentTransactions, requireMissingGsm = false) => {
+      const leftIndex = indexRows(datasys, keyOf);
+      const rightIndex = indexRows(thalles, keyOf);
+      for (const [key, leftRows] of leftIndex) {
+        const rightRows = rightIndex.get(key) || [];
+        if (leftRows.length !== 1 || rightRows.length !== 1) continue;
+        const left = leftRows[0], right = rightRows[0];
+        if (matches.has(left.index) || usedThalles.has(right.index)) continue;
+        const leftGsm = gsmOf(left.row), rightGsm = gsmOf(right.row);
+        const leftDoc = docOf(left.row), rightDoc = docOf(right.row);
+        const leftPlan = planOf(left.row), rightPlan = planOf(right.row);
+        const leftDate = dateOf(left.row), rightDate = dateOf(right.row);
+        if (leftGsm && rightGsm && leftGsm !== rightGsm) continue;
+        if (leftDoc && rightDoc && leftDoc !== rightDoc) continue;
+        if (leftPlan && rightPlan && leftPlan !== rightPlan) continue;
+        if (leftDate && rightDate && leftDate !== rightDate) continue;
+        if (requireMissingGsm && leftGsm && rightGsm) continue;
+        const leftTransaction = transactionOf(left.row);
+        const rightTransaction = transactionOf(right.row);
+        if (leftTransaction && rightTransaction && leftTransaction === rightTransaction) continue;
+        const transactionConflict = Boolean(leftTransaction && rightTransaction && leftTransaction !== rightTransaction);
+        if (transactionConflict && !allowDifferentTransactions) continue;
+        matches.set(left.index, {
+          row: right.row, index: right.index, matchMethod: method, transactionConflict
+        });
+        usedThalles.add(right.index);
+      }
+    };
+
+    // Prioridade: GSM + CPF/CNPJ + plano de destino + data, todos únicos.
+    // Essa combinação pode conciliar IDs transacionais divergentes sem usar GSM isoladamente.
+    addTier(row => {
+      const gsm = gsmOf(row), doc = docOf(row), plan = planOf(row), date = dateOf(row);
+      return gsm && doc && plan && date ? [gsm, doc, plan, date].join("|") : "";
+    }, "gsm_cpf_plan_date", true);
+
+    // Se uma fonte não tiver GSM, permite CPF/CNPJ + plano + data únicos,
+    // desde que qualquer GSM disponível não entre em conflito.
+    addTier(row => {
+      const doc = docOf(row), plan = planOf(row), date = dateOf(row);
+      return doc && plan && date ? [doc, plan, date].join("|") : "";
+    }, "cpf_plan_date", true, true);
+
+    // Último recurso: GSM + CPF/CNPJ únicos, sem conflito conhecido de plano/data/ID.
+    addTier(row => {
+      const gsm = gsmOf(row), doc = docOf(row);
+      return gsm && doc ? [gsm, doc].join("|") : "";
+    }, "customer_gsm_unique", false);
     return matches;
   }
 
+  function inferThallesStoreNames(datasys, thalles, fallbackMatches = new Map()) {
+    const byTransaction = new Map();
+    const datasysCounts = new Map();
+    thalles.forEach(row => {
+      const key = String(row?.transactionKey || "").trim();
+      if (!key) return;
+      if (!byTransaction.has(key)) byTransaction.set(key, []);
+      byTransaction.get(key).push(row);
+    });
+    datasys.forEach(row => {
+      const key = String(row?.transactionKey || "").trim();
+      if (key) datasysCounts.set(key, (datasysCounts.get(key) || 0) + 1);
+    });
+    const namesByCode = new Map();
+    const addPair = (dsRow, thRow) => {
+      const storeName = String(dsRow?.store || "").trim();
+      if (!isNamedStore(storeName)) return;
+      const raw = thRow?.raw || {};
+      const header = Object.keys(raw).find(name =>
+        ["codigodaloja", "iddaloja", "codigopdv", "idpdv"].includes(normalizeHeader(name))
+      );
+      const code = String(thRow?.storeCode || (header ? raw[header] : "") || "").trim();
+      if (!code) return;
+      if (!namesByCode.has(code)) namesByCode.set(code, new Set());
+      namesByCode.get(code).add(storeName);
+    };
+    datasys.forEach(row => {
+      const transaction = String(row?.transactionKey || "").trim();
+      if (!transaction || datasysCounts.get(transaction) !== 1) return;
+      const candidates = byTransaction.get(transaction) || [];
+      if (candidates.length === 1) addPair(row, candidates[0]);
+    });
+    fallbackMatches.forEach((match, datasysIndex) => {
+      const dsRow = datasys[Number(datasysIndex)];
+      if (dsRow && match?.row) addPair(dsRow, match.row);
+    });
+    const resolved = new Map();
+    namesByCode.forEach((names, code) => {
+      if (names.size === 1) resolved.set(code, [...names][0]);
+    });
+    return resolved;
+  }
   function normalizeHeader(value) {
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   }
@@ -326,10 +434,11 @@
 
   function isNamedStore(value) {
     const store = String(value ?? "").trim();
-    if (!store || /^(nao identificad[oa]|n\/a|sem loja|-)$/i.test(store)) return false;
+    const normalized = normalizeHeader(store);
+    if (!store || ["naoidentificada", "naoidentificado", "n/a", "semloja", "-"].includes(normalized)) return false;
     // Códigos operacionais como CS60_MGBSBI_RV3063_A007 e RN90_... não são nomes de loja.
-    return !/^[A-Z]{2}\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
+    return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, resolveSemanticHeader };
 });

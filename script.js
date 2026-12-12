@@ -243,15 +243,30 @@
         && !["completed", "no_contract_found"].includes(state.cbcfByGsm[gsm]?.status);
     });
   }
-  function finalAuditStatus(pending) {
-    if (!pending) return "complete";
-    return hasResumableAuditRows() ? "paused" : "review";
+  function auditProgressCounts() {
+    const pending = state.results.filter(row => categoryOf(row) === "pending").length;
+    const rejected = state.results.filter(row => categoryOf(row) === "error").length;
+    const released = state.results.filter(row => categoryOf(row) === "released").length;
+    const cbcfPending = state.results.filter(row => row.cbcfRequired &&
+      !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
+    return { total: state.results.length, pending, rejected, released, cbcfPending };
   }
-  function finalAuditStage(pending) {
-    if (!pending) return "Auditoria concluída. Todas as vendas elegíveis receberam um resultado.";
-    return hasResumableAuditRows()
-      ? "Consultas interrompidas. " + pending + " vendas seguem pendentes; retome para tentar novamente."
-      : "Consultas do CBCF concluídas. " + pending + " vendas seguem pendentes para revisão.";
+  function finalAuditStatus(pendingReview) {
+    if (hasResumableAuditRows()) return "paused";
+    return pendingReview ? "review" : "complete";
+  }
+  function finalAuditStage(pendingReview, pendingCbcf = 0) {
+    if (hasResumableAuditRows()) {
+      return "Arquivos conciliados. " + pendingReview +
+        " registro(s) continuam pendentes para revisão; " + pendingCbcf +
+        " consulta(s) CBCF podem ser retomadas.";
+    }
+    if (pendingReview) {
+      return "Conciliação e consultas encerradas. " + pendingReview +
+        " registro(s) continuam pendentes para revisão manual; " + pendingCbcf +
+        " venda(s) ainda não têm vigência CBCF confirmada.";
+    }
+    return "Conciliação e validações concluídas. Não há registros pendentes.";
   }
   function reconcileCachedCbcf() {
     const gsmCounts = new Map();
@@ -332,15 +347,14 @@
       $("#import-status").textContent = (record ? "Auditoria local restaurada" : "Auditoria central restaurada") +
         (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico.";
       $("#audit-progress").hidden = false;
-      const total = state.results.length;
-      const done = ["complete", "review"].includes(state.auditStatus) ? total : state.results.filter(isTerminalAuditResult).length;
-      $("#audit-percent").textContent = (total ? Math.round(done / total * 100) : 0) + "%" + (state.auditStatus === "complete" ? " concluído" : " com resultado");
-      $("#audit-progress-bar").style.width = (total ? Math.round(done / total * 100) : 0) + "%";
-      $("#progress-processed").textContent = done + " / " + total + " vendas processadas";
-      $("#progress-pending").textContent = Math.max(0, total - done) + " aguardando conclusão ou revisão";
-      $("#progress-errors").textContent = Object.values(state.cbcfByGsm).filter(v => v.status === "error" || v.status === "partial").length + " com erro";
-      const unresolved = state.results.filter(row => row.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
-      $("#progress-stage").textContent = state.auditStatus === "complete" ? "Auditoria concluída." : state.auditStatus === "review" ? finalAuditStage(unresolved) : "Auditoria interrompida. Retome para consultar os GSMs pendentes.";
+      const counts = auditProgressCounts();
+      const total = counts.total;
+      $("#audit-percent").textContent = total ? "100% dos registros analisados" : "0%";
+      $("#audit-progress-bar").style.width = total ? "100%" : "0%";
+      $("#progress-processed").textContent = total + " / " + total + " registros analisados";
+      $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
+      $("#progress-errors").textContent = counts.rejected + " reprovados";
+      $("#progress-stage").textContent = finalAuditStage(counts.pending, counts.cbcfPending);
       updateDashboard(); await persistAudit(); await refreshAuditHistory();
     } catch (error) { console.warn("Não foi possível restaurar a auditoria local.", error); }
   }
@@ -351,10 +365,10 @@
     portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
     imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie"],
-    plan: ["nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
-    seller: ["vendedor", "consultor", "nomedovendedor", "nomedoconsultor", "usuario", "operador"],
+    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
+    seller: ["nomevendedor", "nomedovendedor", "vendedor", "consultor", "nomeconsultor", "nomedoconsultor"],
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
-    customer: ["cliente", "nomecliente", "assinante", "nome", "titular"],
+    customer: ["nomecliente", "nomedocliente", "cliente", "assinante", "nome", "titular"],
     cpfCnpj: ["cpfcnpj", "cpfcliente", "cnpjcliente", "documentodocliente", "numerodocumento", "documento", "cpf", "cnpj"],
     operation: ["operacao", "tipooperacao", "tipodevenda"],
     modality: ["modalidadedevenda", "descricaocomercial", "descricao"],
@@ -487,7 +501,13 @@
   };
   const findColumn = (headers, kind) => {
     const normalized = headers.map(header => normalize(header));
-    const choices = aliases[kind];
+    const strictHeader = window.TelecelAuditMatch.resolveSemanticHeader(headers, kind);
+    if (strictHeader) return strictHeader;
+    // Não usar aproximação parcial para dados semânticos.
+    // "Tipo de cliente" não é nome, "ID do pacote" não é plano,
+    // e "Usuário criador do pacote" não é nome do vendedor.
+    if (["customer", "plan", "seller"].includes(kind)) return null;
+    const choices = aliases[kind] || [];
     for (const choice of choices) {
       const exact = normalized.findIndex(value => value === choice);
       if (exact >= 0) return headers[exact];
@@ -511,6 +531,7 @@
     const columns = {};
     Object.keys(aliases).forEach(key => columns[key] = findColumn(headers, key));
     if (columns.store && /^(codigo|id).*loja/.test(normalize(columns.store))) columns.store = null;
+    const storeCodeHeader = source === "Thalles" ? headers.find(header => ["codigodaloja", "iddaloja", "codigopdv", "idpdv"].includes(normalize(header))) : null;
     if (!columns.gsm) columns.gsm = columns.phone;
     const documentColumns = window.TelecelAuditMatch.customerDocumentColumns(headers);
     const parsed = rows.slice(headerIndex + 1).map((values, sourceIndex) => {
@@ -518,6 +539,7 @@
       headers.forEach((header, index) => raw[header] = values[index] ?? "");
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
+      item.storeCode = storeCodeHeader ? clean(raw[storeCodeHeader]) : "";
       if (!item.imei && item.iccid) item.imei = item.iccid;
       item.sheetRow = headerIndex + sourceIndex + 2;
       item.sourceRow = sourceOffset + item.sheetRow;
@@ -634,6 +656,15 @@
     const fallbackMatches = window.TelecelAuditMatch
       ? window.TelecelAuditMatch.buildFallbackMatches(datasys, thalles)
       : new Map();
+    const inferredStoreNames = window.TelecelAuditMatch
+      ? window.TelecelAuditMatch.inferThallesStoreNames(datasys, thalles, fallbackMatches)
+      : new Map();
+    // O código do PDV só é convertido em nome quando os pares confiáveis
+    // apontam para uma única filial Datasys.
+    thalles.forEach(row => {
+      const inferred = inferredStoreNames.get(String(row.storeCode || "").trim());
+      if (inferred && !window.TelecelAuditMatch.isNamedStore(row.store)) row.store = inferred;
+    });
 
     const usedThalles = new Set();
     const processedGroups = new Set();
@@ -660,8 +691,14 @@
         const fallback = fallbackMatches.get(index);
         if (!usedThalles.has(fallback.index)) {
           matched = fallback;
-          mergeMethod = "customer_gsm_unique";
-          matchType = "CPF/CNPJ + GSM únicos — vínculo alternativo confirmado; validar dados e operação";
+          mergeMethod = fallback.matchMethod || "customer_gsm_unique";
+          const methodLabels = {
+            gsm_cpf_plan_date: "GSM + CPF/CNPJ + plano de destino + data únicos — venda consolidada",
+            cpf_plan_date: "CPF/CNPJ + plano de destino + data únicos; GSM ausente em uma fonte — venda consolidada",
+            customer_gsm_unique: "CPF/CNPJ + GSM únicos — vínculo alternativo confirmado"
+          };
+          matchType = methodLabels[mergeMethod] || "Vínculo alternativo confirmado";
+          if (fallback.transactionConflict) matchType += "; IDs transacionais diferentes, corroborados pela combinação única de cliente, GSM, plano e data";
         } else {
           matchType = "CPF/CNPJ + GSM coincidem, mas o registro Thalles já foi associado — revisão pendente";
         }
@@ -1508,16 +1545,26 @@
     }
     bothAuthenticated = authenticated;
     const progress = data && data.progress;
-    if (progress && state.results.length && Number(progress.total || 0) === state.results.length) {
-      const box=$("#audit-progress"), done=Number(progress.processed||0), total=Number(progress.total||0), pct=total?Math.round(done/total*100):0;
-      if(box) box.hidden=false;
-      if($("#audit-percent")) $("#audit-percent").textContent=pct+"%"+(progress.running?" concluído":" com resultado");
-      if($("#audit-progress-bar")) $("#audit-progress-bar").style.width=pct+"%";
-      if($("#progress-processed")) $("#progress-processed").textContent=done+" / "+total+" vendas processadas";
-      if($("#progress-pending")) $("#progress-pending").textContent=Number(progress.pending||0)+" aguardando conclusão ou revisão";
-      if($("#progress-errors")) $("#progress-errors").textContent=Number(progress.errors||0)+" com erro";
-      if($("#progress-stage")) $("#progress-stage").textContent=progress.stage||"Aguardando início.";
-      if($("#bot-activity")) $("#bot-activity").textContent=progress.running?"BOT EM ATIVIDADE":(Number(progress.pending||0)>0?"BOT CONCLUÍDO · REVISÃO PENDENTE":(authenticated?"BOT AUTENTICADO":"BOT AGUARDANDO"));
+    if (progress && state.results.length) {
+      const counts = auditProgressCounts();
+      const total = counts.total;
+      const backendTotal = Number(progress.total || 0);
+      const done = backendTotal === total
+        ? Math.min(total, Math.max(0, Number(progress.processed || 0)))
+        : (progress.running ? Math.min(total, Math.max(0, Number(progress.processed || 0))) : total);
+      const pct = total ? Math.round(done / total * 100) : 0;
+      if ($("#audit-progress")) $("#audit-progress").hidden = false;
+      if ($("#audit-percent")) $("#audit-percent").textContent = pct >= 100 ? "100% dos registros analisados" : pct + "% analisados";
+      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = pct + "%";
+      if ($("#progress-processed")) $("#progress-processed").textContent = done + " / " + total + " registros analisados";
+      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
+      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
+      if ($("#progress-stage")) $("#progress-stage").textContent = progress.running
+        ? (progress.stage || "Consultas CBCF em andamento.")
+        : finalAuditStage(counts.pending, counts.cbcfPending);
+      if ($("#bot-activity")) $("#bot-activity").textContent = progress.running
+        ? "BOT EM ATIVIDADE"
+        : (counts.pending > 0 ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO");
     }
     if (bothInspectButton) bothInspectButton.disabled = !running;
     if (bothFidelityInspectButton) bothFidelityInspectButton.disabled = !authenticated;
@@ -1602,22 +1649,22 @@
     const completedGsms = new Set(Object.entries(state.cbcfByGsm).filter(([,value]) => ["completed","no_contract_found"].includes(value.status)).map(([gsm]) => gsm));
     const gsms = [...new Set(sales.map(sale => sale.gsm))].filter(gsm => !completedGsms.has(gsm));
     if (!gsms.length) {
-      const unresolved = state.results.filter(row => row.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
+      const counts = auditProgressCounts();
       const message = sales.length
-        ? "Consultas CBCF elegíveis encerradas. " + unresolved + " venda(s) continuam pendentes para revisão."
-        : "Etapa automática concluída: nenhuma venda atende aos critérios de consulta CBCF. " + unresolved + " venda(s) ficam para revisão manual.";
+        ? "Consultas CBCF elegíveis encerradas. " + counts.cbcfPending + " venda(s) ainda não têm vigência confirmada; " + counts.pending + " registro(s) permanecem pendentes no total."
+        : "Nenhuma venda atende aos critérios de consulta CBCF. " + counts.pending + " registro(s) permanecem pendentes para revisão manual.";
       if (bothBatchResult) bothBatchResult.textContent = message;
       if ($("#import-status")) $("#import-status").textContent = message;
-      state.auditStatus = finalAuditStatus(unresolved); await persistAudit(); updateResumeButton();
-      const total = state.results.length;
+      state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
+      const total = counts.total;
       if ($("#audit-progress")) $("#audit-progress").hidden = false;
-      if ($("#audit-percent")) $("#audit-percent").textContent = "100% com resultado";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = "100%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = total + " / " + total + " vendas processadas";
-      if ($("#progress-pending")) $("#progress-pending").textContent = unresolved + " aguardando revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = state.results.filter(row => categoryOf(row) === "error").length + " com erro";
-      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(unresolved);
-      if ($("#bot-activity")) $("#bot-activity").textContent = unresolved ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO";
+      if ($("#audit-percent")) $("#audit-percent").textContent = total ? "100% dos registros analisados" : "0%";
+      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = total ? "100%" : "0%";
+      if ($("#progress-processed")) $("#progress-processed").textContent = total + " / " + total + " registros analisados";
+      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
+      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
+      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(counts.pending, counts.cbcfPending);
+      if ($("#bot-activity")) $("#bot-activity").textContent = counts.pending ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO";
       return;
     }
     if (!bothAuthenticated) throw new Error("Autenticação CBCF pendente.");
@@ -1725,14 +1772,20 @@
       const pendingSaleChecks = state.results.filter(row =>
         row.cbcfRequired && (!row.cbcfSaleCheck || !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck.status))
       ).length;
-      if (bothBatchResult) bothBatchResult.textContent = "Consultas CBCF encerradas: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado por data: " + activeAtSale + " com fidelização ativa · " + noActiveAtSale + " sem vigência listada · " + pendingSaleChecks + " pendentes ou inconclusivas. Nenhuma venda é liberada automaticamente.";
-      $("#import-status").textContent = pendingSaleChecks
-        ? "Consultas CBCF encerradas, mas a auditoria ficou parcial: " + pendingSaleChecks + " vendas ainda exigem revisão ou nova tentativa."
-        : "Auditoria concluída. CBCF consultado para " + totals.requested + " GSMs únicos; " + totals.errors + " falha(s) técnica(s).";
+      const counts = auditProgressCounts();
+      if (bothBatchResult) bothBatchResult.textContent = "Consultas CBCF encerradas: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado por data: " + activeAtSale + " com fidelização ativa · " + noActiveAtSale + " sem vigência listada · " + pendingSaleChecks + " pendentes ou inconclusivas. No total, " + counts.pending + " registros continuam pendentes para revisão. Nenhuma venda é liberada automaticamente.";
+      $("#import-status").textContent = counts.pending
+        ? "Consultas CBCF encerradas; " + counts.pending + " registros continuam pendentes para revisão."
+        : "Análise concluída. CBCF consultado para " + totals.requested + " GSMs únicos; " + totals.errors + " falha(s) técnica(s).";
       updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
       updateDashboard();
-      state.auditStatus = finalAuditStatus(pendingSaleChecks); await persistAudit(); updateResumeButton();
-      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(pendingSaleChecks);
+      state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
+      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(counts.pending, pendingSaleChecks);
+      if ($("#audit-percent")) $("#audit-percent").textContent = counts.total ? "100% dos registros analisados" : "0%";
+      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = counts.total ? "100%" : "0%";
+      if ($("#progress-processed")) $("#progress-processed").textContent = counts.total + " / " + counts.total + " registros analisados";
+      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
+      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
     } catch (error) {
       state.auditStatus = "paused"; await persistAudit(); updateResumeButton();
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
