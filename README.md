@@ -4,9 +4,9 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.0.5.**
+**Versão do instalador: 1.0.6.**
 
-**Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, somente o nome do cliente e o resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome; ativação, troca de plano e migração para planos faturados entram na auditoria e exigem CBCF. Planos Fit e Express entram como venda, mas não exigem contrato ou fidelização.
+**Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, as colunas Motivo / evidência e Ação recomendada explicam todas as pendências, mesmo sem divergência confirmada. As colunas de cliente e resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome; ativação, troca de plano e migração para planos faturados entram na auditoria e exigem CBCF. Planos Fit e Express entram como venda, mas não exigem contrato ou fidelização.
 
 
 ### Baixar e instalar (Windows)
