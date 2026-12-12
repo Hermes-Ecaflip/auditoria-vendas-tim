@@ -225,6 +225,17 @@
     return operation.includes("trocadechip") || operation.includes("trcchip");
   }
 
+  function timAccessory(row) {
+    let catalog = typeof globalThis !== "undefined" ? globalThis.TelecelAuditProducts : null;
+    if (!catalog && typeof require === "function") {
+      try { catalog = require("./audit-products.js"); } catch (_) {}
+    }
+    return catalog && typeof catalog.findAccessory === "function" ? catalog.findAccessory(row) : null;
+  }
+  function isTimAccessorySale(row) {
+    return Boolean(timAccessory(row));
+  }
+
   function isQualifyingPlanDeviceOrAccessory(row) {
     const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
     const raw = row?.raw || {};
@@ -233,7 +244,7 @@
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
     const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
     const isDevice = stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey);
-    const isAccessory = stock.includes("acessorio") || productType === "ac" || Boolean(row?.accessorySerialKey || row?.accessorySerial);
+    const isAccessory = isTimAccessorySale(row);
     const isPlanMigration = hasPlan && /(migr|trocadeplano|mudancadeplano|trcplano|upgrade)/.test(operation);
     return isPlanMigration || isDevice || isAccessory;
   }
@@ -297,8 +308,7 @@
     const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
     return stock.includes("aparelho") || productType === "ap" ||
       row?.serialType === "imei" || Boolean(row?.imeiKey) ||
-      stock.includes("acessorio") || productType === "ac" ||
-      Boolean(row?.accessorySerialKey || row?.accessorySerial);
+      isTimAccessorySale(row);
   }
 
   function requiresCbcfForSale(row) {
@@ -316,7 +326,7 @@
       raw["Descrição do Produto"] || raw["Produto"] || raw["Descrição"] || ""].join(" "));
     if (stock.includes("fibra") || label.includes("fibra") || label.includes("ultrafibra")) return "Fibra";
     if (stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey)) return "Aparelho";
-    if (stock.includes("acessorio") || productType === "ac" || Boolean(row?.accessorySerialKey || row?.accessorySerial)) return "Acessório TIM";
+    if (isTimAccessorySale(row)) return "Acessório TIM";
     if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row)) return "Plano faturado";
     return "";
   }
@@ -377,10 +387,12 @@
       };
     }
 
-    if (checkStatus === "no_fidelity_on_sale_date" || item.cbcf === "no") {
+    const fidelityNotCreatedStatuses = new Set(["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]);
+    if (fidelityNotCreatedStatuses.has(checkStatus) || item.cbcf === "no") {
+      const detail = checkLabel || "Nenhuma fidelização foi localizada para o contrato da venda.";
       return {
-        reason: appendLineInfo("O CBCF não apresentou fidelização vigente na data da venda." + duplicateNote),
-        action: "Revisar o contrato e as datas de vigência no CBCF. Confirmar se a operação realmente deveria gerar fidelização antes de manter a reprovação."
+        reason: appendLineInfo("Erro de fidelidade — Fidelidade não criada. " + detail + duplicateNote),
+        action: "Solicitar à loja/área responsável a criação ou regularização da fidelização no CBCF. Conferir GSM e número de contrato exato e repetir a consulta após a correção."
       };
     }
 
@@ -479,5 +491,5 @@
     return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, parseDateOnly, resolveSemanticHeader };
 });
