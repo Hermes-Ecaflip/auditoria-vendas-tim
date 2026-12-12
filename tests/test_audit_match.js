@@ -131,6 +131,7 @@ assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: 
 assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: "TIM Black Express" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Fibra" }, operation: "Venda Fibra" }), "Fibra");
+assert.equal(requiredThallesDocumentType({ operation: "venda_servico", plan: "TIM Fibra 600M" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), "Aparelho");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC", "Cod Produto": "4017240" } }), "Acessório TIM");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
