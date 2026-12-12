@@ -132,7 +132,8 @@ assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: 
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Fibra" }, operation: "Venda Fibra" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), "Aparelho");
-assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC" } }), "Acessório TIM");
+assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC", "Cod Produto": "4017240" } }), "Acessório TIM");
+assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
 
 const missingPlanDoc = evaluateThallesDocumentation(
   [{ operation: "ativ_pos_fat", plan: "TIM Black", contract: "123456" }],
