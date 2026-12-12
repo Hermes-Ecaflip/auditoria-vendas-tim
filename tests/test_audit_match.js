@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
