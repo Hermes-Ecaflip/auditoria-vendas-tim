@@ -4,14 +4,16 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
-**Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, o nome do cliente e o resultado são destacados por situação: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras de auditoria desconsideram pré-pago puro e códigos de loja sem nome; migrações para planos faturados exigem CBCF, enquanto Fit/Express não exigem contrato ou fidelização.
+**Versão do instalador: 1.0.5.**
+
+**Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, somente o nome do cliente e o resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome; ativação, troca de plano e migração para planos faturados entram na auditoria e exigem CBCF. Planos Fit e Express entram como venda, mas não exigem contrato ou fidelização.
 
 
 ### Baixar e instalar (Windows)
 
 **[⬇️ BAIXAR E INSTALAR O TELECEL BOTH — TelecelBothSetup.exe](https://github.com/Hermes-Ecaflip/auditoria-vendas-tim/releases/latest/download/TelecelBothSetup.exe)**
 
-Clique no link para baixar o instalador mais recente. Quando o download terminar, abra `TelecelBothSetup.exe` e siga as etapas do assistente. O navegador/Windows não permite que um link execute um `.exe` automaticamente; é necessário confirmar a abertura do arquivo. Como este repositório é privado, o usuário precisa estar autenticado no GitHub e ter acesso ao repositório. O link ficará disponível assim que a primeira GitHub Release for publicada.
+Clique no link para baixar o instalador mais recente. Quando o download terminar, abra `TelecelBothSetup.exe` e siga as etapas do assistente. O navegador/Windows não permite que um link execute um `.exe` automaticamente; é necessário confirmar a abertura do arquivo. Como este repositório é privado, o usuário precisa estar autenticado no GitHub e ter acesso ao repositório. O link sempre aponta para a versão mais recente publicada.
 
 O instalador está em `dist/installer/TelecelBothSetup.exe` após o build. Ele instala o Both sem exigir terminal no uso normal. Ao iniciar, o Both abre a interface e inicia o agente local automaticamente. `INICIAR_BOTH.bat` também pode abrir o executável gerado em `dist/TelecelBoth/TelecelBoth.exe`. No primeiro uso, o próprio operador autentica no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil não é enviado à API central nem deve ser copiado entre usuários.
 
@@ -42,7 +44,7 @@ Sem login central, histórico e arquivos permanecem neste navegador e dispositiv
 - Para aparelho, o serial Datasys cruza com IMEI Thalles. Prefixo `8955` identifica ICCID e permanece separado de IMEI na exportação.
 - Para acessório, cruza serial com serial de acessório; seriais alfanuméricos são mantidos.
 - Linhas do mesmo protocolo podem ser itens da mesma venda e não são contadas como operações distintas.
-- Green e fidelização no CBCF são evidências separadas. Resultado inconclusivo continua pendente; o sistema não libera vendas no CBCF.
+- O status comercial do Thales é exibido como **Liberado**; liberação no Thales e fidelização no CBCF são evidências separadas. Resultado inconclusivo continua pendente.
 - Duplicatas Thales com identificadores divergentes são preservadas e impedem aprovação automática até revisão manual. As linhas de origem não são apagadas.
 - Troca isolada de chip e venda isolada de SIM pré-pago ficam fora do escopo. Só se examinam quando há vínculo comprovado com uma operação elegível.
 - Contratos e fidelizações atuais e encerradas são tratados separadamente. A aprovação não ocorre sem evidência do vínculo e período.
