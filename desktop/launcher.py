@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import os
 import re
 import socket
 import sys
 import threading
 import time
+from urllib.request import urlopen
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -86,8 +88,19 @@ def main() -> int:
     local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
     data_dir = local_app_data / "Telecel" / "Both"
     data_dir.mkdir(parents=True, exist_ok=True)
+    log_path = data_dir / "launcher.log"
+    logger = logging.getLogger("telecel-both")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(handler)
+    logger.info("Iniciando aplicativo Telecel Both.")
+
     profile_dir = data_dir / "cbcf-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
+    webview_profile_dir = data_dir / "webview-profile"
+    webview_profile_dir.mkdir(parents=True, exist_ok=True)
     os.environ["BOTH_PROFILE_DIR"] = str(profile_dir)
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(bundle / "playwright-browsers")
 
@@ -99,6 +112,7 @@ def main() -> int:
     api_server = uvicorn.Server(api_config)
     api_thread = threading.Thread(target=api_server.run, name="both-local-agent", daemon=True)
     api_thread.start()
+    logger.info("Agente CBCF iniciado em thread separada.")
 
     web_root = bundle
 
@@ -111,6 +125,7 @@ def main() -> int:
     )
     static_thread = threading.Thread(target=static_server.serve_forever, name="both-ui", daemon=True)
     static_thread.start()
+    logger.info("Servidor da interface iniciado.")
 
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -118,26 +133,62 @@ def main() -> int:
             break
         time.sleep(0.1)
     if not api_server.started:
+        logger.error("O agente CBCF não iniciou dentro de 30 segundos.")
+        api_server.should_exit = True
         static_server.shutdown()
         return 1
+
+    readiness = {
+        "http://127.0.0.1:8000/index.html": "interface",
+        "http://127.0.0.1:8765/health": "agente CBCF"
+    }
+    for url, label in readiness.items():
+        deadline = time.monotonic() + 20
+        ready = False
+        while time.monotonic() < deadline:
+            try:
+                with urlopen(url, timeout=1) as response:
+                    if response.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                time.sleep(0.2)
+        if not ready:
+            logger.error("O serviço local %s não respondeu: %s", label, url)
+            api_server.should_exit = True
+            static_server.shutdown()
+            show_error("O componente local da interface não respondeu. Consulte o log em:\\n" + str(log_path))
+            return 1
+    logger.info("Interface e agente CBCF confirmados; preparando WebView2.")
 
     try:
         desktop_api = DesktopApi()
         app_window = webview.create_window(
             "Auditoria de Vendas TIM · Telecel",
             "http://127.0.0.1:8000/index.html",
-            width=1440,
-            height=950,
-            min_size=(1024, 680),
+            width=1360,
+            height=860,
+            min_size=(960, 640),
+            resizable=True,
             text_select=True,
+            background_color="#F7F8FA",
             js_api=desktop_api,
         )
         desktop_api.window = app_window
-        webview.start(debug=False)
+        logger.info("Janela nativa criada; iniciando renderer EdgeChromium com perfil isolado.")
+        webview.start(
+            gui="edgechromium",
+            debug=False,
+            private_mode=False,
+            storage_path=str(webview_profile_dir),
+        )
+        logger.info("Loop nativo do WebView2 encerrado normalmente.")
     except Exception as exc:
-        show_error("Não foi possível abrir a janela do Both. Verifique se o WebView2 está instalado.\n\n" + str(exc))
+        logger.exception("Falha na janela/renderer do WebView2.")
+        show_error("Não foi possível abrir a janela do Both. Verifique se o WebView2 está instalado.\n\n" + str(exc) + "\n\nLog: " + str(log_path))
         return 1
     finally:
+        logger.info("Encerrando servidores locais.")
         api_server.should_exit = True
         static_server.shutdown()
         static_server.server_close()
