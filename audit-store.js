@@ -1,7 +1,9 @@
 (() => {
   const databaseName = "telecel-auditoria-local";
   const databaseVersion = 2;
+  const migrationMarkerId = "__audit_meta_migration_v2__";
   let databasePromise;
+  let migrationPromise;
 
   function summarize(audit) {
     return {
@@ -13,32 +15,64 @@
     };
   }
 
+  function migrateMetadata(db) {
+    if (migrationPromise) return migrationPromise;
+    migrationPromise = new Promise((resolve, reject) => {
+      let transaction;
+      try {
+        transaction = db.transaction(["audits", "auditMeta"], "readwrite");
+      } catch (error) {
+        migrationPromise = null;
+        reject(error);
+        return;
+      }
+      const metadata = transaction.objectStore("auditMeta");
+      const markerRequest = metadata.get(migrationMarkerId);
+      markerRequest.onsuccess = () => {
+        if (markerRequest.result) return;
+        const cursorRequest = transaction.objectStore("audits").openCursor();
+        cursorRequest.onsuccess = event => {
+          const cursor = event.target.result;
+          if (!cursor) {
+            metadata.put({ id: migrationMarkerId, updatedAt: new Date().toISOString() });
+            return;
+          }
+          const audit = cursor.value;
+          if (audit && audit.id) metadata.put(summarize(audit));
+          cursor.continue();
+        };
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => {
+        migrationPromise = null;
+        reject(transaction.error || new Error("Falha ao indexar o histórico local."));
+      };
+      transaction.onabort = () => {
+        migrationPromise = null;
+        reject(transaction.error || new Error("A indexação do histórico local foi cancelada."));
+      };
+    });
+    return migrationPromise;
+  }
+
   function database() {
     if (databasePromise) return databasePromise;
     databasePromise = new Promise((resolve, reject) => {
       const request = indexedDB.open(databaseName, databaseVersion);
       request.onupgradeneeded = () => {
         const db = request.result;
-        const transaction = request.transaction;
-        const audits = db.objectStoreNames.contains("audits")
-          ? transaction.objectStore("audits")
-          : db.createObjectStore("audits", { keyPath: "id" });
-        const metadata = db.objectStoreNames.contains("auditMeta")
-          ? transaction.objectStore("auditMeta")
-          : db.createObjectStore("auditMeta", { keyPath: "id" });
-
-        // Migra a base antiga uma única vez, guardando no índice apenas
-        // metadados leves. Os resultados grandes continuam preservados em "audits".
-        const cursorRequest = audits.openCursor();
-        cursorRequest.onsuccess = event => {
-          const cursor = event.target.result;
-          if (!cursor) return;
-          const audit = cursor.value;
-          if (audit && audit.id) metadata.put(summarize(audit));
-          cursor.continue();
-        };
+        if (!db.objectStoreNames.contains("audits")) db.createObjectStore("audits", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("auditMeta")) db.createObjectStore("auditMeta", { keyPath: "id" });
+        // A migração dos registros antigos é feita depois que o banco abre,
+        // para não manter a abertura do WebView bloqueada pelo onupgradeneeded.
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+        // Começa a construir o índice leve fora do caminho crítico da abertura.
+        migrateMetadata(db).catch(error => console.warn("Não foi possível indexar o histórico local.", error));
+      };
       request.onerror = () => {
         databasePromise = null;
         reject(request.error || new Error("Não foi possível abrir o histórico local."));
@@ -46,6 +80,11 @@
       request.onblocked = () => reject(new Error("Feche outras janelas do Both para atualizar o histórico local."));
     });
     return databasePromise;
+  }
+
+  async function awaitMetadataMigration() {
+    await database();
+    if (migrationPromise) await migrationPromise;
   }
 
   function transact(storeName, mode, operation) {
@@ -62,6 +101,7 @@
   }
 
   async function save(audit) {
+    await awaitMetadataMigration();
     const db = await database();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(["audits", "auditMeta"], "readwrite");
@@ -76,9 +116,13 @@
   window.TelecelAuditStore = {
     save,
     // A listagem do seletor lê apenas metadados; não carrega todas as vendas antigas.
-    list: async () => (await transact("auditMeta", "readonly", store => store.getAll()) || [])
-      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-      .slice(0, 100),
+    list: async () => {
+      await awaitMetadataMigration();
+      return (await transact("auditMeta", "readonly", store => store.getAll()) || [])
+        .filter(record => record.id !== migrationMarkerId)
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .slice(0, 100);
+    },
     get: id => transact("audits", "readonly", store => store.get(id))
   };
 })();
