@@ -86,7 +86,7 @@ $dist = Join-Path $repo "dist"
 $work = Join-Path $buildRoot "pyinstaller"
 $dataFiles = @()
 foreach ($file in @(
-  "index.html", "script.js", "audit-match.js", "audit-thales.js", "audit-store.js", "styles.css", "SHEETJS-LICENSE.txt", "XLSX-JS-STYLE-LICENSE.txt",
+  "index.html", "script.js", "audit-products.js", "audit-match.js", "audit-thales.js", "audit-store.js", "styles.css", "SHEETJS-LICENSE.txt", "XLSX-JS-STYLE-LICENSE.txt",
   "telecel-logo.jpg", "telecel-logo.png", "telecel-logo.svg", "both.svg", "apresentacao.html", "xlsx-js-style.bundle.js"
 )) {
   $dataFiles += @("--add-data", "$(Join-Path $repo $file);.")
