@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -281,6 +281,10 @@ assert.equal(products.isTimAccessory({ raw: { "Aparelho": "TV SAMSUNG VISION AI 
 assert.equal(products.isTimAccessory({ raw: { "Aparelho": "CAPA DE CELULAR GENÉRICA" } }), false);
 assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), false);
 assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), true);
+assert.equal(isThirdPartyAccessorySale({ source: "Datasys", raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), true);
+assert.equal(isThirdPartyAccessorySale({ source: "Thalles", raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), true);
+assert.equal(isThirdPartyAccessorySale({ source: "Thalles", raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), false);
+
 assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), false);
 assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), false);
 assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
