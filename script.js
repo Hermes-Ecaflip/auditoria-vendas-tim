@@ -382,11 +382,14 @@
   const isIgnored = (row, transactionRows = []) => {
     const op = [row.operation, row.modality, row.orderType].map(normalize).join(" ");
     const itemClass = classifyDatasysItem(row);
-    const prepaid = /ativacaopre|prepaid|prepag/.test(op);
     const isChip = itemClass === "chip" || /chip|simcard/.test(op);
     if (op.includes("trocadetecnologiaesim") || op.includes("esim")) return true;
+    // Pré-pago puro não entra no volume de vendas auditáveis.
+    // Migração com plano de destino faturado permanece; Fit/Express também permanece,
+    // mas não exigirá contrato/fidelização.
+    if (window.TelecelAuditMatch.isPrepaidPlanSale(row)) return true;
     if (row.source === "Thalles") return false;
-    if (isChip && prepaid && !row.imeiKey) return true;
+    if (isChip && /ativacaopre|ativpre|prepaid|prepag/.test(op) && !row.imeiKey) return true;
     // Troca de chip é decidida depois, com Datasys e Thales juntos, pelo protocolo/Siebel.
     return false;
   };
@@ -403,27 +406,32 @@
     return "outros";
   };
   const classifyPrimaryOperation = rows => {
-    const normalized = rows.map(row => normalize(row.modality || row.operation)).filter(Boolean);
+    const normalized = rows.map(row => normalize([row.modality, row.operation, row.orderType].join(" "))).filter(Boolean);
     const rules = [
       ["Portabilidade Controle", value => value.includes("portabilidadecontrole")],
       ["Portabilidade Pós", value => value.includes("portabilidadepos")],
       ["Portabilidade Dependente Família", value => value.includes("portabilidadedependentefamilia")],
-      ["Ativação Controle", value => value.includes("ativacaocontrole")],
-      ["Ativação Pós", value => value.includes("ativacaopos")],
-      ["Migração Pré-Pós", value => value.includes("migracao")],
-      ["Ativação Pré", value => value.includes("ativacaopre")],
+      ["Troca de plano", value => value.includes("trcplano") || value.includes("trocadeplano") || value.includes("mudancadeplano") || value.includes("upgrade")],
+      ["Ativação Controle", value => value.includes("ativacaocontrole") || value.includes("ativcontfat")],
+      ["Ativação Pós-pago", value => value.includes("ativacaopos") || value.includes("ativposfat")],
+      ["Migração Pré-Pós faturado", value => value.includes("migracaoprepos") || value.includes("migrpreposfat") || value.includes("migrttpreposfat")],
+      ["Migração Pré-Controle faturado", value => value.includes("migracaoprecontrole") || value.includes("migrprecontfat") || value.includes("migrttprecontfat")],
+      ["Migração Pré-Pós Express", value => value.includes("migrpreposexp")],
+      ["Migração Pré-Controle Express", value => value.includes("migrprecontexp")],
+      ["Ativação Express", value => value.includes("ativposexp") || value.includes("ativcontexp")],
+      ["Ativação Pré-pago", value => value.includes("ativacaopre") || value.includes("ativpre")],
       ["Dependente Família", value => value.includes("dependentefamilia")]
     ];
-    for (const [label, test] of rules) if (normalized.some(test)) return label + " (modalidade Datasys)";
+    for (const [label, test] of rules) if (normalized.some(test)) return label + " (modalidade Datasys/Thales)";
     if (normalized.length && normalized.every(value => value.includes("vendadeacessorio"))) return "Venda de acessório";
-    if (normalized.length && normalized.every(value => value.includes("trocadechip"))) return "Troca de chip isolada";
+    if (normalized.length && normalized.every(value => value.includes("trocadechip") || value.includes("trcchip"))) return "Troca de chip isolada";
     return "Não classificada — análise manual";
   };
   const getValue = (row, key) => clean(row[key]);
   const isPortability = item => normalize(item.modality || item.operation).includes("portabilidade");
   const requiresPlanCheck = item => {
-    const label = normalize(item.modality || item.operation);
-    return ["ativacao","portabilidade","migracao","upgrade","trocadeplano","mudancadeplano"].some(term => label.includes(term));
+    const label = normalize([item.modality, item.operation, item.orderType].join(" "));
+    return ["ativacao","ativposfat","ativcontfat","portabilidade","migracao","migrpre","upgrade","trcplano","trocadeplano","mudancadeplano"].some(term => label.includes(term));
   };
   const compareOperationFields = (datasysRows, thallesRows) => {
     const gsmEntries = datasysRows.map(item => ({
@@ -502,6 +510,7 @@
     const headers = rows[headerIndex].map((cell, index) => clean(cell) || "coluna_" + (index + 1));
     const columns = {};
     Object.keys(aliases).forEach(key => columns[key] = findColumn(headers, key));
+    if (columns.store && /^(codigo|id).*loja/.test(normalize(columns.store))) columns.store = null;
     if (!columns.gsm) columns.gsm = columns.phone;
     const documentColumns = window.TelecelAuditMatch.customerDocumentColumns(headers);
     const parsed = rows.slice(headerIndex + 1).map((values, sourceIndex) => {
@@ -735,9 +744,8 @@
       const displaySale = isGroup
         ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
         : sale;
-      const groupNeedsCbcf = isGroup
-        ? groupDatasys.some(item => item.imeiKey || item.planKey)
-        : Boolean(sale.imeiKey || sale.planKey);
+      const groupNeedsCbcf = groupDatasys.concat(otherRows)
+        .some(item => window.TelecelAuditMatch.requiresCbcfForSale(item));
       const linkedSaleRows = groupDatasys.concat(otherRows);
       const contractValues = [...new Set(linkedSaleRows
         .map(item => digits(item.contract))
@@ -847,9 +855,9 @@
         duplicateConflictFields: sale.duplicateConflictFields || [],
         errors: thallesValidationFailures([sale]),
         matchType: sameTransactionCount > 1 ? "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente" : sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo transacional" : "Registro sem par identificado no Datasys — pendente de validação",
-        cbcfRequired: Boolean(sale.imeiKey || sale.planKey),
+        cbcfRequired: window.TelecelAuditMatch.requiresCbcfForSale(sale),
         greenConfirmed: normalize(sale.status).includes("green"),
-        cbcf: sale.imeiKey || sale.planKey ? "pending" : "na",
+        cbcf: window.TelecelAuditMatch.requiresCbcfForSale(sale) ? "pending" : "na",
         cbcfSnapshot: {
           status: sale.imeiKey || sale.planKey ? "pending" : "na",
           label: sale.imeiKey || sale.planKey ? "Aguardando consulta" : "Não aplicável",
@@ -1120,7 +1128,7 @@
     state.selectedSale = selected ? String(selected.id) : null;
     if (selected) {
       const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
-      const check = selected.provisional ? selected.matchType : selected.errors.length ? selected.errors.join(" · ") : (selected.greenConfirmed ? "Green · " : "Status não Green · ") + selected.matchType;
+      const check = selected.provisional ? selected.matchType : selected.errors.length ? selected.errors.join(" · ") : (selected.greenConfirmed ? "Liberado · " : "Status diferente de Liberado · ") + selected.matchType;
       const cbcfText = !selected.cbcfRequired ? "Não aplicável" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
       const evidence = selected.sourceEvidence || {};
       const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
@@ -1142,7 +1150,7 @@
     setMetric("#metric-total", String(total), state.analyzed ? "Registros após exclusões" : "Aguardando relatórios");
     setMetric("#metric-release", percent(released) + "%", released + " vendas liberadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
-    setMetric("#metric-pending", String(pending), "Aguardando Green ou consulta do Both");
+    setMetric("#metric-pending", String(pending), "Aguardando liberação ou consulta do Both");
     const heroRate = $("#hero-release-rate");
     if (heroRate) heroRate.innerHTML = percent(released) + "<small>%</small>";
     const heroBar = $("#hero-release-bar");
@@ -1228,7 +1236,7 @@
       state.thalles = thallesRows;
       state.thallesAllRows = thallesDeduped.rows;
       state.pendingRows = [...datasysPending, ...thallesPending];
-      state.results = compareReports(datasysRows, thallesRows).concat(state.pendingRows.map((row, index) => ({
+      const comparisonResults = compareReports(datasysRows, thallesRows).concat(state.pendingRows.map((row, index) => ({
         id: "p" + index,
         provisional: true,
         protocol: row.transactionId || row.saleId || "",
@@ -1247,11 +1255,13 @@
           : { datasys: [], thalles: Number.isInteger(row.sourceRow) ? [row.sourceRow] : [] },
         mergeMethod: "unmatched",
         matchType: "Registro sem GSM — pendente de identificação",
-        cbcfRequired: Boolean(row.imeiKey || row.planKey),
+        cbcfRequired: window.TelecelAuditMatch.requiresCbcfForSale(row),
         greenConfirmed: normalize(row.status).includes("green"),
         cbcf: "pending",
         source: row.source
       })));
+      const ignoredUnnamedStoreResults = comparisonResults.filter(row => !window.TelecelAuditMatch.isNamedStore(row.store)).length;
+      state.results = comparisonResults.filter(row => window.TelecelAuditMatch.isNamedStore(row.store));
       const sourceEvidence = (row, source) => ({
         source, sheet: row.sourceSheet || "", row: row.sheetRow || row.sourceRow || "",
         order: row.saleId || "", protocol: row.transactionId || "",
@@ -1273,7 +1283,7 @@
       state.duplicateRecords = [
         ...thallesDeduped.duplicates,
         ...collectRepeatedKeys(datasysEligibleRows, "Datasys", row => row.saleId)
-      ];
+      ].filter(item => window.TelecelAuditMatch.isNamedStore((item.original || item).store));
       state.sourceSummary = {
         datasys: datasys.totalRead,
         thallesRows: thallesAllRows.length,
@@ -1289,7 +1299,7 @@
       };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas (" + thallesDeduped.duplicates.length + " cópias entre abas separadas) · " + chipSwapFilter.ignoredCount + " trocas de chip isoladas ignoradas · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
+      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas · " + chipSwapFilter.ignoredCount + " trocas de chip isoladas ignoradas · " + ignoredUnnamedStoreResults + " registros sem nome de loja excluídos · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
       $("#mapping-hint").textContent = "O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
@@ -1334,7 +1344,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>status+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:resultState(row).label}));
+    const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:categoryOf(row)==="released"?"Liberado":categoryOf(row)==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+resultState(row).label}));
     const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
