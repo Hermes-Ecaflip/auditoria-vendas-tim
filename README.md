@@ -112,10 +112,13 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 **Aprimoramentos 1.0.9:** o leitor Excel é carregado sob demanda, reduzindo o trabalho executado na abertura inicial da janela. O WebView2 usa perfil próprio persistente, renderer EdgeChromium explícito e confirmação de disponibilidade dos serviços locais antes de abrir a interface; falhas de inicialização são registradas em `%LOCALAPPDATA%\\Telecel\\Both\\launcher.log`. Os relatórios trazem a coluna **Ação na planilha** (Manter/Ocultar/Excluir) e **Observação do usuário**, com aba de instruções. Quando há um contrato no Datasys para plano faturado, fibra, aparelho ou acessório e o mesmo número não aparece no Thalles, a auditoria retorna **Documentação não enviada**. Fit, Express e operações pré-pagas puras não entram nessa regra.
 
 
-**Modo de compatibilidade WebView2:** se o Windows ainda apresentar a mensagem "Não está respondendo" ao abrir ou maximizar, experimente o atalho do Menu Iniciar **Telecel Both (Compatibilidade)**. Esse modo desativa a aceleração gráfica do WebView2 para diagnóstico/contorno de incompatibilidade com driver de vídeo; o atalho normal permanece acelerado. O log fica em `%LOCALAPPDATA%\\Telecel\\Both\\launcher.log`.
+**Modo de renderização WebView2:** o atalho padrão usa renderização por software para priorizar estabilidade na abertura e maximização. O Menu Iniciar oferece **Telecel Both (Aceleração gráfica)** como alternativa, caso o hardware do computador funcione melhor com aceleração. O log fica em `%LOCALAPPDATA%\\Telecel\\Both\\launcher.log`.
 
 
 **Aprimoramentos 1.0.9:** o histórico local passou a manter um índice leve de metadados, evitando carregar todas as auditorias completas na abertura. A restauração da última auditoria e a verificação do agente CBCF são adiadas até a interface aparecer. O relatório Excel inclui Linha (GSM), CPF/CNPJ e Contrato. A ausência de contrato/fidelização confirmada no CBCF para operações elegíveis retorna **Erro de fidelidade — Fidelidade não criada**. A elegibilidade de acessórios usa apenas os 119 códigos e descrições da aba **ACESSÓRIOS REV** da tabela de preços TIM/Telecel; acessórios de terceiros não entram na auditoria.
 
 
 **Estabilidade na abertura (1.0.9):** o aplicativo inicia com renderização por software e aguarda o DOM estar pronto antes de exibir a janela. O histórico do seletor usa um índice leve e a restauração da última auditoria ocorre depois da primeira renderização. O Menu Iniciar oferece um atalho alternativo **Telecel Both (Aceleração gráfica)**, caso o hardware do computador funcione melhor com aceleração.
+
+
+**Regra de fibra:** a classificação documental também reconhece "Fibra" no campo Plano/Nome do Plano, além da descrição e modalidade, para não depender apenas do nome da operação.
