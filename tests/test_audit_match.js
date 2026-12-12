@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -114,4 +114,41 @@ assert.equal(isExpressOrFitPlan({ plan: "TIM CONTROLE FIT MENSAL 1.0" }), true);
 assert.equal(isExpressOrFitPlan({ plan: "TIM Black A Express 9 1" }), true);
 assert.equal(isDeviceOrAccessorySale({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), true);
 
-console.log("Fallback report matching tests passed.");
+
+const unmatchedDatasys = describeAuditResult({
+  source: "Datasys", transactionMatched: false, protocol: "PV-123", gsm: "61999990000",
+  matchType: "Protocolo/Siebel sem correspondência no Thalles",
+  sourceRows: { datasys: [18], thalles: [] }
+});
+assert.match(unmatchedDatasys.reason, /Datasys sem correspondência.*PV-123/);
+assert.match(unmatchedDatasys.action, /protocolo/i);
+assert.ok(unmatchedDatasys.reason.length && unmatchedDatasys.action.length);
+
+const missingGsm = describeAuditResult({ source: "Thalles", transactionMatched: false, gsm: "Não informado" });
+assert.match(missingGsm.reason, /GSM ausente ou inválido/);
+assert.match(missingGsm.action, /corrigir o GSM/i);
+
+const awaitingThalles = describeAuditResult({
+  transactionMatched: true, greenConfirmed: false, thallesStatuses: { "Em análise": 1 }
+});
+assert.match(awaitingThalles.reason, /Em análise/);
+assert.match(awaitingThalles.action, /Thalles/);
+
+const awaitingCbcf = describeAuditResult({
+  transactionMatched: true, greenConfirmed: true, cbcfRequired: true, cbcf: "pending",
+  cbcfSaleCheck: { status: "sale_date_missing", label: "Data da venda ausente" }
+});
+assert.match(awaitingCbcf.reason, /Data da venda ausente/);
+assert.match(awaitingCbcf.action, /data da venda/i);
+
+const divergent = describeAuditResult({ errors: ["GSM diverge entre Datasys e Thalles"] });
+assert.match(divergent.reason, /GSM diverge/);
+assert.match(divergent.action, /Corrigir/);
+
+const released = describeAuditResult({
+  transactionMatched: true, greenConfirmed: true, cbcfRequired: false
+});
+assert.match(released.reason, /Liberado/);
+assert.match(released.action, /Nenhuma ação pendente/);
+
+console.log("Audit matching and diagnostic tests passed.");
