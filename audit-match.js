@@ -204,7 +204,7 @@
     const store = String(value ?? "").trim();
     if (!store || /^(nao identificad[oa]|n\/a|sem loja|-)$/i.test(store)) return false;
     // Códigos operacionais como CS60_MGBSBI_RV3063_A007 e RN90_... não são nomes de loja.
-    return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
+    return !/^[A-Z]{2}\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
   return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly };
