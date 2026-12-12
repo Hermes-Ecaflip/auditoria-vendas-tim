@@ -1460,11 +1460,11 @@
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
     const rows=selected.map(row=>{const diagnostic=window.TelecelAuditMatch.describeAuditResult(row);const category=categoryOf(row);return {GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType||"Sem detalhes de cruzamento","Motivo / evidência":diagnostic.reason,"Ação recomendada":diagnostic.action,"Ação na planilha":"Manter","Observação do usuário":"","Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.length?row.errors.join(" | "):category==="released"?"Nenhuma divergência confirmada":diagnostic.reason,Resultado:category==="released"?"Liberado":category==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+diagnostic.reason};});
     const workbook=XLSX.utils.book_new(), headers=Object.keys(rows[0]), sheet=XLSX.utils.json_to_sheet(rows);
-    addExcelUserGuide(workbook);
     sheet["!cols"]=headers.map(key=>({wch:key==="Motivo / evidência"?58:key==="Ação recomendada"?62:key==="Cruzamento"?48:key==="Ação na planilha"?20:key==="Observação do usuário"?38:Math.min(36,Math.max(14,key.length+3))}));
     applyWorksheetAutoFilter(sheet);
     applyFullReportStatusStyles(sheet, headers, selected);
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
+    addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
   async function exportTwoSourceReport() {
@@ -1547,7 +1547,6 @@
       ["IDs Thales únicos após deduplicação", state.sourceSummary.thallesUnique || 0]
     ];
     const workbook = XLSX.utils.book_new();
-    addExcelUserGuide(workbook);
     const addSheet = (name, columns, rows) => {
       const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
       applyWorksheetAutoFilter(sheet);
@@ -1562,6 +1561,7 @@
     addSheet("Registros exclusivos Datasys", headers, exclusiveDatasys.map(rowData));
     addSheet("Registros exclusivos Thales", headers, exclusiveThalles.map(rowData));
     addSheet("Duplicidades", ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação", "Status original", "Observação", "Ação na planilha", "Observação do usuário"], duplicates);
+    addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
   }
   $("#export-two-source")?.addEventListener("click", exportTwoSourceReport);
