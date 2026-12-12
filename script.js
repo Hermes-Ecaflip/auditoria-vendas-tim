@@ -218,12 +218,12 @@
     try {
       const records = await auditStore.list();
       const select = $("#audit-history");
-      if (!select) return;
+      if (!select) return records;
       select.replaceChildren(new Option("Auditoria atual", ""));
       records.filter(record => record.id !== state.auditId).forEach(record => {
         const date = new Date(record.updatedAt || record.createdAt);
         const statusLabel = record.status === "complete" ? "concluída" : record.status === "review" ? "revisão necessária" : ["running", "paused"].includes(record.status) ? "interrompida" : "pendente";
-        const label = (Number.isNaN(date.getTime()) ? "Auditoria" : date.toLocaleString("pt-BR")) + " · " + statusLabel + " · " + (record.results?.length || 0) + " vendas";
+        const label = (Number.isNaN(date.getTime()) ? "Auditoria" : date.toLocaleString("pt-BR")) + " · " + statusLabel + " · " + (record.resultCount ?? record.results?.length ?? 0) + " vendas";
         select.add(new Option(label, record.id));
       });
       if (centralToken) {
@@ -244,7 +244,11 @@
       }
       if (selectCurrent) select.value = state.auditId || "";
       updateResumeButton();
-    } catch (error) { console.warn("Não foi possível carregar o histórico local.", error); }
+      return records;
+    } catch (error) {
+      console.warn("Não foi possível carregar o histórico local.", error);
+      return [];
+    }
   }
   function updateResumeButton() {
     const button = $("#resume-audit");
@@ -1089,7 +1093,7 @@
   function isTerminalAuditResult(row) {
     const check = row.cbcfSaleCheck?.status;
     return resultState(row).released || categoryOf(row) === "error" ||
-      ["no_contract_found", "cbcf_lookup_error"].includes(check);
+      ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date", "cbcf_lookup_error"].includes(check);
   }
   function filteredResults() {
     return state.results.filter(row =>
@@ -1932,9 +1936,6 @@
       bothInspectButton.disabled = false;
     }
   });
-  refreshBothStatus();
-  bothPollHandle = window.setInterval(refreshBothStatus, 10000);
-
   const validViews = ["overview", "divergencias", "fontes", "conferencia"];
   function activateView(view) {
     if (!validViews.includes(view)) return;
@@ -1964,9 +1965,24 @@
       const today = $("#today-label");
   if (today) today.textContent = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(new Date()).toLocaleUpperCase("pt-BR");
   updateDashboard();
-  (async () => {
-    await refreshAuditHistory(false);
-    const latest = auditStore ? (await auditStore.list())[0] : null;
-    if (latest && !state.datasysFile && !state.thallesFile && !state.results.length) await restoreAudit(latest.id);
-  })();
+
+  // Primeiro deixa o WebView2 pintar a interface. O histórico e o agente CBCF
+  // são inicializados depois, sem bloquear a abertura/maximização da janela.
+  window.setTimeout(async () => {
+    try {
+      const records = await refreshAuditHistory(false);
+      const latest = Array.isArray(records) ? records[0] : null;
+      if (latest && !state.datasysFile && !state.thallesFile && !state.results.length) {
+        await restoreAudit(latest.id);
+      }
+    } catch (error) {
+      console.warn("Não foi possível restaurar a última auditoria local.", error);
+    }
+  }, 1200);
+  window.setTimeout(() => {
+    refreshBothStatus().catch(error => console.warn("Não foi possível verificar o agente local.", error));
+    if (!bothPollHandle) bothPollHandle = window.setInterval(() => {
+      refreshBothStatus().catch(error => console.warn("Falha ao atualizar o estado do CBCF.", error));
+    }, 10000);
+  }, 1800);
 })();
