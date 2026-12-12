@@ -96,11 +96,13 @@ def main() -> int:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
     logger.info("Iniciando aplicativo Telecel Both.")
-    if "--software-renderer" in sys.argv:
+    if "--hardware-renderer" not in sys.argv:
         existing_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
         if "--disable-gpu" not in existing_args:
             os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (existing_args + " --disable-gpu").strip()
-        logger.warning("Modo de compatibilidade ativo: aceleração gráfica do WebView2 desativada.")
+        logger.warning("Modo padrão estável: renderização por software no WebView2.")
+    else:
+        logger.info("Modo de aceleração gráfica habilitado para o WebView2.")
 
     profile_dir = data_dir / "cbcf-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
@@ -179,18 +181,53 @@ def main() -> int:
             height=860,
             min_size=(960, 640),
             resizable=True,
+            hidden=True,
             text_select=True,
             background_color="#F7F8FA",
             js_api=desktop_api,
         )
         desktop_api.window = app_window
-        logger.info("Janela nativa criada; iniciando renderer EdgeChromium com perfil isolado.")
+        shown_once = threading.Event()
+        fallback_timer = None
+
+        def reveal_window(window, reason: str) -> None:
+            if shown_once.is_set():
+                return
+            shown_once.set()
+            logger.info("Exibindo janela após: %s.", reason)
+            try:
+                window.show()
+            except Exception:
+                logger.exception("Falha ao exibir a janela do aplicativo.")
+
+        def on_page_loaded(window) -> None:
+            if fallback_timer:
+                fallback_timer.cancel()
+            logger.info("DOM inicial carregado no WebView2.")
+            reveal_window(window, "DOM carregado")
+
+        def on_window_shown() -> None:
+            logger.info("Janela Telecel Both exibida.")
+
+        def on_window_maximized() -> None:
+            logger.info("Janela Telecel Both maximizada.")
+
+        app_window.events.loaded += on_page_loaded
+        app_window.events.shown += on_window_shown
+        app_window.events.maximized += on_window_maximized
+        fallback_timer = threading.Timer(12, lambda: reveal_window(app_window, "limite de segurança de 12 segundos"))
+        fallback_timer.daemon = True
+        fallback_timer.start()
+
+        logger.info("Janela oculta criada; aguardando DOM antes de mostrá-la.")
         webview.start(
             gui="edgechromium",
             debug=False,
             private_mode=False,
             storage_path=str(webview_profile_dir),
         )
+        if fallback_timer:
+            fallback_timer.cancel()
         logger.info("Loop nativo do WebView2 encerrado normalmente.")
     except Exception as exc:
         logger.exception("Falha na janela/renderer do WebView2.")
