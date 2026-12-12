@@ -236,6 +236,15 @@
     return Boolean(timAccessory(row));
   }
 
+  function isThirdPartyAccessorySale(row) {
+    const raw = row?.raw || {};
+    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
+    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
+    const hasAccessoryMarker = stock.includes("acessorio") || productType === "ac" ||
+      Boolean(row?.accessorySerialKey || row?.accessorySerial);
+    return hasAccessoryMarker && !isTimAccessorySale(row);
+  }
+
   function isQualifyingPlanDeviceOrAccessory(row) {
     const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
     const raw = row?.raw || {};
@@ -495,5 +504,5 @@
     return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
 });
