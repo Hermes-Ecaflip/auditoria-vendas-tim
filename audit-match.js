@@ -355,6 +355,11 @@
   }
 
 
+  function isFidelityNotCreatedStatus(status) {
+    return ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]
+      .includes(String(status || "").toLowerCase());
+  }
+
   function describeAuditResult(row) {
     const item = row || {};
     const errors = Array.isArray(item.errors) ? item.errors.filter(Boolean) : [];
@@ -387,8 +392,7 @@
       };
     }
 
-    const fidelityNotCreatedStatuses = new Set(["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]);
-    if (fidelityNotCreatedStatuses.has(checkStatus) || item.cbcf === "no") {
+    if (isFidelityNotCreatedStatus(checkStatus) || item.cbcf === "no") {
       const detail = checkLabel || "Nenhuma fidelização foi localizada para o contrato da venda.";
       return {
         reason: appendLineInfo("Erro de fidelidade — Fidelidade não criada. " + detail + duplicateNote),
@@ -491,5 +495,5 @@
     return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, parseDateOnly, resolveSemanticHeader };
 });
