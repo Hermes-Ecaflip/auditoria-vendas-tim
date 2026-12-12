@@ -128,6 +128,10 @@ const missingGsm = describeAuditResult({ source: "Thalles", transactionMatched: 
 assert.match(missingGsm.reason, /GSM ausente ou inválido/);
 assert.match(missingGsm.action, /corrigir o GSM/i);
 
+const formattedGsm = describeAuditResult({ source: "Thalles", transactionMatched: false, gsm: "(61) 99999-0000" });
+assert.match(formattedGsm.reason, /Registro do Thalles sem par confirmado/);
+assert.doesNotMatch(formattedGsm.reason, /GSM ausente ou inválido/);
+
 const awaitingThalles = describeAuditResult({
   transactionMatched: true, greenConfirmed: false, thallesStatuses: { "Em análise": 1 }
 });
