@@ -427,9 +427,10 @@
     // Migração com plano de destino faturado permanece; Fit/Express também permanece,
     // mas não exigirá contrato/fidelização.
     if (window.TelecelAuditMatch.isPrepaidPlanSale(row)) return true;
+    // A regra vale nas duas fontes: evita que o item de terceiro reapareça como
+    // registro exclusivo do Thalles depois de ter sido excluído do Datasys.
+    if (window.TelecelAuditMatch.isThirdPartyAccessorySale(row)) return true;
     if (row.source === "Thalles") return false;
-    // Acessório de terceiros não gera fidelização nem deve entrar no volume de auditoria.
-    if (itemClass === "acessorio_terceiro") return true;
     if (isChip && /ativacaopre|ativpre|prepaid|prepag/.test(op) && !row.imeiKey) return true;
     // Troca de chip é decidida depois, com Datasys e Thales juntos, pelo protocolo/Siebel.
     return false;
