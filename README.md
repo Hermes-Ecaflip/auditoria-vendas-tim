@@ -8,6 +8,8 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 **Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, as colunas Motivo / evidência e Ação recomendada explicam todas as pendências, mesmo sem divergência confirmada. As colunas de cliente e resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome; ativação, troca de plano e migração para planos faturados entram na auditoria e exigem CBCF. Planos Fit e Express entram como venda, mas não exigem contrato ou fidelização.
 
+**Diagnóstico por registro:** a exportação completa e a conferência Datasys + Thales incluem motivo/evidência e ação recomendada para cada venda, inclusive GSM ausente, vínculo não confirmado, status pendente no Thalles, validação CBCF e divergências. Pendência não é automaticamente tratada como reprovação. GSM com máscara/formatação também é normalizado para evitar falso aviso de número inválido.
+
 
 ### Baixar e instalar (Windows)
 
