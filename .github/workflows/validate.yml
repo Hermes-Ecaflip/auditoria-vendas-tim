@@ -19,7 +19,7 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r server/requirements.txt -r both-local/requirements.txt
       - name: Check Python syntax
-        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py
+        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py desktop/launcher.py
       - name: Run audit helper unit tests
         run: python -m unittest discover -s tests -v
       - name: Check JavaScript syntax
