@@ -400,7 +400,7 @@
     date: ["datapedido", "datadatransacao", "datadecriacao", "datavenda"],
     contract: ["numerodocontrato", "contrato"],
     productCode: ["codproduto", "codigoproduto", "codigoitem", "codigomaterial", "sku", "material"],
-    productDescription: ["aparelho", "descricaocomercial", "descricaosap", "descricao", "produto", "nomeproduto"],
+    productDescription: ["aparelho", "descricaocomercial", "descricaosap", "descricaodoproduto", "descricao", "produto", "nomeproduto"],
     transactionId: ["numeroordemsiebel", "numerodaordemsiebel", "protocolo"],
     accessorySerial: ["serialacessorio", "serialdoacessorio"],
     iccid: ["iccid", "serialchip", "numeroseriedochip"],
@@ -440,9 +440,8 @@
     const label = normalize(item.modality || item.operation);
     if (stock.includes("chip") || type === "ch") return "chip";
     if (stock.includes("aparelho") || type === "ap") return "aparelho";
-    if (stock.includes("acessorio") || type === "ac") {
-      return window.TelecelAuditProducts?.isTimAccessory(item) ? "acessorio_tim" : "acessorio_terceiro";
-    }
+    if (window.TelecelAuditProducts?.isTimAccessory(item)) return "acessorio_tim";
+    if (stock.includes("acessorio") || type === "ac") return "acessorio_terceiro";
     if (stock.includes("servico") || type === "sv") return "servico";
     if (stock.includes("seguro") || stock.includes("garantia") || type === "se") return "seguro/garantia";
     if (label.includes("fibra") || label.includes("ultrafibra")) return "fibra";
@@ -535,7 +534,7 @@
     // Não usar aproximação parcial para dados semânticos.
     // "Tipo de cliente" não é nome, "ID do pacote" não é plano,
     // e "Usuário criador do pacote" não é nome do vendedor.
-    if (["customer", "plan", "seller"].includes(kind)) return null;
+    if (["customer", "plan", "seller", "productCode", "productDescription"].includes(kind)) return null;
     const choices = aliases[kind] || [];
     for (const choice of choices) {
       const exact = normalized.findIndex(value => value === choice);
