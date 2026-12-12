@@ -122,3 +122,6 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 
 
 **Regra de fibra:** a classificação documental também reconhece "Fibra" no campo Plano/Nome do Plano, além da descrição e modalidade, para não depender apenas do nome da operação.
+
+
+**Publicação 1.0.9:** versão final com inicialização WebView2 estabilizada, histórico local indexado sem carregar todos os resultados no primeiro quadro, relatório contendo linha (GSM), CPF/CNPJ e contrato, diagnóstico de fidelidade não criada e documentação não enviada, whitelist dos 119 acessórios TIM da aba ACESSÓRIOS REV e exclusão dos acessórios de terceiros. A validação automática Python, JavaScript e Excel passou antes desta publicação.
