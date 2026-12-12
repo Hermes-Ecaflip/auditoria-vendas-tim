@@ -738,7 +738,7 @@
         "; plano: " + fieldChecks.planStatus + "; serial por tipo: " + fieldChecks.serialStatus;
       if (otherRows.length) {
         matchType += " — " + fieldSummary;
-        if (isGroup) matchType += "; " + thallesOperationSummary + "; Green " + thallesGreenCount + "/" + otherRows.length;
+        if (isGroup) matchType += "; " + thallesOperationSummary + "; Liberado " + thallesGreenCount + "/" + otherRows.length;
       }
       if (duplicateConflict) matchType += "; ID de pacote repetido com dados divergentes — revisão manual necessária";
       const displaySale = isGroup
@@ -1340,13 +1340,41 @@
     }
   }
 
+  function applyWorksheetAutoFilter(sheet) {
+    if (!sheet || !sheet["!ref"]) return;
+    sheet["!autofilter"] = { ref: sheet["!ref"] };
+  }
+
+  function applyFullReportStatusStyles(sheet, headers, sourceRows) {
+    const customerColumn = headers.indexOf("Cliente");
+    const divergenceColumn = headers.indexOf("Divergências");
+    const resultColumn = headers.indexOf("Resultado");
+    sourceRows.forEach((row, index) => {
+      const category = categoryOf(row);
+      const rgb = category === "released" ? "168454"
+        : category === "error" ? "C83F42" : "C47A12";
+      [customerColumn, divergenceColumn, resultColumn].forEach(column => {
+        if (column < 0) return;
+        const address = XLSX.utils.encode_cell({ r: index + 1, c: column });
+        const cell = sheet[address];
+        if (!cell) return;
+        cell.s = {
+          ...(cell.s || {}),
+          font: { ...((cell.s || {}).font || {}), bold: true, color: { rgb } }
+        };
+      });
+    });
+  }
+
   async function exportExcel(mode) {
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
     const rows=selected.map(row=>({GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.join(" | "),Resultado:categoryOf(row)==="released"?"Liberado":categoryOf(row)==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+resultState(row).label}));
-    const workbook=XLSX.utils.book_new(), sheet=XLSX.utils.json_to_sheet(rows);
-    sheet["!cols"]=Object.keys(rows[0]).map(key=>({wch:Math.min(32,Math.max(14,key.length+3))}));
+    const workbook=XLSX.utils.book_new(), headers=Object.keys(rows[0]), sheet=XLSX.utils.json_to_sheet(rows);
+    sheet["!cols"]=headers.map(key=>({wch:Math.min(36,Math.max(14,key.length+3))}));
+    applyWorksheetAutoFilter(sheet);
+    applyFullReportStatusStyles(sheet, headers, selected);
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
     await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
@@ -1429,9 +1457,14 @@
       ["IDs Thales únicos após deduplicação", state.sourceSummary.thallesUnique || 0]
     ];
     const workbook = XLSX.utils.book_new();
-    const addSheet = (name, columns, rows) =>
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([columns, ...rows]), name);
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(summary), "Resumo");
+    const addSheet = (name, columns, rows) => {
+      const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
+      applyWorksheetAutoFilter(sheet);
+      XLSX.utils.book_append_sheet(workbook, sheet, name);
+    };
+    const summarySheet = XLSX.utils.aoa_to_sheet(summary);
+    applyWorksheetAutoFilter(summarySheet);
+    XLSX.utils.book_append_sheet(workbook, summarySheet, "Resumo");
     addSheet("Vendas conferidas", headers, linked.map(rowData));
     addSheet("Divergências", headers, confirmedDivergences.map(rowData));
     addSheet("Pendências", headers, pending.map(rowData));
