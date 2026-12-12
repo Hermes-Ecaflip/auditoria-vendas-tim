@@ -75,9 +75,11 @@ const chipWithThirdPartyAccessory = filterStandaloneChipSwaps(
   [{ transactionKey: "9010", operation: "trc_chip" }],
   [thirdPartyAccessory]
 );
-assert.equal(chipWithThirdPartyAccessory.thalles.length, 0,
+assert.equal(chipWithThirdPartyAccessory.datasys.length, 0,
   "A third-party accessory must not qualify a standalone chip swap as an eligible sale.");
-assert.equal(chipWithThirdPartyAccessory.ignoredCount, 2);
+assert.equal(chipWithThirdPartyAccessory.thalles.length, 1,
+  "The non-chip accessory row itself is preserved here; the main Datasys eligibility filter excludes it.");
+assert.equal(chipWithThirdPartyAccessory.ignoredCount, 1);
 
 const unrelatedMigration = filterStandaloneChipSwaps(
   [{ transactionKey: "9005", operation: "trc_chip" }],
