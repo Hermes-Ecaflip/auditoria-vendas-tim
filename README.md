@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.0.7.**
+**Versão do instalador: 1.0.8.**
 
 **Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, as colunas Motivo / evidência e Ação recomendada explicam todas as pendências, mesmo sem divergência confirmada. As colunas de cliente e resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome; ativação, troca de plano e migração para planos faturados entram na auditoria e exigem CBCF. Planos Fit e Express entram como venda, mas não exigem contrato ou fidelização.
 
@@ -106,4 +106,7 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 - Exportações e histórico local continuam disponíveis; a sincronização central é ativada apenas com login e loja selecionada.
 
 
-**Conciliação de fontes e progresso (1.0.7):** a leitura identifica os cabeçalhos exatos de Nome do Cliente, Nome do Plano e Nome do Vendedor, evitando confundir tipo de cliente, ID do pacote ou usuário criador com esses dados. O cruzamento alternativo exige combinações únicas de GSM, CPF/CNPJ, plano de destino e data; quando um GSM estiver ausente, pode usar CPF/CNPJ, plano e data sem conflito. Códigos de PDV do Thalles recebem nome de loja somente quando uma única loja Datasys é corroborada pelos cruzamentos. O painel separa registros analisados, liberados, reprovados e pendentes, sem tratar a fila CBCF como o total da auditoria.
+**Conciliação de fontes e progresso (1.0.8):** a leitura identifica os cabeçalhos exatos de Nome do Cliente, Nome do Plano e Nome do Vendedor, evitando confundir tipo de cliente, ID do pacote ou usuário criador com esses dados. O cruzamento alternativo exige combinações únicas de GSM, CPF/CNPJ, plano de destino e data; quando um GSM estiver ausente, pode usar CPF/CNPJ, plano e data sem conflito. Códigos de PDV do Thalles recebem nome de loja somente quando uma única loja Datasys é corroborada pelos cruzamentos. O painel separa registros analisados, liberados, reprovados e pendentes, sem tratar a fila CBCF como o total da auditoria.
+
+
+**Aprimoramentos 1.0.8:** o leitor Excel é carregado sob demanda, reduzindo o trabalho executado na abertura inicial da janela. O WebView2 usa perfil próprio persistente, renderer EdgeChromium explícito e confirmação de disponibilidade dos serviços locais antes de abrir a interface; falhas de inicialização são registradas em `%LOCALAPPDATA%\\Telecel\\Both\\launcher.log`. Os relatórios trazem a coluna **Ação na planilha** (Manter/Ocultar/Excluir) e **Observação do usuário**, com aba de instruções. Quando há um contrato no Datasys para plano faturado, fibra, aparelho ou acessório e o mesmo número não aparece no Thalles, a auditoria retorna **Documentação não enviada**. Fit, Express e operações pré-pagas puras não entram nessa regra.
