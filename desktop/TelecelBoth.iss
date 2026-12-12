@@ -1,5 +1,5 @@
 #define AppName "Auditoria de Vendas TIM - Telecel"
-#define AppVersion "1.0.3"
+#define AppVersion "1.0.4"
 #define AppPublisher "Grupo Telecel"
 #define AppExeName "TelecelBoth.exe"
 

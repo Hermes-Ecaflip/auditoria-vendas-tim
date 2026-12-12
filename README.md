@@ -4,6 +4,9 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
+**Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, o nome do cliente e o resultado são destacados por situação: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras de auditoria desconsideram pré-pago puro e códigos de loja sem nome; migrações para planos faturados exigem CBCF, enquanto Fit/Express não exigem contrato ou fidelização.
+
+
 ### Baixar e instalar (Windows)
 
 **[⬇️ BAIXAR E INSTALAR O TELECEL BOTH — TelecelBothSetup.exe](https://github.com/Hermes-Ecaflip/auditoria-vendas-tim/releases/latest/download/TelecelBothSetup.exe)**

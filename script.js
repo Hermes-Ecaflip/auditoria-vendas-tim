@@ -235,7 +235,7 @@
   }
   function hasResumableAuditRows() {
     // Só é retomável uma venda que passou pelos critérios para consulta CBCF.
-    // Linhas sem Green, vínculo, data ou referência contratual ficam para revisão,
+    // Linhas sem liberação, vínculo, data ou referência contratual ficam para revisão,
     // não devem deixar a auditoria aparentando estar interrompida.
     return window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).some(row => {
       const gsm = digits(row.gsm), check = row.cbcfSaleCheck?.status;
@@ -1059,7 +1059,7 @@
       (row.transactionMatched === undefined && (!row.provisional || (Number(row.thallesRowCount || 0) > 0 &&
         (matchType.includes("protocolosiebelunico") || matchType.includes("grupodeprotocolo")))));
     if (!transactionMatched) return { label: "Pendente de vínculo", className: "pending", released: false };
-    if (!row.greenConfirmed) return { label: "Aguardando validação Thalles", className: "pending", released: false };
+    if (!row.greenConfirmed) return { label: "Aguardando liberação no Thales", className: "pending", released: false };
     if (row.cbcfRequired && cbcfStatus !== "yes") {
       const statusLabels = {
         sale_contract_missing: "Contrato ausente no relatório",
@@ -1408,7 +1408,7 @@
       const evidence = result.sourceEvidence || {};
       const ds = sourceDs[0] || (evidence.datasys || [])[0] || {};
       const th = sourceTh[0] || (evidence.thalles || [])[0] || {};
-      const status = (result.errors || []).length ? "Divergência confirmada" : resultState(result).label;
+      const status = categoryOf(result) === "released" ? "Liberado" : categoryOf(result) === "error" ? "Reprovado" : "Pendente";
       const reason = (result.errors || []).join(" · ") || result.matchType || "Sem divergência confirmada; evidências disponíveis devem ser revisadas.";
       const recommendation = result.cbcfRequired
         ? "Conferir a venda no CBCF com operador autorizado; falha ou ausência de consulta não reprova a venda."
@@ -1422,7 +1422,7 @@
         ds.serialType === "imei" ? ds.imei : "", ds.serialType === "iccid" ? (ds.iccid || ds.imei) : "",
         th.saleId || "", th.transactionId || "", th.gsm || "", th.store || "", th.seller || "",
         th.operation || th.modality || "", th.plan || "", th.serialType === "imei" ? th.imei : "",
-        th.accessorySerial || "", th.status || "",
+        th.accessorySerial || "", normalize(th.status) === "green" ? "Liberado" : (th.status || ""),
         result.cbcfSaleCheck?.label || (result.cbcfRequired ? "Aguardando validação CBCF" : "Não aplicável")
       ];
     };
@@ -1439,7 +1439,7 @@
       return [
         item.source || "", item.sourceSheet || "", item.sourceRow || "", item.packageKey || "",
         sourceRow.gsm || "", sourceRow.transactionId || sourceRow.saleId || "",
-        sourceRow.operation || sourceRow.modality || "", sourceRow.status || "",
+        sourceRow.operation || sourceRow.modality || "", normalize(sourceRow.status) === "green" ? "Liberado" : (sourceRow.status || ""),
         item.reason || "Chave repetida; conferir sem descartar a linha."
       ];
     });
