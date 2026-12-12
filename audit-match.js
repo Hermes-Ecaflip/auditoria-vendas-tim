@@ -308,6 +308,19 @@
     return !isExpressOrFitPlan(row);
   }
 
+  function requiredThallesDocumentType(row) {
+    const raw = row?.raw || {};
+    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || raw["Grupo"] || "");
+    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
+    const label = normalizeHeader([row?.operation, row?.modality, row?.orderType,
+      raw["Descrição do Produto"] || raw["Produto"] || raw["Descrição"] || ""].join(" "));
+    if (stock.includes("fibra") || label.includes("fibra") || label.includes("ultrafibra")) return "Fibra";
+    if (stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey)) return "Aparelho";
+    if (stock.includes("acessorio") || productType === "ac" || Boolean(row?.accessorySerialKey || row?.accessorySerial)) return "Acessório TIM";
+    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row)) return "Plano faturado";
+    return "";
+  }
+
 
   function describeAuditResult(row) {
     const item = row || {};
@@ -332,9 +345,12 @@
       : "";
 
     if (errors.length) {
+      const documentationMissing = errors.some(error => normalizeHeader(error).includes("documentacaonaoenviada"));
       return {
         reason: appendLineInfo(errors.join("; ") + duplicateNote),
-        action: "Corrigir a divergência indicada e conferir novamente os campos correspondentes nos relatórios de origem."
+        action: documentationMissing
+          ? "Solicitar à loja o envio da documentação do contrato no Thalles. Após a inclusão, reprocessar a venda e conferir novamente o número do contrato."
+          : "Corrigir a divergência indicada e conferir novamente os campos correspondentes nos relatórios de origem."
       };
     }
 
@@ -440,5 +456,5 @@
     return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, resolveSemanticHeader };
 });
