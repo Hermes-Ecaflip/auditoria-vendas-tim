@@ -23,6 +23,14 @@ rows.forEach((row, index) => {
 });
 XLSX.utils.book_append_sheet(workbook, sheet, "Auditoria completa");
 
+assert.equal(sheet["A2"]?.s?.font?.color?.rgb, "168454", "Released customer should be styled green.");
+assert.equal(sheet["C2"]?.s?.font?.color?.rgb, "168454", "Released result should be styled green.");
+assert.equal(sheet["A3"]?.s?.font?.color?.rgb, "C83F42", "Rejected customer should be styled red.");
+assert.equal(sheet["C3"]?.s?.font?.color?.rgb, "C83F42", "Rejected result should be styled red.");
+assert.equal(sheet["A4"]?.s?.font?.color?.rgb, "C47A12", "Pending customer should be styled orange.");
+assert.equal(sheet["C4"]?.s?.font?.color?.rgb, "C47A12", "Pending result should be styled orange.");
+assert.equal(sheet["B2"]?.s, undefined, "Unrelated columns should remain unstyled.");
+
 const output = XLSX.write(workbook, { bookType: "xlsx", type: "buffer", compression: true });
 assert.ok(Buffer.isBuffer(output) && output.length > 0, "Excel workbook should serialize to a non-empty XLSX buffer.");
 
@@ -30,8 +38,5 @@ const reopened = XLSX.read(output, { type: "buffer", cellStyles: true });
 const restored = reopened.Sheets["Auditoria completa"];
 assert.ok(restored, "Generated report sheet should be readable.");
 assert.equal(restored["!autofilter"]?.ref, "A1:C4", "Generated report should retain an AutoFilter across every data column.");
-assert.ok(restored["A2"]?.s?.font?.color, "Customer name cell should retain font color styling.");
-assert.ok(restored["C2"]?.s?.font?.color, "Result cell should retain font color styling.");
-assert.ok(!restored["B2"]?.s?.font?.color, "Unrelated columns should remain unstyled.");
 
 console.log("Excel filter and style tests passed.");
