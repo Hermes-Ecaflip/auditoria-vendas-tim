@@ -27,7 +27,8 @@ Source: "..\build\windows\prerequisites\MicrosoftEdgeWebView2Setup.exe"; DestDir
 
 [Icons]
 Name: "{group}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"
-Name: "{group}\Telecel Both (Compatibilidade)"; Filename: "{app}\{#AppExeName}"; Parameters: "--software-renderer"
+Name: "{group}\Telecel Both (Modo estável)"; Filename: "{app}\{#AppExeName}"
+Name: "{group}\Telecel Both (Aceleração gráfica)"; Filename: "{app}\{#AppExeName}"; Parameters: "--hardware-renderer"
 Name: "{autodesktop}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Tasks]
