@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, parseDateOnly } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -86,5 +86,32 @@ const chipWithOnlyPlanValue = filterStandaloneChipSwaps(
   []
 );
 assert.equal(chipWithOnlyPlanValue.datasys.length, 0, "Plano preenchido sozinho não transforma troca de chip em migração.");
+
+
+assert.equal(isNamedStore("PLANALTINA"), true);
+assert.equal(isNamedStore("LOJA TAGUATINGA NORTE"), true);
+assert.equal(isNamedStore("CS60_MGBSBI_RV3063_A007"), false);
+assert.equal(isNamedStore("RN90_MGPMPI_PT0001_A006"), false);
+assert.equal(isNamedStore(""), false);
+
+assert.equal(isPrepaidPlanSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }), true);
+assert.equal(isPrepaidPlanSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }), true);
+assert.equal(isPrepaidPlanSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), false);
+assert.equal(isPlanSaleOperation({ operation: "trc_plano" }), true);
+assert.equal(isPlanSaleOperation({ operation: "ativ_pos_fat" }), true);
+assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
+assert.equal(isPlanSaleOperation({ operation: "migr_pre_pos_fat" }), true);
+assert.equal(isPlanSaleOperation({ operation: "migr_pre_cont_fat" }), true);
+
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black Família" }), true);
+assert.equal(requiresCbcfForSale({ operation: "trc_plano", plan: "TIM Controle Smart" }), true);
+assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), true);
+assert.equal(requiresCbcfForSale({ operation: "migr_pre_cont_exp", plan: "TIM CONTROLE PRO EXPRESS" }), false);
+assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_exp", plan: "TIM Black A Express 9 1" }), false);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM CONTROLE FIT MENSAL 1.0" }), false);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }), false);
+assert.equal(isExpressOrFitPlan({ plan: "TIM CONTROLE FIT MENSAL 1.0" }), true);
+assert.equal(isExpressOrFitPlan({ plan: "TIM Black A Express 9 1" }), true);
+assert.equal(isDeviceOrAccessorySale({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), true);
 
 console.log("Fallback report matching tests passed.");
