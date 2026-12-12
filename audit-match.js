@@ -151,5 +151,61 @@
     };
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, parseDateOnly };
+
+  function operationText(row) {
+    return normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
+  }
+
+  function targetPlanText(row) {
+    const raw = row?.raw || {};
+    return normalizeHeader(row?.planKey || row?.plan || raw["Plano Habilitação"] ||
+      raw["Nome do Plano"] || raw["Plano Habilita"] || "");
+  }
+
+  function isPrepaidPlanSale(row) {
+    const operation = operationText(row);
+    const plan = targetPlanText(row);
+    const prepaidActivation = /ativacaopre|ativpre|prepaid|prepag/.test(operation);
+    const prepaidTargetPlan = plan === "pre" || plan.includes("timpre") ||
+      plan.includes("prepag") || plan.includes("prepaid");
+    return prepaidActivation || prepaidTargetPlan;
+  }
+
+  function isExpressOrFitPlan(row) {
+    const operation = operationText(row);
+    const plan = targetPlanText(row);
+    return plan.includes("express") || plan.includes("fit") ||
+      /(?:exp|fit)$/.test(operation);
+  }
+
+  function isPlanSaleOperation(row) {
+    const operation = operationText(row);
+    return /(ativposfat|ativcontfat|ativposexp|ativcontexp|migr(?:tt)?pre(?:pos|cont)(?:fat|exp)|migracao|trcplano|trocadeplano|mudancadeplano|upgrade|portabilidade|ativacaocontrole|ativacaopos|ativacaodeplano)/.test(operation);
+  }
+
+  function isDeviceOrAccessorySale(row) {
+    const raw = row?.raw || {};
+    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
+    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
+    return stock.includes("aparelho") || productType === "ap" ||
+      row?.serialType === "imei" || Boolean(row?.imeiKey) ||
+      stock.includes("acessorio") || productType === "ac" ||
+      Boolean(row?.accessorySerialKey || row?.accessorySerial);
+  }
+
+  function requiresCbcfForSale(row) {
+    if (isPrepaidPlanSale(row)) return false;
+    if (isDeviceOrAccessorySale(row)) return true;
+    if (!isPlanSaleOperation(row)) return false;
+    return !isExpressOrFitPlan(row);
+  }
+
+  function isNamedStore(value) {
+    const store = String(value ?? "").trim();
+    if (!store || /^(nao identificad[oa]|n\/a|sem loja|-)$/i.test(store)) return false;
+    // Códigos operacionais como CS60_MGBSBI_RV3063_A007 e RN90_... não são nomes de loja.
+    return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
+  }
+
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly };
 });
