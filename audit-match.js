@@ -200,6 +200,130 @@
     return !isExpressOrFitPlan(row);
   }
 
+
+  function describeAuditResult(row) {
+    const item = row || {};
+    const errors = Array.isArray(item.errors) ? item.errors.filter(Boolean) : [];
+    const lines = item.sourceRows || {};
+    const lineInfo = [
+      Array.isArray(lines.datasys) && lines.datasys.length ? "Datasys linha(s) " + lines.datasys.join(", ") : "",
+      Array.isArray(lines.thalles) && lines.thalles.length ? "Thalles linha(s) " + lines.thalles.join(", ") : ""
+    ].filter(Boolean).join("; ");
+    const appendLineInfo = reason => lineInfo ? reason + " (" + lineInfo + ")." : reason;
+    const gsm = String(item.gsm ?? "").replace(/\\D/g, "");
+    const check = item.cbcfSaleCheck || {};
+    const checkStatus = String(check.status || "").toLowerCase();
+    const checkLabel = String(check.label || "").trim();
+    const statuses = Object.entries(item.thallesStatuses || {})
+      .map(([status, count]) => (normalizeHeader(status) === "green" ? "Liberado" : String(status || "Não informado")) + " (" + count + ")")
+      .join("; ");
+    const duplicateNote = item.duplicateConflict
+      ? " Há também chave/ID repetido com dados divergentes" +
+        (Array.isArray(item.duplicateConflictFields) && item.duplicateConflictFields.length
+          ? " nos campos: " + item.duplicateConflictFields.join(", ") : "") + "."
+      : "";
+
+    if (errors.length) {
+      return {
+        reason: appendLineInfo(errors.join("; ") + duplicateNote),
+        action: "Corrigir a divergência indicada e conferir novamente os campos correspondentes nos relatórios de origem."
+      };
+    }
+
+    if (checkStatus === "no_fidelity_on_sale_date" || item.cbcf === "no") {
+      return {
+        reason: appendLineInfo("O CBCF não apresentou fidelização vigente na data da venda." + duplicateNote),
+        action: "Revisar o contrato e as datas de vigência no CBCF. Confirmar se a operação realmente deveria gerar fidelização antes de manter a reprovação."
+      };
+    }
+
+    if (item.duplicateConflict) {
+      return {
+        reason: appendLineInfo("ID de pacote/chave repetido com dados divergentes; a associação automática foi bloqueada." + duplicateNote),
+        action: "Comparar as linhas duplicadas nos arquivos originais e confirmar qual registro representa a venda correta, sem excluir evidências."
+      };
+    }
+
+    const transactionMatched = item.transactionMatched === true;
+    if (!transactionMatched) {
+      if (gsm.length < 10 || gsm.length > 13) {
+        return {
+          reason: appendLineInfo("GSM ausente ou inválido; não foi possível cruzar a venda com segurança." + (item.matchType ? " " + item.matchType : "")),
+          action: "Localizar e corrigir o GSM na fonte original. Depois, conferir protocolo/Siebel e CPF/CNPJ para realizar o vínculo."
+        };
+      }
+      let reason;
+      let action;
+      if (item.source === "Thalles") {
+        reason = item.protocol
+          ? "Registro do Thalles sem par confirmado no Datasys para o protocolo/pacote " + item.protocol + "."
+          : "Registro do Thalles sem par confirmado no Datasys; não há protocolo/pacote comum identificado.";
+        action = "Verificar se a venda consta no Datasys e comparar protocolo/Siebel, ID do pacote, GSM e CPF/CNPJ. Não associar usando apenas o GSM.";
+      } else {
+        reason = item.protocol
+          ? "Registro do Datasys sem correspondência confirmada no Thalles para o protocolo/Siebel " + item.protocol + "."
+          : "Não foi encontrado identificador transacional comum entre Datasys e Thalles.";
+        action = "Pesquisar o mesmo pedido/protocolo no Thalles e conferir se o número foi exportado corretamente. Quando não houver protocolo comum, validar CPF/CNPJ + GSM únicos; não forçar vínculo apenas pelo GSM.";
+      }
+      if (item.matchType && !/sem identificador transacional comum|sem correspondencia|sem par identificado/i.test(item.matchType)) {
+        reason += " Detalhe: " + item.matchType;
+      }
+      return { reason: appendLineInfo(reason + duplicateNote), action };
+    }
+
+    if (item.greenConfirmed !== true) {
+      return {
+        reason: appendLineInfo("Vínculo encontrado, mas a venda ainda não tem status Green/Liberado confirmado no Thalles." +
+          (statuses ? " Status registrado: " + statuses + "." : " O status do Thalles está vazio ou não foi informado.") + duplicateNote),
+        action: "Conferir a validação da venda no Thalles e identificar o motivo do status atual. Só considerar Liberado após confirmação explícita do status Green."
+      };
+    }
+
+    if (item.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(checkStatus) && item.cbcf !== "yes") {
+      const statusActions = {
+        sale_contract_missing: "Obter o número do contrato e conferir se ele pertence ao GSM e à venda.",
+        contract_not_matched: "Consultar o CBCF com o GSM e o número exato do contrato; confirmar a correspondência.",
+        ambiguous_contract_match: "Revisar os contratos encontrados e identificar o contrato exato da venda.",
+        sale_document_ambiguous: "Corrigir/confirmar o CPF ou CNPJ do cliente na origem antes da consulta.",
+        sale_transaction_unmatched: "Resolver o vínculo Datasys/Thalles antes de avaliar a fidelização.",
+        sale_date_missing: "Completar a data da venda no relatório de origem.",
+        sale_date_ambiguous: "Confirmar a data correta da venda entre as fontes.",
+        no_contract_found: "Consultar novamente o CBCF com GSM e contrato corretos; registrar se não houver contrato.",
+        cbcf_lookup_error: "Repetir a consulta CBCF e verificar o erro de acesso/leitura.",
+        fidelity_read_incomplete: "Abrir e conferir as abas de fidelizações correntes e terminadas no CBCF.",
+        period_indeterminate: "Conferir as datas de início e término da fidelização no CBCF."
+      };
+      const statusReasons = {
+        sale_contract_missing: "Número do contrato ausente nos relatórios.",
+        contract_not_matched: "Contrato da venda não localizado no CBCF.",
+        ambiguous_contract_match: "Mais de um contrato compatível; associação ambígua.",
+        sale_document_ambiguous: "CPF/CNPJ ambíguo nos dados da venda.",
+        sale_transaction_unmatched: "Venda sem vínculo confirmado entre as fontes.",
+        sale_date_missing: "Data da venda ausente.",
+        sale_date_ambiguous: "Mais de uma data possível para a venda.",
+        no_contract_found: "Nenhum contrato encontrado no CBCF.",
+        cbcf_lookup_error: "Ocorreu erro durante a consulta CBCF.",
+        fidelity_read_incomplete: "A leitura das abas de fidelização do CBCF não foi concluída.",
+        period_indeterminate: "As datas disponíveis não permitem confirmar a vigência."
+      };
+      const reason = statusReasons[checkStatus] || checkLabel || "A consulta CBCF ainda não confirmou a fidelização na data da venda.";
+      const action = statusActions[checkStatus] || "Consultar o CBCF com operador autorizado e conferir contrato, GSM e vigência na data da venda.";
+      return { reason: appendLineInfo("Validação CBCF pendente: " + reason + duplicateNote), action };
+    }
+
+    if (item.docCenterStatus && normalizeHeader(item.docCenterStatus) !== "liberado") {
+      return {
+        reason: appendLineInfo("Vínculo comercial conferido, mas a documentação ainda não está liberada no Doc Center: " + item.docCenterStatus + "." + duplicateNote),
+        action: "Revisar a documentação no Doc Center e concluir a validação documental."
+      };
+    }
+
+    return {
+      reason: appendLineInfo("Vínculo e validações concluídos com os dados disponíveis; status Liberado." + duplicateNote),
+      action: "Nenhuma ação pendente. Manter os relatórios e as evidências da auditoria arquivados."
+    };
+  }
+
   function isNamedStore(value) {
     const store = String(value ?? "").trim();
     if (!store || /^(nao identificad[oa]|n\/a|sem loja|-)$/i.test(store)) return false;
@@ -207,5 +331,5 @@
     return !/^[A-Z]{2}\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, filterEligibleCbcfSales, filterStandaloneChipSwaps, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly };
 });
