@@ -326,7 +326,7 @@
     const thRows = Array.isArray(thallesRows) ? thallesRows : [];
     const types = [...new Set(dsRows.map(requiredThallesDocumentType).filter(Boolean))];
     const contractNumbers = rows => [...new Set(rows
-      .map(row => String(row?.contract || "").replace(/\\D/g, ""))
+      .map(row => String(row?.contract || "").replace(/[^0-9]/g, ""))
       .filter(Boolean))];
     const datasysContracts = contractNumbers(dsRows);
     const thallesContracts = new Set(contractNumbers(thRows));
