@@ -144,6 +144,19 @@ const noContractEvidence = evaluateThallesDocumentation(
 assert.equal(noContractEvidence.missing, false);
 assert.equal(noContractEvidence.contractMissingInDatasys, true);
 
+const formattedContract = evaluateThallesDocumentation(
+  [{ raw: { "Tipo Produto": "AP" }, contract: "123.456/789-00" }],
+  [{ contract: "12345678900" }]
+);
+assert.equal(formattedContract.missing, false);
+assert.equal(formattedContract.found, true);
+
+const missingDocumentationDiagnostic = describeAuditResult({
+  errors: ["Documentação não enviada — Plano faturado: contrato 123456 não localizado no relatório Thalles."]
+});
+assert.match(missingDocumentationDiagnostic.reason, /Documentação não enviada/);
+assert.match(missingDocumentationDiagnostic.action, /Solicitar.*Thalles/);
+
 const expressIsExcluded = evaluateThallesDocumentation(
   [{ operation: "migr_pre_pos_exp", plan: "TIM Express", contract: "777" }],
   []
