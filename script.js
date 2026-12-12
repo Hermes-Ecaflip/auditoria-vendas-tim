@@ -1132,8 +1132,7 @@
       const missingDocumentation = row.errors.some(error => normalize(error).includes("documentacaonaoenviada"));
       return { label: missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria", className: "error", released: false };
     }
-    const fidelityFailure = new Set(["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]);
-    if (row.cbcfRequired && fidelityFailure.has(String(row.cbcfSaleCheck?.status || "").toLowerCase())) {
+    if (row.cbcfRequired && window.TelecelAuditMatch.isFidelityNotCreatedStatus(row.cbcfSaleCheck?.status)) {
       return { label: "Erro de fidelidade — Fidelidade não criada", className: "error", released: false };
     }
     if (row.duplicateConflict) return { label: "Revisão manual de duplicidade", className: "pending", released: false };
