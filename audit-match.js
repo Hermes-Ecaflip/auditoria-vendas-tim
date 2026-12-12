@@ -321,6 +321,29 @@
     return "";
   }
 
+  function evaluateThallesDocumentation(datasysRows, thallesRows) {
+    const dsRows = Array.isArray(datasysRows) ? datasysRows : [];
+    const thRows = Array.isArray(thallesRows) ? thallesRows : [];
+    const types = [...new Set(dsRows.map(requiredThallesDocumentType).filter(Boolean))];
+    const contractNumbers = rows => [...new Set(rows
+      .map(row => String(row?.contract || "").replace(/\\D/g, ""))
+      .filter(Boolean))];
+    const datasysContracts = contractNumbers(dsRows);
+    const thallesContracts = new Set(contractNumbers(thRows));
+    const contract = datasysContracts.length === 1 ? datasysContracts[0] : "";
+    const found = Boolean(contract && thallesContracts.has(contract));
+    const missing = types.length > 0 && Boolean(contract) && !found;
+    return {
+      required: types.length > 0,
+      types,
+      contract,
+      found,
+      missing,
+      ambiguous: datasysContracts.length > 1,
+      contractMissingInDatasys: types.length > 0 && datasysContracts.length === 0
+    };
+  }
+
 
   function describeAuditResult(row) {
     const item = row || {};
@@ -456,5 +479,5 @@
     return !/^[A-Z]{2}\\d{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, resolveSemanticHeader };
 });
