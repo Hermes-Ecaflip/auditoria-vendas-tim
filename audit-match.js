@@ -210,7 +210,7 @@
       Array.isArray(lines.thalles) && lines.thalles.length ? "Thalles linha(s) " + lines.thalles.join(", ") : ""
     ].filter(Boolean).join("; ");
     const appendLineInfo = reason => lineInfo ? reason + " (" + lineInfo + ")." : reason;
-    const gsm = String(item.gsm ?? "").replace(/\\D/g, "");
+    const gsm = String(item.gsm ?? "").replace(/\D/g, "");
     const check = item.cbcfSaleCheck || {};
     const checkStatus = String(check.status || "").toLowerCase();
     const checkLabel = String(check.label || "").trim();
