@@ -270,6 +270,15 @@ assert.equal(products.isTimAccessory({ raw: { "Aparelho": "TV SAMSUNG VISION AI 
 assert.equal(products.isTimAccessory({ raw: { "Aparelho": "CAPA DE CELULAR GENÉRICA" } }), false);
 assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), false);
 assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), true);
+assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), false);
+assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), false);
+assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
+for (const status of ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]) {
+  const diagnostic = describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status, label: "CBCF sem fidelização" } });
+  assert.match(diagnostic.reason, /Erro de fidelidade — Fidelidade não criada/);
+  assert.match(diagnostic.action, /criação ou regularização da fidelização/);
+}
+
 assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), false);
 assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), true);
 assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
