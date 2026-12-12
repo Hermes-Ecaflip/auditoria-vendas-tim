@@ -395,6 +395,8 @@
     saleId: ["numeropv", "iddopacote", "idpacote", "pedido"],
     date: ["datapedido", "datadatransacao", "datadecriacao", "datavenda"],
     contract: ["numerodocontrato", "contrato"],
+    productCode: ["codproduto", "codigoproduto", "codigoitem", "codigomaterial", "sku", "material"],
+    productDescription: ["aparelho", "descricaocomercial", "descricaosap", "descricao", "produto", "nomeproduto"],
     transactionId: ["numeroordemsiebel", "numerodaordemsiebel", "protocolo"],
     accessorySerial: ["serialacessorio", "serialdoacessorio"],
     iccid: ["iccid", "serialchip", "numeroseriedochip"],
@@ -422,6 +424,8 @@
     // mas não exigirá contrato/fidelização.
     if (window.TelecelAuditMatch.isPrepaidPlanSale(row)) return true;
     if (row.source === "Thalles") return false;
+    // Acessório de terceiros não gera fidelização nem deve entrar no volume de auditoria.
+    if (itemClass === "acessorio_terceiro") return true;
     if (isChip && /ativacaopre|ativpre|prepaid|prepag/.test(op) && !row.imeiKey) return true;
     // Troca de chip é decidida depois, com Datasys e Thales juntos, pelo protocolo/Siebel.
     return false;
@@ -432,7 +436,9 @@
     const label = normalize(item.modality || item.operation);
     if (stock.includes("chip") || type === "ch") return "chip";
     if (stock.includes("aparelho") || type === "ap") return "aparelho";
-    if (stock.includes("acessorio") || type === "ac") return "acessorio";
+    if (stock.includes("acessorio") || type === "ac") {
+      return window.TelecelAuditProducts?.isTimAccessory(item) ? "acessorio_tim" : "acessorio_terceiro";
+    }
     if (stock.includes("servico") || type === "sv") return "servico";
     if (stock.includes("seguro") || stock.includes("garantia") || type === "se") return "seguro/garantia";
     if (label.includes("fibra") || label.includes("ultrafibra")) return "fibra";
@@ -558,6 +564,8 @@
       headers.forEach((header, index) => raw[header] = values[index] ?? "");
       const item = { raw, source };
       Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
+      item.productCode = columns.productCode ? digits(raw[columns.productCode]) : "";
+      item.productDescription = columns.productDescription ? clean(raw[columns.productDescription]) : "";
       item.storeCode = storeCodeHeader ? clean(raw[storeCodeHeader]) : "";
       if (!item.imei && item.iccid) item.imei = item.iccid;
       item.sheetRow = headerIndex + sourceIndex + 2;
@@ -1120,6 +1128,10 @@
       const missingDocumentation = row.errors.some(error => normalize(error).includes("documentacaonaoenviada"));
       return { label: missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria", className: "error", released: false };
     }
+    const fidelityFailure = new Set(["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]);
+    if (row.cbcfRequired && fidelityFailure.has(String(row.cbcfSaleCheck?.status || "").toLowerCase())) {
+      return { label: "Erro de fidelidade — Fidelidade não criada", className: "error", released: false };
+    }
     if (row.duplicateConflict) return { label: "Revisão manual de duplicidade", className: "pending", released: false };
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     const cbcfStatus = saleCheckStatus === "fidelity_active_on_sale_date" ? "yes"
@@ -1458,7 +1470,7 @@
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>{const diagnostic=window.TelecelAuditMatch.describeAuditResult(row);const category=categoryOf(row);return {GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType||"Sem detalhes de cruzamento","Motivo / evidência":diagnostic.reason,"Ação recomendada":diagnostic.action,"Ação na planilha":"Manter","Observação do usuário":"","Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.length?row.errors.join(" | "):category==="released"?"Nenhuma divergência confirmada":diagnostic.reason,Resultado:category==="released"?"Liberado":category==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+diagnostic.reason};});
+    const rows=selected.map(row=>{const diagnostic=window.TelecelAuditMatch.describeAuditResult(row);const category=categoryOf(row);return {"Linha (GSM)":row.gsm,"CPF/CNPJ":row.cpfCnpj||"",Contrato:row.contract||"",Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType||"Sem detalhes de cruzamento","Motivo / evidência":diagnostic.reason,"Ação recomendada":diagnostic.action,"Ação na planilha":"Manter","Observação do usuário":"","Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.length?row.errors.join(" | "):category==="released"?"Nenhuma divergência confirmada":diagnostic.reason,Resultado:category==="released"?"Liberado":category==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+diagnostic.reason};});
     const workbook=XLSX.utils.book_new(), headers=Object.keys(rows[0]), sheet=XLSX.utils.json_to_sheet(rows);
     sheet["!cols"]=headers.map(key=>({wch:key==="Motivo / evidência"?58:key==="Ação recomendada"?62:key==="Cruzamento"?48:key==="Ação na planilha"?20:key==="Observação do usuário"?38:Math.min(36,Math.max(14,key.length+3))}));
     applyWorksheetAutoFilter(sheet);
@@ -1487,6 +1499,7 @@
     };
     const headers = [
       "ID auditoria", "Situação", "Motivo / evidência", "Ação recomendada",
+      "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente",
       "Pedido Datasys", "Protocolo / ordem Siebel Datasys", "GSM Datasys", "Loja Datasys", "Vendedor Datasys",
       "Operação Datasys", "Plano Datasys", "IMEI Datasys", "ICCID Datasys",
       "ID pacote Thales", "Protocolo Thales", "GSM Thales", "Loja Thales", "Vendedor Thales",
@@ -1505,6 +1518,7 @@
       const recommendation = diagnostic.action;
       return [
         result.id || "", status, reason, recommendation,
+        result.gsm || "", result.cpfCnpj || "", result.contract || "",
         value(ds, ["Pedido", "PV", "ID do pacote"]) || ds.order || "", value(ds, ["Número da Ordem Siebel", "Protocolo"]) || ds.protocol || "",
         ds.gsm || "", ds.store || "", ds.seller || "", ds.operation || ds.modality || "", ds.plan || "",
         ds.serialType === "imei" ? ds.imei : "", ds.serialType === "iccid" ? (ds.iccid || ds.imei) : "",
