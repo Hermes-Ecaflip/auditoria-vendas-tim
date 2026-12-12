@@ -116,3 +116,6 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 
 
 **Aprimoramentos 1.0.9:** o histórico local passou a manter um índice leve de metadados, evitando carregar todas as auditorias completas na abertura. A restauração da última auditoria e a verificação do agente CBCF são adiadas até a interface aparecer. O relatório Excel inclui Linha (GSM), CPF/CNPJ e Contrato. A ausência de contrato/fidelização confirmada no CBCF para operações elegíveis retorna **Erro de fidelidade — Fidelidade não criada**. A elegibilidade de acessórios usa apenas os 119 códigos e descrições da aba **ACESSÓRIOS REV** da tabela de preços TIM/Telecel; acessórios de terceiros não entram na auditoria.
+
+
+**Estabilidade na abertura (1.0.9):** o aplicativo inicia com renderização por software e aguarda o DOM estar pronto antes de exibir a janela. O histórico do seletor usa um índice leve e a restauração da última auditoria ocorre depois da primeira renderização. O Menu Iniciar oferece um atalho alternativo **Telecel Both (Aceleração gráfica)**, caso o hardware do computador funcione melhor com aceleração.
