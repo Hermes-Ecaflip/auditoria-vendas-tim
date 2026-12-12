@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -289,6 +289,13 @@ for (const status of ["no_contract_found", "contract_not_matched", "no_fidelity_
   const diagnostic = describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status, label: "CBCF sem fidelização" } });
   assert.match(diagnostic.reason, /Erro de fidelidade — Fidelidade não criada/);
   assert.match(diagnostic.action, /criação ou regularização da fidelização/);
+}
+
+for (const status of ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]) {
+  assert.equal(isFidelityNotCreatedStatus(status), true);
+}
+for (const status of ["fidelity_read_incomplete", "period_indeterminate", "sale_date_missing", "ambiguous_contract_match"]) {
+  assert.equal(isFidelityNotCreatedStatus(status), false);
 }
 
 console.log("Audit matching and diagnostic tests passed.");
