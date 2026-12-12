@@ -23,6 +23,11 @@ jobs:
       - name: Run audit helper unit tests
         run: python -m unittest discover -s tests -v
       - name: Check JavaScript syntax
-        run: node --check script.js
+        run: |
+          node --check script.js
+          node --check audit-products.js
+          node --check audit-match.js
+      - name: Run JavaScript audit matching tests
+        run: node tests/test_audit_match.js
       - name: Test Excel filters and cell styling
         run: node tests/test_excel_export.js
