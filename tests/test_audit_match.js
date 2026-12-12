@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -113,6 +113,43 @@ assert.equal(requiresCbcfForSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }
 assert.equal(isExpressOrFitPlan({ plan: "TIM CONTROLE FIT MENSAL 1.0" }), true);
 assert.equal(isExpressOrFitPlan({ plan: "TIM Black A Express 9 1" }), true);
 assert.equal(isDeviceOrAccessorySale({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), true);
+
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "Plano faturado");
+assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), "Plano faturado");
+assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: "TIM Black Express" }), "");
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
+assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Fibra" }, operation: "Venda Fibra" }), "Fibra");
+assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), "Aparelho");
+assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC" } }), "Acessório TIM");
+
+const missingPlanDoc = evaluateThallesDocumentation(
+  [{ operation: "ativ_pos_fat", plan: "TIM Black", contract: "123456" }],
+  [{ contract: "998877" }]
+);
+assert.equal(missingPlanDoc.missing, true);
+assert.equal(missingPlanDoc.contract, "123456");
+assert.deepEqual(missingPlanDoc.types, ["Plano faturado"]);
+
+const sentFiberDoc = evaluateThallesDocumentation(
+  [{ raw: { "Grupo Estoque": "Fibra" }, contract: "222333" }],
+  [{ contract: "222333" }]
+);
+assert.equal(sentFiberDoc.missing, false);
+assert.equal(sentFiberDoc.found, true);
+
+const noContractEvidence = evaluateThallesDocumentation(
+  [{ raw: { "Grupo Estoque": "Aparelho" }, contract: "" }],
+  []
+);
+assert.equal(noContractEvidence.missing, false);
+assert.equal(noContractEvidence.contractMissingInDatasys, true);
+
+const expressIsExcluded = evaluateThallesDocumentation(
+  [{ operation: "migr_pre_pos_exp", plan: "TIM Express", contract: "777" }],
+  []
+);
+assert.equal(expressIsExcluded.required, false);
+
 
 
 const unmatchedDatasys = describeAuditResult({
