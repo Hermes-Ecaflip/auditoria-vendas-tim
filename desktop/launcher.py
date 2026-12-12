@@ -96,6 +96,11 @@ def main() -> int:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
     logger.info("Iniciando aplicativo Telecel Both.")
+    if "--software-renderer" in sys.argv:
+        existing_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
+        if "--disable-gpu" not in existing_args:
+            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (existing_args + " --disable-gpu").strip()
+        logger.warning("Modo de compatibilidade ativo: aceleração gráfica do WebView2 desativada.")
 
     profile_dir = data_dir / "cbcf-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
