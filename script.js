@@ -1,5 +1,24 @@
 (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
+  let xlsxLoadPromise = null;
+  function ensureXlsx() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (xlsxLoadPromise) return xlsxLoadPromise;
+    xlsxLoadPromise = new Promise((resolve, reject) => {
+      const library = document.createElement("script");
+      library.src = "./xlsx-js-style.bundle.js?v=lazy-20261212";
+      library.async = true;
+      library.onload = () => window.XLSX
+        ? resolve(window.XLSX)
+        : reject(new Error("A biblioteca Excel foi carregada, mas não ficou disponível."));
+      library.onerror = () => reject(new Error("Não foi possível carregar a biblioteca Excel."));
+      document.head.appendChild(library);
+    }).catch(error => {
+      xlsxLoadPromise = null;
+      throw error;
+    });
+    return xlsxLoadPromise;
+  }
   const themeButton = $("#theme-toggle");
   function applyTheme(theme) {
     const dark = theme === "dark";
@@ -574,7 +593,7 @@
     return { rows: valid, pending, allRows: candidates, columns, totalRead: parsed.length, ignored: ignoredRows.length };
   }
   async function readFile(file, source) {
-    if (!window.XLSX) throw new Error("A biblioteca de leitura do Excel não carregou. Atualize a página e tente novamente.");
+    await ensureXlsx();
     const buffer = await file.arrayBuffer();
     const workbook = XLSX.read(buffer, { type: "array", raw: false, cellDates: false });
     const names = workbook.SheetNames || [];
@@ -759,6 +778,18 @@
       const transactionMatched = Boolean(matched || (isGroup && transactionCandidates.length > 0));
       const validationErrors = [];
       const duplicateConflict = otherRows.some(row => row.duplicateConflict);
+      const documentationTypes = [...new Set(groupDatasys
+        .map(item => window.TelecelAuditMatch.requiredThallesDocumentType(item))
+        .filter(Boolean))];
+      const datasysContractNumbers = [...new Set(groupDatasys.map(item => digits(item.contract)).filter(Boolean))];
+      const thallesContractNumbers = new Set(thalles.map(item => digits(item.contract)).filter(Boolean));
+      const expectedContractNumber = datasysContractNumbers.length === 1 ? datasysContractNumbers[0] : "";
+      const documentationMissing = documentationTypes.length > 0 &&
+        Boolean(expectedContractNumber) && !thallesContractNumbers.has(expectedContractNumber);
+      if (documentationMissing) {
+        validationErrors.push("Documentação não enviada — " + documentationTypes.join(", ") +
+          ": contrato " + expectedContractNumber + " não localizado no relatório Thalles.");
+      }
       if (fieldChecks.gsmStatus === "diverge") validationErrors.push("GSM diverge entre Datasys e Thalles");
       if (fieldChecks.planStatus === "diverge") validationErrors.push("Plano diverge entre Datasys e Thalles");
       if (fieldChecks.serialStatus === "diverge") validationErrors.push("IMEI/serial diverge entre os relatórios");
@@ -831,6 +862,10 @@
         fieldChecks,
         duplicateConflict,
         duplicateConflictFields: [...new Set(otherRows.flatMap(row => row.duplicateConflictFields || []))],
+        documentationRequired: documentationTypes.length > 0,
+        documentationTypes,
+        documentationMissing,
+        expectedContractNumber,
         errors: validationErrors,
         matchType,
         groupItemCount: groupDatasys.length,
@@ -1085,7 +1120,10 @@
     $("#filter-count").textContent="Mostrando "+total+" de "+state.results.length+" vendas";
   }
   function resultState(row) {
-    if ((row.errors || []).length) return { label: "Reprovada na auditoria", className: "error", released: false };
+    if ((row.errors || []).length) {
+      const missingDocumentation = row.errors.some(error => normalize(error).includes("documentacaonaoenviada"));
+      return { label: missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria", className: "error", released: false };
+    }
     if (row.duplicateConflict) return { label: "Revisão manual de duplicidade", className: "pending", released: false };
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     const cbcfStatus = saleCheckStatus === "fidelity_active_on_sale_date" ? "yes"
@@ -1382,6 +1420,22 @@
     sheet["!autofilter"] = { ref: sheet["!ref"] };
   }
 
+  function addExcelUserGuide(workbook) {
+    const rows = [
+      ["PERSONALIZAÇÃO DO RELATÓRIO"],
+      ["Coluna", "Como usar"],
+      ["Ação na planilha", "Em cada venda, altere o valor padrão Manter para Ocultar ou Excluir."],
+      ["Manter", "Mantém o registro no relatório."],
+      ["Ocultar", "Use o filtro da coluna Ação na planilha para desmarcar Ocultar. O registro permanece salvo no arquivo."],
+      ["Excluir", "Filtre Excluir, selecione as linhas visíveis e use Excluir Linhas no Excel para remover definitivamente."],
+      ["Observação do usuário", "Campo livre para anotar o motivo da ocultação ou exclusão."],
+      ["Importante", "Essas alterações afetam somente a cópia do Excel. Não alteram os arquivos Datasys/Thalles nem o histórico original da auditoria."]
+    ];
+    const sheet = XLSX.utils.aoa_to_sheet(rows);
+    sheet["!cols"] = [{ wch: 26 }, { wch: 105 }];
+    XLSX.utils.book_append_sheet(workbook, sheet, "Instruções");
+  }
+
   function applyFullReportStatusStyles(sheet, headers, sourceRows) {
     const customerColumn = headers.indexOf("Cliente");
     const resultColumn = headers.indexOf("Resultado");
@@ -1403,18 +1457,23 @@
   }
 
   async function exportExcel(mode) {
+    try { await ensureXlsx(); }
+    catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
     if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
     const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
     if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>{const diagnostic=window.TelecelAuditMatch.describeAuditResult(row);const category=categoryOf(row);return {GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType||"Sem detalhes de cruzamento","Motivo / evidência":diagnostic.reason,"Ação recomendada":diagnostic.action,"Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.length?row.errors.join(" | "):category==="released"?"Nenhuma divergência confirmada":diagnostic.reason,Resultado:category==="released"?"Liberado":category==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+diagnostic.reason};});
+    const rows=selected.map(row=>{const diagnostic=window.TelecelAuditMatch.describeAuditResult(row);const category=categoryOf(row);return {GSM:row.gsm,Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType||"Sem detalhes de cruzamento","Motivo / evidência":diagnostic.reason,"Ação recomendada":diagnostic.action,"Ação na planilha":"Manter","Observação do usuário":"","Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.length?row.errors.join(" | "):category==="released"?"Nenhuma divergência confirmada":diagnostic.reason,Resultado:category==="released"?"Liberado":category==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+diagnostic.reason};});
     const workbook=XLSX.utils.book_new(), headers=Object.keys(rows[0]), sheet=XLSX.utils.json_to_sheet(rows);
-    sheet["!cols"]=headers.map(key=>({wch:key==="Motivo / evidência"?58:key==="Ação recomendada"?62:key==="Cruzamento"?48:Math.min(36,Math.max(14,key.length+3))}));
+    addExcelUserGuide(workbook);
+    sheet["!cols"]=headers.map(key=>({wch:key==="Motivo / evidência"?58:key==="Ação recomendada"?62:key==="Cruzamento"?48:key==="Ação na planilha"?20:key==="Observação do usuário"?38:Math.min(36,Math.max(14,key.length+3))}));
     applyWorksheetAutoFilter(sheet);
     applyFullReportStatusStyles(sheet, headers, selected);
     XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
     await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
   async function exportTwoSourceReport() {
+    try { await ensureXlsx(); }
+    catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
     if (!state.analyzed || !state.results.length) {
       $("#import-status").textContent = "Conclua a conferência dos relatórios Datasys e Thales antes de exportar.";
       return;
