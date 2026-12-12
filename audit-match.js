@@ -331,8 +331,9 @@
     const raw = row?.raw || {};
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || raw["Grupo"] || "");
     const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
-    const label = normalizeHeader([row?.operation, row?.modality, row?.orderType,
-      raw["Descrição do Produto"] || raw["Produto"] || raw["Descrição"] || ""].join(" "));
+    const label = normalizeHeader([row?.operation, row?.modality, row?.orderType, row?.plan,
+      raw["Plano"] || raw["Nome do Plano"] || raw["Plano Habilitação"] ||
+      raw["Descrição do Produto"] || raw["Descrição Comercial"] || raw["Produto"] || raw["Descrição"] || ""].join(" "));
     if (stock.includes("fibra") || label.includes("fibra") || label.includes("ultrafibra")) return "Fibra";
     if (stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey)) return "Aparelho";
     if (isTimAccessorySale(row)) return "Acessório TIM";
