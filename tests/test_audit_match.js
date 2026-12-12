@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const products = require("../audit-products.js");
 const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
@@ -260,5 +261,25 @@ const ambiguousComposite = buildFallbackMatches(
   [{ gsmKey: "61999990000", cpfCnpjKey: "12345678901", planKey: "timblack", saleDateISO: "2026-12-10" }]
 );
 assert.equal(ambiguousComposite.size, 0, "Ambiguous source rows must remain unmerged.");
+
+// Only the 119 official codes from the TIM accessory price list qualify.
+assert.equal(products.productCount, 119);
+assert.equal(products.isTimAccessory({ raw: { "Cod Produto": "4017240", "Tipo Produto": "AC" } }), true);
+assert.equal(products.isTimAccessory({ raw: { "Cod Produto": "9999999", "Tipo Produto": "AC", "Grupo Estoque": "Acessório" } }), false);
+assert.equal(products.isTimAccessory({ raw: { "Aparelho": "TV SAMSUNG VISION AI 50 QLED 2025-PRETO" } }), true);
+assert.equal(products.isTimAccessory({ raw: { "Aparelho": "CAPA DE CELULAR GENÉRICA" } }), false);
+assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), false);
+assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), true);
+assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Grupo Estoque": "Acessório", "Cod Produto": "9999999" } }), false);
+assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), true);
+assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
+assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), "Acessório TIM");
+
+// Missing CBCF contract/fidelity is a business failure, not an inconclusive audit.
+for (const status of ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]) {
+  const diagnostic = describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status, label: "CBCF sem fidelização" } });
+  assert.match(diagnostic.reason, /Erro de fidelidade — Fidelidade não criada/);
+  assert.match(diagnostic.action, /criação ou regularização da fidelização/);
+}
 
 console.log("Audit matching and diagnostic tests passed.");
