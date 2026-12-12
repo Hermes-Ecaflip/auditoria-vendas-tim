@@ -1347,13 +1347,12 @@
 
   function applyFullReportStatusStyles(sheet, headers, sourceRows) {
     const customerColumn = headers.indexOf("Cliente");
-    const divergenceColumn = headers.indexOf("Divergências");
     const resultColumn = headers.indexOf("Resultado");
     sourceRows.forEach((row, index) => {
       const category = categoryOf(row);
       const rgb = category === "released" ? "168454"
         : category === "error" ? "C83F42" : "C47A12";
-      [customerColumn, divergenceColumn, resultColumn].forEach(column => {
+      [customerColumn, resultColumn].forEach(column => {
         if (column < 0) return;
         const address = XLSX.utils.encode_cell({ r: index + 1, c: column });
         const cell = sheet[address];

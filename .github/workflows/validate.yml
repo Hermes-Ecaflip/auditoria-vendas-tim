@@ -24,3 +24,5 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check JavaScript syntax
         run: node --check script.js
+      - name: Test Excel filters and cell styling
+        run: node tests/test_excel_export.js
