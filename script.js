@@ -1495,7 +1495,7 @@
       "Operação Datasys", "Plano Datasys", "IMEI Datasys", "ICCID Datasys",
       "ID pacote Thales", "Protocolo Thales", "GSM Thales", "Loja Thales", "Vendedor Thales",
       "Operação Thales", "Plano Thales", "IMEI Thales", "Serial acessório Thales", "Status Thales",
-      "Consulta CBCF"
+      "Consulta CBCF", "Ação na planilha", "Observação do usuário"
     ];
     const rowData = result => {
       const sourceDs = (result.sourceRows?.datasys || []).map(id => datasysByRow.get(Number(id))).filter(Boolean);
@@ -1515,7 +1515,8 @@
         th.saleId || "", th.transactionId || "", th.gsm || "", th.store || "", th.seller || "",
         th.operation || th.modality || "", th.plan || "", th.serialType === "imei" ? th.imei : "",
         th.accessorySerial || "", normalize(th.status) === "green" ? "Liberado" : (th.status || ""),
-        result.cbcfSaleCheck?.label || (result.cbcfRequired ? "Aguardando validação CBCF" : "Não aplicável")
+        result.cbcfSaleCheck?.label || (result.cbcfRequired ? "Aguardando validação CBCF" : "Não aplicável"),
+        "Manter", ""
       ];
     };
     const linked = state.results.filter(row =>
@@ -1532,7 +1533,8 @@
         item.source || "", item.sourceSheet || "", item.sourceRow || "", item.packageKey || "",
         sourceRow.gsm || "", sourceRow.transactionId || sourceRow.saleId || "",
         sourceRow.operation || sourceRow.modality || "", normalize(sourceRow.status) === "green" ? "Liberado" : (sourceRow.status || ""),
-        item.reason || "Chave repetida; conferir sem descartar a linha."
+        item.reason || "Chave repetida; conferir sem descartar a linha.",
+        "Manter", ""
       ];
     });
     const summary = [
@@ -1549,6 +1551,7 @@
       ["IDs Thales únicos após deduplicação", state.sourceSummary.thallesUnique || 0]
     ];
     const workbook = XLSX.utils.book_new();
+    addExcelUserGuide(workbook);
     const addSheet = (name, columns, rows) => {
       const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
       applyWorksheetAutoFilter(sheet);
@@ -1562,7 +1565,7 @@
     addSheet("Pendências", headers, pending.map(rowData));
     addSheet("Registros exclusivos Datasys", headers, exclusiveDatasys.map(rowData));
     addSheet("Registros exclusivos Thales", headers, exclusiveThalles.map(rowData));
-    addSheet("Duplicidades", ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação", "Status original", "Observação"], duplicates);
+    addSheet("Duplicidades", ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação", "Status original", "Observação", "Ação na planilha", "Observação do usuário"], duplicates);
     await saveWorkbook(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
   }
   $("#export-two-source")?.addEventListener("click", exportTwoSourceReport);
