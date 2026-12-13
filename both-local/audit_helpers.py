@@ -1,3 +1,4 @@
+"""Funções auxiliares reutilizadas pelo robô local de auditoria CBCF."""
 from __future__ import annotations
 
 import re
@@ -6,11 +7,13 @@ from datetime import date, datetime
 from typing import Any
 
 
+# Retorna somente dígitos, preservando zeros à esquerda.
 def digits_only(value: Any) -> str:
     """Return only decimal digits while preserving leading zeroes."""
     return "".join(character for character in str(value or "") if character.isdigit())
 
 
+# Interpreta os formatos de data encontrados nos relatórios Datasys e CBCF.
 def parse_audit_date(value: Any) -> date | None:
     """Parse the date formats currently encountered in Datasys/CBCF exports."""
     if isinstance(value, datetime):
@@ -28,6 +31,7 @@ def parse_audit_date(value: Any) -> date | None:
     return None
 
 
+# Normaliza cabeçalhos para localizar colunas com nomes diferentes.
 def normalized_header(value: Any) -> str:
     """Normalize a Portuguese table header for stable matching."""
     normalized = unicodedata.normalize("NFKD", str(value or ""))
@@ -35,6 +39,7 @@ def normalized_header(value: Any) -> str:
     return re.sub(r"[^a-z]", "", without_accents.casefold())
 
 
+# Extrai as datas de início e fim de fidelidade de um registro.
 def fidelity_period(row: dict[str, Any]) -> tuple[date | None, date | None]:
     """Extract fidelity start/expiry dates using recognized visible CBCF headers."""
     start_value = end_value = None
@@ -53,6 +58,7 @@ def fidelity_period(row: dict[str, Any]) -> tuple[date | None, date | None]:
     return parse_audit_date(start_value), parse_audit_date(end_value)
 
 
+# Compara o número completo do contrato, evitando correspondências parciais.
 def contract_number_matches(expected_contract: Any, cells: list[Any]) -> bool:
     """Require an exact numeric-cell match; never accept a substring."""
     expected = digits_only(expected_contract)
@@ -61,6 +67,7 @@ def contract_number_matches(expected_contract: Any, cells: list[Any]) -> bool:
     return any(digits_only(cell) == expected for cell in cells)
 
 
+# Permite inferir contrato pelo GSM somente quando a relação é única e segura.
 def can_infer_unique_gsm_contract(sales_count: int, contracts_count: int, sale: dict[str, Any]) -> bool:
     """Allow CBCF date checks only for a uniquely linked, uniquely returned contract."""
     return (
