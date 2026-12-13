@@ -1,3 +1,4 @@
+"""Testes das funções auxiliares de datas, documentos, contratos e fidelidade."""
 import sys
 import unittest
 from datetime import date
