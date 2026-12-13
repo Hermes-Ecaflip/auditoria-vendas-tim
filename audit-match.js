@@ -224,7 +224,12 @@
   function isChipSwapOperation(row) {
     const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
     return operations.some(operation =>
-      operation.includes("trocadechip") || operation.includes("trcchip") || operation === "trocatit");
+      operation.includes("trocadechip") ||
+      operation.includes("trocachip") ||
+      operation.includes("trcchip") ||
+      operation.includes("substituicaodechip") ||
+      operation.includes("reposicaodechip") ||
+      operation === "trocatit");
   }
 
   function timAccessory(row) {
@@ -260,21 +265,12 @@
     return isPlanMigration || isDevice || isAccessory;
   }
 
-  function filterStandaloneChipSwaps(datasysRows, thallesRows) {
+  // Remove every chip-swap row before protocol matching. A legitimate migration,
+  // plan change, device or accessory sharing the same protocol remains eligible.
+  function filterChipSwapRows(datasysRows, thallesRows) {
     const datasys = Array.isArray(datasysRows) ? datasysRows : [];
     const thalles = Array.isArray(thallesRows) ? thallesRows : [];
-    const allRows = [...datasys, ...thalles];
-    const qualifiedTransactions = new Set(allRows
-      .filter(isQualifyingPlanDeviceOrAccessory)
-      .map(row => String(row?.transactionKey || "").trim())
-      .filter(Boolean));
-    const shouldIgnore = row => {
-      if (!isChipSwapOperation(row)) return false;
-      const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
-      if (operations.includes("trocatit")) return true;
-      const transactionKey = String(row?.transactionKey || "").trim();
-      return !transactionKey || !qualifiedTransactions.has(transactionKey);
-    };
+    const shouldIgnore = row => isChipSwapOperation(row);
     const ignoredDatasys = datasys.filter(shouldIgnore);
     const ignoredThalles = thalles.filter(shouldIgnore);
     return {
@@ -286,14 +282,13 @@
     };
   }
 
+  // Backward-compatible alias for existing integrations.
+  function filterStandaloneChipSwaps(datasysRows, thallesRows) {
+    return filterChipSwapRows(datasysRows, thallesRows);
+  }
+
   function filterChipSwapAuditResults(rows) {
-    return (Array.isArray(rows) ? rows : []).filter(row => {
-      if (!isChipSwapOperation(row)) return true;
-      const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
-      if (operations.includes("trocatit")) return false;
-      return (row?.sourceRows?.datasys || []).length > 0 &&
-        (row?.sourceRows?.thalles || []).length > 0;
-    });
+    return (Array.isArray(rows) ? rows : []).filter(row => !isChipSwapOperation(row));
   }
 
 
@@ -522,5 +517,5 @@
     return !/^[A-Z]{2}[0-9]{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
 });
