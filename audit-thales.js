@@ -1,3 +1,4 @@
+// THALLES: tratamento e deduplicação segura das linhas do relatório.
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -15,6 +16,7 @@
   };
   const packageKey = row => text(row?.saleId || valueByHeader(row, "ID do pacote")).toUpperCase();
 
+  // Remove duplicidades técnicas sem descartar linhas distintas do relatório Thalles.
   function deduplicateThallesRows(rows) {
     const groups = new Map();
     rows.forEach((row, index) => {
