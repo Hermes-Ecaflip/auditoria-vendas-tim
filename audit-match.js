@@ -200,7 +200,7 @@
     const candidates = rows.filter(row => {
       const gsm = String(row.gsm ?? "").replace(/\D/g, "");
       return gsm.length >= 10 && gsm.length <= 13
-        && !isChipSwapOperation(row)
+        && !isNonAuditableOperation(row)
         && row.transactionMatched === true
         && row.greenConfirmed === true
         && row.cbcfRequired === true
@@ -228,8 +228,23 @@
       operation.includes("trocachip") ||
       operation.includes("trcchip") ||
       operation.includes("substituicaodechip") ||
-      operation.includes("reposicaodechip") ||
-      operation === "trocatit");
+      operation.includes("reposicaodechip"));
+  }
+
+  function isOwnershipTransferOperation(row) {
+    const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
+    return operations.some(operation =>
+      operation === "trocatit" ||
+      operation.includes("trocatitularidade") ||
+      operation.includes("trocadetitularidade") ||
+      operation.includes("trctit") ||
+      operation.includes("transferenciadetitularidade") ||
+      operation.includes("alteracaodetitularidade") ||
+      operation.includes("mudancadetitularidade"));
+  }
+
+  function isNonAuditableOperation(row) {
+    return isChipSwapOperation(row) || isOwnershipTransferOperation(row);
   }
 
   function timAccessory(row) {
@@ -265,32 +280,41 @@
     return isPlanMigration || isDevice || isAccessory;
   }
 
-  // Remove every chip-swap row before protocol matching. A legitimate migration,
-  // plan change, device or accessory sharing the same protocol remains eligible.
-  function filterChipSwapRows(datasysRows, thallesRows) {
+  // Remove chip swaps and ownership transfers before protocol matching.
+  // Other eligible operations that share the same protocol remain auditable.
+  function filterNonAuditableOperations(datasysRows, thallesRows) {
     const datasys = Array.isArray(datasysRows) ? datasysRows : [];
     const thalles = Array.isArray(thallesRows) ? thallesRows : [];
-    const shouldIgnore = row => isChipSwapOperation(row);
+    const shouldIgnore = row => isNonAuditableOperation(row);
     const ignoredDatasys = datasys.filter(shouldIgnore);
     const ignoredThalles = thalles.filter(shouldIgnore);
+    const ignoredChipSwaps = [...ignoredDatasys, ...ignoredThalles].filter(isChipSwapOperation).length;
+    const ignoredOwnershipTransfers = [...ignoredDatasys, ...ignoredThalles].filter(isOwnershipTransferOperation).length;
     return {
       datasys: datasys.filter(row => !shouldIgnore(row)),
       thalles: thalles.filter(row => !shouldIgnore(row)),
       ignoredDatasys,
       ignoredThalles,
+      ignoredChipSwaps,
+      ignoredOwnershipTransfers,
       ignoredCount: ignoredDatasys.length + ignoredThalles.length
     };
   }
 
-  // Backward-compatible alias for existing integrations.
+  // Backward-compatible aliases for integrations using earlier helper names.
+  function filterChipSwapRows(datasysRows, thallesRows) {
+    return filterNonAuditableOperations(datasysRows, thallesRows);
+  }
   function filterStandaloneChipSwaps(datasysRows, thallesRows) {
-    return filterChipSwapRows(datasysRows, thallesRows);
+    return filterNonAuditableOperations(datasysRows, thallesRows);
   }
 
+  function filterNonAuditableAuditResults(rows) {
+    return (Array.isArray(rows) ? rows : []).filter(row => !isNonAuditableOperation(row));
+  }
   function filterChipSwapAuditResults(rows) {
-    return (Array.isArray(rows) ? rows : []).filter(row => !isChipSwapOperation(row));
+    return filterNonAuditableAuditResults(rows);
   }
-
 
   function operationText(row) {
     return normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
@@ -517,5 +541,5 @@
     return !/^[A-Z]{2}[0-9]{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
 });
