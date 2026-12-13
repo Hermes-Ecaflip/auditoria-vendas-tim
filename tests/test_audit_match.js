@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -58,20 +58,21 @@ assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, operation: "trc_chip" }
   "A chip swap must never be submitted to CBCF.");
 
 
-const standalone = filterStandaloneChipSwaps([{ transactionKey: "9001", operation: "trc_chip" }], []);
+const standalone = filterChipSwapRows([{ transactionKey: "9001", operation: "trc_chip" }], []);
 assert.equal(standalone.datasys.length, 0);
 assert.equal(standalone.ignoredCount, 1);
 assert.equal(isChipSwapOperation({ operation: "troca_tit" }), true);
 assert.equal(isChipSwapOperation({ operation: "troca titularidade" }), false);
+assert.equal(isChipSwapOperation({ operation: "TROCA CHIP POS" }), true);
 
 const trocaTitWithMigration = { transactionKey: "9011", operation: "troca_tit" };
 const migrationWithTrocaTit = { transactionKey: "9011", operation: "migr_pre_pos_fat", plan: "TIM Black" };
-const excludedTrocaTit = filterStandaloneChipSwaps([trocaTitWithMigration, migrationWithTrocaTit], []);
+const excludedTrocaTit = filterChipSwapRows([trocaTitWithMigration, migrationWithTrocaTit], []);
 assert.deepEqual(excludedTrocaTit.datasys, [migrationWithTrocaTit],
   "troca_tit must be omitted even when it shares a transaction with an eligible sale.");
 assert.equal(excludedTrocaTit.ignoredCount, 1);
 
-const excludedThallesTrocaTit = filterStandaloneChipSwaps([], [
+const excludedThallesTrocaTit = filterChipSwapRows([], [
   { transactionKey: "9012", operation: "troca_tit" }
 ]);
 assert.equal(excludedThallesTrocaTit.thalles.length, 0,
@@ -82,23 +83,28 @@ assert.deepEqual(filterChipSwapAuditResults([
   { operation: "trc_chip", sourceRows: { datasys: [], thalles: [3] } },
   { operation: "trc_chip", sourceRows: { datasys: [4], thalles: [5] } },
   { operation: "ativ_cont_fat", sourceRows: { datasys: [6], thalles: [7] } }
-]).map(result => result.operation), ["trc_chip", "ativ_cont_fat"],
-  "Restore should discard standalone chip swaps and troca_tit while retaining a linked sale.");
+]).map(result => result.operation), ["ativ_cont_fat"],
+  "Restored audits must discard every chip-swap row, even when both source rows are present.");
 
 const migration = { transactionKey: "9002", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" };
-const chipWithMigration = filterStandaloneChipSwaps([{ transactionKey: "9002", operation: "trc_chip" }, migration], []);
-assert.equal(chipWithMigration.datasys.length, 2);
+const chipWithMigration = filterChipSwapRows([{ transactionKey: "9002", operation: "trc_chip" }, migration], []);
+assert.deepEqual(chipWithMigration.datasys, [migration],
+  "A chip swap is excluded even when it shares a transaction with an eligible migration.");
+assert.equal(chipWithMigration.ignoredCount, 1);
 
 const handset = { transactionKey: "9003", operation: "venda_aparelho", serialType: "imei", imeiKey: "353510849723706" };
-const chipWithHandset = filterStandaloneChipSwaps([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
-assert.equal(chipWithHandset.datasys.length, 1);
+const chipWithHandset = filterChipSwapRows([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
+assert.equal(chipWithHandset.datasys.length, 0,
+  "A chip swap is not restored by a same-transaction device row.");
+assert.deepEqual(chipWithHandset.thalles, [handset]);
 
 const accessory = { transactionKey: "9004", operation: "venda_acessorio", raw: { "Cod Produto": "4017240", "Tipo Produto": "AC" } };
-const chipWithAccessory = filterStandaloneChipSwaps([], [{ transactionKey: "9004", operation: "trc_chip" }, accessory]);
-assert.equal(chipWithAccessory.thalles.length, 2);
+const chipWithAccessory = filterChipSwapRows([], [{ transactionKey: "9004", operation: "trc_chip" }, accessory]);
+assert.deepEqual(chipWithAccessory.thalles, [accessory],
+  "An accessory remains eligible, but its accompanying chip-swap row is removed.");
 
 const thirdPartyAccessory = { transactionKey: "9010", operation: "venda_acessorio", raw: { "Cod Produto": "9999999", "Tipo Produto": "AC", "Grupo Estoque": "Acessório" } };
-const chipWithThirdPartyAccessory = filterStandaloneChipSwaps(
+const chipWithThirdPartyAccessory = filterChipSwapRows(
   [{ transactionKey: "9010", operation: "trc_chip" }],
   [thirdPartyAccessory]
 );
@@ -108,7 +114,7 @@ assert.equal(chipWithThirdPartyAccessory.thalles.length, 1,
   "The non-chip accessory row itself is preserved here; the main Datasys eligibility filter excludes it.");
 assert.equal(chipWithThirdPartyAccessory.ignoredCount, 1);
 
-const unrelatedMigration = filterStandaloneChipSwaps(
+const unrelatedMigration = filterChipSwapRows(
   [{ transactionKey: "9005", operation: "trc_chip" }],
   [{ transactionKey: "9999", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" }]
 );
@@ -117,10 +123,13 @@ assert.equal(unrelatedMigration.datasys.length, 0);
 
 const rawPlanMigration = { transactionKey: "9006", operation: "migr_pre_pos_fat", raw: { "Plano Habilitação": "TIM Black" } };
 const rawChipSwap = { transactionKey: "9006", operation: "TROCA DE CHIP POS" };
-const rawPlanCompanion = filterStandaloneChipSwaps([rawChipSwap], [rawPlanMigration]);
-assert.equal(rawPlanCompanion.datasys.length, 1, "A coluna real Plano Habilitação deve reconhecer migração vinculada.");
+const rawPlanCompanion = filterChipSwapRows([rawChipSwap], [rawPlanMigration]);
+assert.equal(rawPlanCompanion.datasys.length, 0,
+  "The actual Plano Habilitação field must not make the chip-swap row auditable.");
+assert.deepEqual(rawPlanCompanion.thalles, [rawPlanMigration],
+  "The linked migration itself remains eligible.");
 
-const chipWithOnlyPlanValue = filterStandaloneChipSwaps(
+const chipWithOnlyPlanValue = filterChipSwapRows(
   [{ transactionKey: "9007", operation: "TROCA DE CHIP POS", raw: { "Plano Habilitação": "TIM Black" } }],
   []
 );
@@ -137,7 +146,7 @@ assert.equal(isPrepaidPlanSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }),
 assert.equal(isPrepaidPlanSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }), true);
 assert.equal(isPrepaidPlanSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), false);
 assert.equal(isPlanSaleOperation({ operation: "trc_plano" }), true);
-assert.equal(filterStandaloneChipSwaps([], [{ transactionKey: "9013", operation: "trc_plano", plan: "TIM Controle" }]).thalles.length, 1,
+assert.equal(filterChipSwapRows([], [{ transactionKey: "9013", operation: "trc_plano", plan: "TIM Controle" }]).thalles.length, 1,
   "Plan changes must remain in the audit.");
 assert.equal(isPlanSaleOperation({ operation: "ativ_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
