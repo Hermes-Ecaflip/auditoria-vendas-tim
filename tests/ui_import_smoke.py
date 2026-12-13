@@ -1,3 +1,4 @@
+"""Testes básicos da interface e do fluxo de importação dos relatórios."""
 """Synthetic browser smoke test for local report import (CBCF is deliberately mocked)."""
 from __future__ import annotations
 
