@@ -1,13 +1,16 @@
+# AUTO-SYNC: registra e envia alterações locais ao repositório GitHub.
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 $LogDir = Join-Path $env:LOCALAPPDATA "TelecelAudit"
 $Log = Join-Path $LogDir "github-auto-sync.log"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
+# Registra mensagens no arquivo de log da sincronização.
 function Write-Log([string]$Message) {
     Add-Content -Path $Log -Value ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
 }
 
+# Inicia a verificação da branch, alterações locais e envio ao GitHub.
 try {
     Set-Location $Repo
     $branch = (git branch --show-current).Trim()
