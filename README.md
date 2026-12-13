@@ -132,3 +132,36 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 
 
 **Correção da auditoria (1.0.11):** troca de titularidade foi separada da classificação de troca de chip. O código `troca_tit` e as descrições de troca/transferência de titularidade são reconhecidos como operação fora do escopo; ambos os tipos são excluídos dos totais, resultados, histórico restaurado e CBCF, sem remover uma migração ou mudança de plano legítima que compartilhe o mesmo protocolo.
+
+
+## Mapa dos códigos e manutenção manual
+
+Os principais arquivos de código receberam comentários em português. Este mapa ajuda a localizar a regra certa antes de fazer uma alteração:
+
+| Arquivo | Responsabilidade | Quando editar |
+|---|---|---|
+| `script.js` | Interface, importação, cruzamento, CBCF, painel e Excel | Fluxo principal ou comportamento da tela |
+| `audit-match.js` | Correspondência entre fontes, elegibilidade e regras de auditoria | Regras de negócio e critérios de conferência |
+| `audit-products.js` | Catálogo e identificação de aparelhos e acessórios TIM | Inclusão ou correção de produtos TIM |
+| `audit-thales.js` | Tratamento e deduplicação do Thalles | Leitura e tratamento do relatório Thalles |
+| `audit-store.js` | Salvamento e histórico local no navegador | Persistência e retomada de auditorias |
+| `both-local/agent.py` | Automação do navegador e consultas CBCF | Pesquisa de cliente, contrato e fidelidade |
+| `both-local/audit_helpers.py` | Funções auxiliares de datas, documentos e contratos | Validações auxiliares do robô |
+| `desktop/launcher.py` | Inicialização do aplicativo Windows | Janela desktop e arquivos locais |
+| `desktop/build-windows.ps1` | Compilação e empacotamento | Processo de geração do instalador |
+| `server/app.py` | API central, usuários, lojas e auditorias | Recursos do serviço central |
+| `tests/` | Testes automáticos das regras e integrações | Sempre que uma regra for modificada |
+
+### Como alterar sem quebrar outras partes
+
+1. Comece pelo arquivo indicado no mapa e leia os comentários da seção correspondente.
+2. Faça a mudança no módulo responsável pela regra. Evite copiar a mesma regra para vários arquivos.
+3. Se alterar uma regra de negócio, atualize ou acrescente um teste em `tests/`.
+4. Rode a validação antes de publicar: testes Python, sintaxe JavaScript, testes de cruzamento e exportação Excel.
+5. Quando alterar scripts carregados pelo navegador, confira as versões de cache no `index.html` para garantir que a página carregue o código atualizado.
+
+### Arquivos que não devem ser editados manualmente
+
+Bibliotecas de terceiros e arquivos gerados — como `xlsx.full.min.js`, `xlsx-js-style.bundle.js`, `cpexcel.js`, arquivos de licença e planilhas exportadas — não receberam comentários internos. Eles são dependências ou artefatos gerados; faça alterações no código-fonte do projeto.
+
+Os comentários explicam o propósito de cada parte, mas não substituem os testes. Sempre valide o comportamento depois de uma alteração.
