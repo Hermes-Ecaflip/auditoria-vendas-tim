@@ -1,3 +1,4 @@
+@REM Abre o executável Windows do Both, caso já esteja compilado.
 @echo off
 setlocal
 set "APP_EXE=%~dp0dist\TelecelBoth\TelecelBoth.exe"
