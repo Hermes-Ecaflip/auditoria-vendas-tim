@@ -1,6 +1,11 @@
+// CONTROLADOR PRINCIPAL: importação, auditoria, CBCF, painel e exportação.
 (() => {
+  // ============================================================
+  // 1. UTILITÁRIOS, BIBLIOTECA EXCEL E PREFERÊNCIAS VISUAIS
+  // ============================================================
   const $ = (selector, root = document) => root.querySelector(selector);
   let xlsxLoadPromise = null;
+  // Carrega a biblioteca Excel sob demanda, apenas quando uma exportação é necessária.
   function ensureXlsx() {
     if (window.XLSX) return Promise.resolve(window.XLSX);
     if (xlsxLoadPromise) return xlsxLoadPromise;
@@ -20,6 +25,7 @@
     return xlsxLoadPromise;
   }
   const themeButton = $("#theme-toggle");
+  // Aplica o tema visual selecionado na interface.
   function applyTheme(theme) {
     const dark = theme === "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -47,6 +53,9 @@
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
   const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "", gsm: "", protocol: "", operation: "", origin: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1 };
+  // ============================================================
+  // 2. CONEXÃO COM A API CENTRAL E AUTENTICAÇÃO
+  // ============================================================
   const auditStore = window.TelecelAuditStore;
   const centralMeta = document.querySelector('meta[name="both-central-api"]');
   const centralUrlInput = $("#central-api-url");
@@ -60,6 +69,7 @@
     centralShopId = localStorage.getItem("telecel-central-shop") || "";
   } catch (_) {}
   if (centralUrlInput) centralUrlInput.value = centralApiBase;
+  // Atualiza a mensagem de conexão com o serviço central.
   function setCentralStatus(message, isError = false) {
     const target = $("#central-auth-status");
     if (target) {
@@ -67,6 +77,7 @@
       target.style.color = isError ? "#c83f42" : "";
     }
   }
+  // Padroniza as chamadas HTTP feitas à API central.
   async function centralRequest(path, options = {}) {
     const base = (centralUrlInput?.value || centralApiBase).trim().replace(/\/+$/, "");
     if (!base) throw new Error("Informe a URL do servidor Both.");
@@ -79,6 +90,7 @@
     if (!response.ok) throw new Error(payload.detail || "Falha no servidor Both (HTTP " + response.status + ")");
     return payload;
   }
+  // Carrega as lojas disponíveis para o usuário autenticado.
   async function loadCentralShops() {
     const shops = await centralRequest("/api/shops");
     const select = $("#central-shop");
@@ -91,6 +103,7 @@
     select.disabled = !shops.length;
     if (saved) localStorage.setItem("telecel-central-shop", saved);
   }
+  // Autentica o usuário e inicia uma sessão na API central.
   async function establishCentralSession() {
     centralApiBase = (centralUrlInput?.value || "").trim().replace(/\/+$/, "");
     if (!centralApiBase) throw new Error("Informe a URL do servidor Both.");
@@ -110,6 +123,7 @@
     $("#central-login-toggle").textContent = payload.user?.email || "Both conectado";
     setCentralStatus("Acesso confirmado. Selecione a loja desta auditoria.");
   }
+  // Tenta recuperar uma sessão central já existente.
   async function restoreCentralSession() {
     if (!centralToken || !centralApiBase) return;
     try {
@@ -151,7 +165,11 @@
   });
   restoreCentralSession();
 
+  // ============================================================
+  // 3. SALVAMENTO, HISTÓRICO E RETOMADA DE AUDITORIAS
+  // ============================================================
   const makeAuditId = () => window.crypto?.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+  // Monta o objeto completo que representa a auditoria atual.
   function auditRecord() {
     const createdAt = state.auditCreatedAt || new Date().toISOString();
     const duplicates = state.duplicateRecords.map(item => {
@@ -163,6 +181,7 @@
     });
     return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates };
   }
+  // Salva o estado atual da auditoria no armazenamento local.
   async function persistAudit() {
     if (!auditStore || !state.auditId || !state.results.length) return;
     try { await auditStore.save(auditRecord()); await refreshAuditHistory(false); }
@@ -176,6 +195,7 @@
   }
   const centralSyncedAudits = new Set();
   const centralUploadedFiles = new Set();
+  // Sincroniza o estado da auditoria com o serviço central.
   async function syncCentralAudit() {
     if (!centralToken || !centralShopId || !state.auditId) return;
     const rows = state.results;
@@ -213,6 +233,7 @@
     }
     setCentralStatus("Auditoria sincronizada no servidor central.");
   }
+  // Atualiza a lista de auditorias locais e centralizadas.
   async function refreshAuditHistory(selectCurrent = true) {
     if (!auditStore) return;
     try {
@@ -250,12 +271,14 @@
       return [];
     }
   }
+  // Atualiza a disponibilidade do botão de retomada.
   function updateResumeButton() {
     const button = $("#resume-audit");
     if (!button) return;
     const remaining = hasResumableAuditRows();
     button.hidden = !state.analyzed || !remaining || state.auditStatus === "running";
   }
+  // Verifica se ainda existem registros que podem ser processados.
   function hasResumableAuditRows() {
     // Só é retomável uma venda que passou pelos critérios para consulta CBCF.
     // Linhas sem liberação, vínculo, data ou referência contratual ficam para revisão,
@@ -266,6 +289,7 @@
         && !["completed", "no_contract_found"].includes(state.cbcfByGsm[gsm]?.status);
     });
   }
+  // Calcula os totais de registros por etapa da auditoria.
   function auditProgressCounts() {
     const pending = state.results.filter(row => categoryOf(row) === "pending").length;
     const rejected = state.results.filter(row => categoryOf(row) === "error").length;
@@ -274,10 +298,12 @@
       !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
     return { total: state.results.length, pending, rejected, released, cbcfPending };
   }
+  // Define o status final com base nas pendências.
   function finalAuditStatus(pendingReview) {
     if (hasResumableAuditRows()) return "paused";
     return pendingReview ? "review" : "complete";
   }
+  // Define a etapa final apresentada ao usuário.
   function finalAuditStage(pendingReview, pendingCbcf = 0) {
     if (hasResumableAuditRows()) {
       return "Arquivos conciliados. " + pendingReview +
@@ -291,6 +317,7 @@
     }
     return "Conciliação e validações concluídas. Não há registros pendentes.";
   }
+  // Reaproveita consultas CBCF já salvas para evitar consultas repetidas.
   function reconcileCachedCbcf() {
     const gsmCounts = new Map();
     state.results.forEach(row => {
@@ -341,6 +368,7 @@
       contract.matchedSaleIds = [String(row.id)];
     });
   }
+  // Restaura uma auditoria salva e reconstrói seu estado na interface.
   async function restoreAudit(id) {
     if (!auditStore || !id) return;
     try {
@@ -411,6 +439,9 @@
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const clean = value => String(value ?? "").trim();
   const parseDateOnly = value => window.TelecelAuditMatch.parseDateOnly(value);
+  // ============================================================
+  // 4. REGRAS DE NEGÓCIO E CRUZAMENTO DATASYS × THALLES
+  // ============================================================
   const evaluateFidelizationAtSaleDate = (saleDate, fidelity) => {
     const sale = parseDateOnly(saleDate);
     const start = parseDateOnly(fidelity && (fidelity.createdAt || fidelity.startDate));
@@ -548,6 +579,7 @@
     }
     return null;
   };
+  // Converte uma matriz de células em linhas padronizadas com cabeçalhos.
   function convertSheet(matrix, source, sheetName = "", sourceOffset = 0) {
     const rows = matrix.filter(row => Array.isArray(row) && row.some(cell => clean(cell) !== ""));
     if (rows.length < 2) throw new Error("O arquivo não contém linhas suficientes para leitura.");
@@ -605,6 +637,7 @@
     const pending = candidates.filter(item => !item.gsmKey);
     return { rows: valid, pending, allRows: candidates, columns, totalRead: parsed.length, ignored: ignoredRows.length };
   }
+  // Lê o arquivo importado e extrai as abas e os registros.
   async function readFile(file, source) {
     await ensureXlsx();
     const buffer = await file.arrayBuffer();
@@ -630,6 +663,7 @@
       }))
     };
   }
+  // Atualiza o nome e o estado visual do arquivo selecionado.
   function updateFileLabel(input, labelId, card) {
     const file = input.files && input.files[0];
     $(labelId).textContent = file ? file.name : "Selecionar arquivo";
@@ -651,6 +685,7 @@
   $("#datasys-file")?.addEventListener("change", event => updateFileLabel(event.target, "#datasys-file-name", 'label[for="datasys-file"]'));
   $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
 
+  // Identifica falhas de estrutura ou conteúdo no relatório Thalles.
   function thallesValidationFailures(rows) {
     const failedStatuses = [...new Set(rows.map(row => clean(row.status)).filter(status => {
       const code = normalize(status);
@@ -660,6 +695,7 @@
     return failedStatuses.map(status => "Falha de validação Thalles: " + status);
   }
 
+  // Cruza os registros Datasys e Thalles e monta os resultados da auditoria.
   function compareReports(datasys, thalles) {
     // Número Ordem Siebel (Datasys) e Protocolo (Thalles) são o melhor
     // identificador transacional encontrado. GSM é identificador de cliente,
@@ -958,6 +994,10 @@
   }
   // Interpreta o retrato CBCF de um contrato sem confundir histórico com vigência.
   // currentChecked/terminatedChecked só devem ser true após abrir e ler cada aba.
+  // Classifica o retorno do CBCF em um estado compreensível para a auditoria.
+  // ============================================================
+  // 5. INTERPRETAÇÃO DAS RESPOSTAS DO CBCF
+  // ============================================================
   function classifyCbcfSnapshot(snapshot) {
     const current = Array.isArray(snapshot.current) ? snapshot.current : [];
     const terminated = Array.isArray(snapshot.terminated) ? snapshot.terminated : [];
@@ -989,6 +1029,7 @@
     };
   }
 
+  // Padroniza os campos de um contrato retornado pelo CBCF.
   function normalizeCbcfContract(record) {
     const source = record || {};
     const normalizeFidelity = item => ({
@@ -1010,6 +1051,7 @@
     };
   }
 
+  // Combina os dados da pesquisa de pessoa com os dados do contrato.
   function mergeCbcfPersonSearch(snapshot, searchResult) {
     const base = snapshot || {};
     const records = Array.isArray(searchResult && searchResult.contracts) ? searchResult.contracts : [];
@@ -1025,6 +1067,7 @@
     };
   }
 
+  // Avalia a fidelidade encontrada em relação à data da venda.
   function evaluateCbcfForSale(snapshot, sale) {
     const contracts = Array.isArray(snapshot && snapshot.contracts) ? snapshot.contracts : [];
     // A busca CBCF usa o GSM efetivo da linha auditada, não o GSM portado por aproximação.
@@ -1053,6 +1096,9 @@
     return { status: "pending", label: "Vigência não comprovada pelas datas disponíveis", contract };
   }
 
+  // ============================================================
+  // 6. PAINEL, FILTROS E APRESENTAÇÃO DOS RESULTADOS
+  // ============================================================
   function updateMascot(working, message) {
     const bot = $("#cbc-bot");
     if (!bot) return;
@@ -1068,6 +1114,7 @@
     const noteNode = $(id + "-note");
     if (noteNode && note) noteNode.textContent = note;
   }
+  // Renderiza avisos e problemas que precisam de atenção.
   function renderIssues() {
     const counts = new Map();
     state.results.forEach(row => {
@@ -1096,6 +1143,7 @@
     return resultState(row).released || categoryOf(row) === "error" ||
       ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date", "cbcf_lookup_error"].includes(check);
   }
+  // Aplica os filtros escolhidos pelo usuário aos resultados.
   function filteredResults() {
     return state.results.filter(row =>
       (!state.filters.store || row.store === state.filters.store) &&
@@ -1106,6 +1154,7 @@
       (!state.filters.operation || row.operation === state.filters.operation) &&
       (!state.filters.origin || row.source === state.filters.origin));
   }
+  // Preenche os filtros da interface com as categorias disponíveis.
   function populateFilters() {
     [["#filter-store","store","Todas as lojas"],["#filter-seller","seller","Todos os vendedores"],
       ["#filter-protocol","protocol","Todos os protocolos"],["#filter-operation","operation","Todas as operações"],
@@ -1117,6 +1166,7 @@
       select.value=values.includes(previous)?previous:""; state.filters[key]=select.value;
     });
   }
+  // Atualiza o gráfico do painel com os registros filtrados.
   function updateChart(rows) {
     const total=rows.length, released=rows.filter(row=>categoryOf(row)==="released").length, errors=rows.filter(row=>categoryOf(row)==="error").length, pending=total-released-errors;
     const pct=value=>total?Math.round(value/total*100):0, a=pct(released), b=pct(errors);
@@ -1173,6 +1223,7 @@
     }
     return { label: "Aprovada na auditoria", className: "ok", released: true };
   }
+  // Exibe os dados do contrato e da fidelidade associados à venda.
   function renderContractDetails(batch, sale) {
     const contracts=Array.isArray(batch?.contracts)?batch.contracts:[];
     const personSearches=Array.isArray(batch?.personSearches)?batch.personSearches:[];
@@ -1195,6 +1246,7 @@
       return '<details class="contract-detail"><summary>'+escapeHtml(contract.heading||contract.contractType||"Contrato sem tipo identificado")+' · '+escapeHtml(contract.status||"coleta parcial")+'</summary><p class="contract-link-note '+(linked?"linked":"")+'">'+escapeHtml(linkMessage)+'</p>'+tabs+'</details>';
     }).join("")+'</section>';
   }
+  // Renderiza as linhas da tabela de resultados.
   function renderRows() {
     const list = $("#sales-rows");
     const all = state.results;
@@ -1228,6 +1280,7 @@
       $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>PROTOCOLO / PACOTE</small><b>'+escapeHtml(selected.protocol || selected.groupTransaction || "Não identificado")+'</b></div><div><small>TIPO DE OPERAÇÃO</small><b>'+escapeHtml(selected.operation || "Não informado")+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / ICCID</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+sourceDetails+renderContractDetails(batch,selected);
     } else $("#sale-detail").innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
   }
+  // Atualiza indicadores, gráficos e contadores do painel.
   function updateDashboard() {
     const total = state.results.length;
     const errors = state.results.filter(row => categoryOf(row) === "error").length;
@@ -1269,6 +1322,10 @@
     if (count) count.textContent = String(errors);
     updateMascot(false, "CBCF NÃO CONECTADO");
   }
+  // Localiza chaves repetidas para revisão sem apagar registros de origem.
+  // ============================================================
+  // 7. ANÁLISE PRINCIPAL E DETECÇÃO DE DUPLICIDADES
+  // ============================================================
   function collectRepeatedKeys(rows, source, selector) {
     const groups = new Map();
     rows.forEach(row => {
@@ -1291,6 +1348,7 @@
     });
     return duplicates;
   }
+  // Executa a análise dos relatórios depois da importação e validação.
   async function analyze() {
     if (!state.datasysFile || !state.thallesFile) return;
     const button = $("#analyze-files");
@@ -1349,7 +1407,10 @@
       })));
       const ignoredUnnamedStoreResults = comparisonResults.filter(row => !window.TelecelAuditMatch.isNamedStore(row.store)).length;
       state.results = comparisonResults.filter(row => window.TelecelAuditMatch.isNamedStore(row.store));
-      const sourceEvidence = (row, source) => ({
+      // ============================================================
+  // 8. EVIDÊNCIAS E EXPORTAÇÃO PARA EXCEL
+  // ============================================================
+  const sourceEvidence = (row, source) => ({
         source, sheet: row.sourceSheet || "", row: row.sheetRow || row.sourceRow || "",
         order: row.saleId || "", protocol: row.transactionId || "",
         packageId: window.TelecelAuditThales.valueByHeader(row, "ID DO PACOTE"),
@@ -1410,6 +1471,7 @@
   $("#analyze-files")?.addEventListener("click", analyze);
 
 
+  // Gera e baixa a planilha Excel.
   async function saveWorkbook(workbook, filename) {
     const status = $("#import-status");
     try {
@@ -1434,11 +1496,13 @@
     }
   }
 
+  // Configura filtros automáticos no cabeçalho da planilha.
   function applyWorksheetAutoFilter(sheet) {
     if (!sheet || !sheet["!ref"]) return;
     sheet["!autofilter"] = { ref: sheet["!ref"] };
   }
 
+  // Adiciona à planilha uma aba com instruções para leitura.
   function addExcelUserGuide(workbook) {
     const rows = [
       ["PERSONALIZAÇÃO DO RELATÓRIO"],
@@ -1455,6 +1519,7 @@
     XLSX.utils.book_append_sheet(workbook, sheet, "Instruções");
   }
 
+  // Aplica formatação às linhas conforme o status da auditoria.
   function applyFullReportStatusStyles(sheet, headers, sourceRows) {
     const customerColumn = headers.indexOf("Cliente");
     const resultColumn = headers.indexOf("Resultado");
@@ -1475,6 +1540,7 @@
     });
   }
 
+  // Seleciona e executa o tipo de exportação solicitado.
   async function exportExcel(mode) {
     try { await ensureXlsx(); }
     catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
@@ -1490,6 +1556,7 @@
     addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
+  // Monta o relatório detalhado com evidências das duas fontes.
   async function exportTwoSourceReport() {
     try { await ensureXlsx(); }
     catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
@@ -1612,12 +1679,17 @@
   const bothDetail = $("#both-connection-detail");
   let bothPollHandle = null;
   let bothAuthenticated = false;
+  // Envia requisições ao serviço local responsável pela automação CBCF.
+  // ============================================================
+  // 9. INTEGRAÇÃO COM O ROBÔ LOCAL CBCF (BOTH)
+  // ============================================================
   async function bothRequest(path, options = {}) {
     const response = await fetch(bothApi + path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.detail || ("Falha HTTP " + response.status));
     return payload;
   }
+  // Atualiza a interface com o estado atual do robô Both.
   function showBothStatus(data) {
     const running = data && data.browser === "running";
     const authenticated = !!(data && data.authenticated === true);
@@ -1655,6 +1727,7 @@
     if (bothDetail && data) bothDetail.textContent = data.message || "Status recebido do agente local.";
     if (bothConnectButton) bothConnectButton.textContent = running ? "Reabrir portal CBCF" : "Conectar Both ao CBCF";
   }
+  // Consulta o serviço local e atualiza o status do robô.
   async function refreshBothStatus() {
     try { showBothStatus(await bothRequest("/api/cbcf/status")); }
     catch (_) {
@@ -1662,6 +1735,7 @@
       if (bothInspectButton) bothInspectButton.disabled = true;
     }
   }
+  // Inicia o serviço local que controla o navegador CBCF.
   async function startAuditBot() {
     const centralConfigured = Boolean((centralUrlInput?.value || centralApiBase).trim());
     if (centralConfigured && (!centralToken || !centralShopId)) {
@@ -1716,6 +1790,7 @@
       bothConnectButton.disabled = false;
     }
   });
+  // Executa as consultas CBCF em lote para as vendas elegíveis.
   async function runBothBatch() {
     const sales = window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).map(row => ({
         saleId: String(row.id || ""),
@@ -1930,7 +2005,10 @@
     try {
       const result = await bothRequest("/api/cbcf/inspect");
       const structure = result.structure || {};
-      const buttons = (structure.buttons || []).map(item => item.text).filter(Boolean);
+      // ============================================================
+  // 10. NAVEGAÇÃO ENTRE AS TELAS
+  // ============================================================
+  const buttons = (structure.buttons || []).map(item => item.text).filter(Boolean);
       const fields = (structure.fields || []).map(item => item.id).filter(Boolean);
       const hasLogout = buttons.some(text => normalize(text) === "logout");
       const current = await bothRequest("/api/cbcf/status");
@@ -1944,6 +2022,7 @@
     }
   });
   const validViews = ["overview", "divergencias", "fontes", "conferencia"];
+  // Alterna entre as telas principais da aplicação.
   function activateView(view) {
     if (!validViews.includes(view)) return;
     document.querySelectorAll("[data-view-panel]").forEach(panel => {
