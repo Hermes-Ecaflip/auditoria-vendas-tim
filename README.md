@@ -45,11 +45,11 @@ Sem login central, histórico e arquivos permanecem neste navegador e dispositiv
 - O vínculo transacional prioritário é Siebel ↔ Protocolo; GSM é usado para direcionar a pesquisa e não confirma sozinho uma venda.
 - Para aparelho, o serial Datasys cruza com IMEI Thalles. Prefixo `8955` identifica ICCID e permanece separado de IMEI na exportação.
 - Para acessório, cruza serial com serial de acessório; seriais alfanuméricos são mantidos.
-- Trocas de chip isoladas e a operação Thales `troca_tit` são excluídas dos resultados da auditoria e nunca enviadas ao CBCF. `trc_plano` continua sendo uma operação auditável de plano.
+- Trocas de chip e trocas de titularidade (incluindo o código `troca_tit`) são operações distintas, ambas excluídas dos resultados e das consultas ao CBCF. `trc_plano` continua sendo uma operação auditável de plano.
 - Linhas do mesmo protocolo podem ser itens da mesma venda e não são contadas como operações distintas.
 - O status comercial do Thales é exibido como **Liberado**; liberação no Thales e fidelização no CBCF são evidências separadas. Resultado inconclusivo continua pendente.
 - Duplicatas Thales com identificadores divergentes são preservadas e impedem aprovação automática até revisão manual. As linhas de origem não são apagadas.
-- Trocas de chip são sempre excluídas do cruzamento e da auditoria, mesmo quando compartilham protocolo com migração, troca de plano ou venda de aparelho/acessório. A linha de chip não gera pendência de protocolo nem consulta CBCF; a outra operação elegível continua sendo auditada. Venda isolada de SIM pré-pago também fica fora do escopo.
+- Trocas de chip e trocas de titularidade são sempre excluídas do cruzamento e da auditoria, mesmo quando compartilham protocolo com migração, troca de plano ou venda de aparelho/acessório. Nenhuma dessas operações gera pendência de protocolo nem consulta CBCF; a outra operação elegível continua sendo auditada. Venda isolada de SIM pré-pago também fica fora do escopo.
 - Contratos e fidelizações atuais e encerradas são tratados separadamente. A aprovação não ocorre sem evidência do vínculo e período.
 
 ## Servidor central PostgreSQL
@@ -129,3 +129,6 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 
 
 **Correção da auditoria (1.0.10):** todas as linhas de troca de chip são removidas antes do cruzamento por protocolo/Siebel, independentemente de estarem vinculadas a outra operação. Migrações, mudanças de plano e vendas legítimas no mesmo protocolo continuam elegíveis; trocas de chip não geram pendências nem entram nos totais de auditoria.
+
+
+**Correção da auditoria (1.0.11):** troca de titularidade foi separada da classificação de troca de chip. O código `troca_tit` e as descrições de troca/transferência de titularidade são reconhecidos como operação fora do escopo; ambos os tipos são excluídos dos totais, resultados, histórico restaurado e CBCF, sem remover uma migração ou mudança de plano legítima que compartilhe o mesmo protocolo.
