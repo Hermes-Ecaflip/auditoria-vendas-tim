@@ -1,3 +1,4 @@
+# APLICATIVO WINDOWS: inicialização da janela desktop e integração com arquivos locais.
 from __future__ import annotations
 
 import base64
@@ -18,6 +19,7 @@ import uvicorn
 import webview
 
 
+# Exibe uma mensagem nativa quando a inicialização do aplicativo falha.
 def show_error(message: str) -> None:
     try:
         import ctypes
@@ -26,17 +28,20 @@ def show_error(message: str) -> None:
         pass
 
 
+# Resolve recursos tanto no projeto aberto quanto no executável empacotado.
 def resource_path(relative: str) -> Path:
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     return root / relative
 
 
+# Ponte entre a interface web e as operações locais permitidas no Windows.
 class DesktopApi:
     """Expose the native Windows Save As dialog to the packaged WebView2 UI."""
 
     def __init__(self) -> None:
         self.window = None
 
+    # Recebe um arquivo gerado pela interface e grava-o no computador.
     def save_file(self, filename: str, base64_content: str) -> dict[str, object]:
         if not isinstance(base64_content, str) or len(base64_content) > 140_000_000:
             raise ValueError("Conteúdo do relatório inválido ou muito grande.")
@@ -73,6 +78,7 @@ class DesktopApi:
         return {"saved": True, "name": target.name, "path": str(target)}
 
 
+# Inicia o servidor local, abre a janela desktop e coordena o encerramento.
 def main() -> int:
     for port in (8000, 8765):
         try:
@@ -123,6 +129,7 @@ def main() -> int:
 
     web_root = bundle
 
+    # Personaliza o servidor HTTP local para reduzir mensagens técnicas no terminal.
     class QuietHandler(SimpleHTTPRequestHandler):
         def end_headers(self):
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -190,6 +197,7 @@ def main() -> int:
         shown_once = threading.Event()
         fallback_timer = None
 
+        # Traz a janela do aplicativo para a frente quando necessário.
         def reveal_window(window, reason: str) -> None:
             if shown_once.is_set():
                 return
@@ -200,15 +208,18 @@ def main() -> int:
             except Exception:
                 logger.exception("Falha ao exibir a janela do aplicativo.")
 
+        # Aplica ajustes da janela depois que a página termina de carregar.
         def on_page_loaded(window) -> None:
             if fallback_timer:
                 fallback_timer.cancel()
             logger.info("DOM inicial carregado no WebView2.")
             reveal_window(window, "DOM carregado")
 
+        # Trata a primeira exibição da janela do aplicativo.
         def on_window_shown() -> None:
             logger.info("Janela Telecel Both exibida.")
 
+        # Trata o estado maximizado da janela.
         def on_window_maximized() -> None:
             logger.info("Janela Telecel Both maximizada.")
 
