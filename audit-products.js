@@ -1,3 +1,4 @@
+// CATÁLOGO DE PRODUTOS: separa acessórios TIM de produtos de terceiros.
 (function(root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -10,13 +11,16 @@
   const codeHeaders = new Set(["codproduto","codigoproduto","codigoitem","codigomaterial","sku","material","produtoid"]);
   const descriptionHeaders = new Set(["aparelho","descricaocomercial","descricaosap","descricao","produtodescricao","produto","nomeproduto"]);
 
+  // Normaliza descrições para comparar nomes de produtos sem depender de acentos ou pontuação.
   function normalize(value) {
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // Mantém apenas dígitos em códigos e identificadores.
   function digits(value) {
     return String(value ?? "").replace(/\D/g, "");
   }
+  // Procura um campo na linha original usando possíveis nomes de cabeçalho.
   function rawField(raw, aliases) {
     if (!raw || typeof raw !== "object") return "";
     for (const [key, value] of Object.entries(raw)) {
@@ -25,6 +29,7 @@
     return "";
   }
   const normalizedNames = accessoryCommercialNames.map(normalize);
+  // Compara o produto com o catálogo de acessórios TIM.
   function findAccessory(row) {
     const item = row || {};
     const raw = item.raw || {};
