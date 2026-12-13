@@ -1,3 +1,4 @@
+@REM Inicializa o serviço local Both e instala as dependências Python necessárias.
 @echo off
 setlocal
 cd /d "%~dp0"
