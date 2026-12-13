@@ -49,7 +49,7 @@ Sem login central, histórico e arquivos permanecem neste navegador e dispositiv
 - Linhas do mesmo protocolo podem ser itens da mesma venda e não são contadas como operações distintas.
 - O status comercial do Thales é exibido como **Liberado**; liberação no Thales e fidelização no CBCF são evidências separadas. Resultado inconclusivo continua pendente.
 - Duplicatas Thales com identificadores divergentes são preservadas e impedem aprovação automática até revisão manual. As linhas de origem não são apagadas.
-- Troca isolada de chip e venda isolada de SIM pré-pago ficam fora do escopo. Só se examinam quando há vínculo comprovado com uma operação elegível.
+- Trocas de chip são sempre excluídas do cruzamento e da auditoria, mesmo quando compartilham protocolo com migração, troca de plano ou venda de aparelho/acessório. A linha de chip não gera pendência de protocolo nem consulta CBCF; a outra operação elegível continua sendo auditada. Venda isolada de SIM pré-pago também fica fora do escopo.
 - Contratos e fidelizações atuais e encerradas são tratados separadamente. A aprovação não ocorre sem evidência do vínculo e período.
 
 ## Servidor central PostgreSQL
@@ -126,3 +126,6 @@ Os testes do CBCF real dependem de conta TIM autorizada, sessão válida e acess
 
 
 **Publicação 1.0.9:** versão final com inicialização WebView2 estabilizada, histórico local indexado sem carregar todos os resultados no primeiro quadro, relatório contendo linha (GSM), CPF/CNPJ e contrato, diagnóstico de fidelidade não criada e documentação não enviada, whitelist dos 119 acessórios TIM da aba ACESSÓRIOS REV e exclusão dos acessórios de terceiros. A validação automática Python, JavaScript e Excel passou antes desta publicação.
+
+
+**Correção da auditoria (1.0.10):** todas as linhas de troca de chip são removidas antes do cruzamento por protocolo/Siebel, independentemente de estarem vinculadas a outra operação. Migrações, mudanças de plano e vendas legítimas no mesmo protocolo continuam elegíveis; trocas de chip não geram pendências nem entram nos totais de auditoria.
