@@ -1,3 +1,4 @@
+"""Testes da API central: autenticação, permissões, auditorias e anexos."""
 import os
 import sys
 import tempfile
