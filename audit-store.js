@@ -1,3 +1,4 @@
+// ARMAZENAMENTO LOCAL: histórico e metadados das auditorias no IndexedDB.
 (() => {
   const databaseName = "telecel-auditoria-local";
   const databaseVersion = 2;
@@ -5,6 +6,7 @@
   let databasePromise;
   let migrationPromise;
 
+  // Prepara os dados resumidos usados na lista de auditorias salvas.
   function summarize(audit) {
     return {
       id: String(audit.id || ""),
@@ -15,6 +17,7 @@
     };
   }
 
+  // Atualiza metadados antigos para a estrutura atual sem apagar os resultados.
   function migrateMetadata(db) {
     if (migrationPromise) return migrationPromise;
     migrationPromise = new Promise((resolve, reject) => {
@@ -55,6 +58,7 @@
     return migrationPromise;
   }
 
+  // Abre ou cria o banco IndexedDB usado para persistência local.
   function database() {
     if (databasePromise) return databasePromise;
     databasePromise = new Promise((resolve, reject) => {
@@ -82,11 +86,13 @@
     return databasePromise;
   }
 
+  // Espera a migração do banco terminar antes de continuar.
   async function awaitMetadataMigration() {
     await database();
     if (migrationPromise) await migrationPromise;
   }
 
+  // Executa uma operação dentro de uma transação do IndexedDB.
   function transact(storeName, mode, operation) {
     return database().then(db => new Promise((resolve, reject) => {
       const transaction = db.transaction(storeName, mode);
@@ -100,6 +106,7 @@
     }));
   }
 
+  // Salva uma auditoria nova ou atualiza uma auditoria existente.
   async function save(audit) {
     await awaitMetadataMigration();
     const db = await database();
