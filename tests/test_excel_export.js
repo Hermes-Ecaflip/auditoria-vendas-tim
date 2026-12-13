@@ -1,3 +1,4 @@
+// TESTES DE EXPORTAÇÃO: conferem filtros, colunas e estilos das planilhas.
 // TESTES DE EXPORTAÇÃO: conferem filtros, colunas e estilos das planilhas geradas.
 "use strict";
 
