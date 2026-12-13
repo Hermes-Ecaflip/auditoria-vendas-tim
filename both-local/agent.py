@@ -1,3 +1,4 @@
+# ROBÔ CBCF (BOTH): automação local do navegador, pesquisa de contratos e leitura de fidelidades.
 from __future__ import annotations
 
 import asyncio
@@ -53,6 +54,7 @@ _person_search_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 PERSON_SEARCH_CACHE_SECONDS = 15 * 60
 
 
+# Fecha a sessão do navegador automatizado e libera os recursos associados.
 async def _close_browser() -> None:
     global _context, _playwright, _page, _headless, _window_minimized, _restore_window_bounds
     if _context:
@@ -68,6 +70,7 @@ async def _close_browser() -> None:
     _state.update(browser="stopped", cbcfsession="not_started")
 
 
+# Abre o navegador que será usado para acessar o CBCF.
 async def _launch_browser(headless: bool) -> None:
     global _playwright, _context, _page, _headless, _window_minimized, _restore_window_bounds
     _playwright = await async_playwright().start()
@@ -86,11 +89,13 @@ async def _launch_browser(headless: bool) -> None:
     _context.on("page", _on_browser_page)
 
 
+# Registra novas abas abertas durante a automação.
 def _on_browser_page(page: Page) -> None:
     """Não minimiza nem alterna o estado da janela quando o CBCF abre uma aba."""
     return
 
 
+# Localiza um navegador instalado que possa ser controlado pelo Playwright.
 def _find_browser_executable() -> str | None:
     roots = [
         Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")),
@@ -111,16 +116,19 @@ def _find_browser_executable() -> str | None:
     return None
 
 
+# Minimiza a janela do navegador sem encerrar a sessão.
 async def _minimize_page_window(page: Page) -> None:
     """Compatibilidade com chamadas antigas; a janela CBCF permanece visível."""
     return
 
 
+# Controla se a janela do navegador fica visível durante a automação.
 async def _set_browser_minimized(minimized: bool) -> None:
     """Não altera o estado da janela CBCF automaticamente."""
     return
 
 
+# Verifica se a sessão atual do CBCF continua autenticada.
 async def _has_authenticated_session() -> bool:
     if not _page or _page.is_closed() or "cbcf.timbrasil.com.br" not in _page.url.lower():
         return False
@@ -131,6 +139,7 @@ async def _has_authenticated_session() -> bool:
     })"""))
 
 
+# Confirma a autenticação antes de executar consultas no CBCF.
 async def _ensure_user_login() -> bool:
     global _playwright, _context, _page, _headless
     if await _has_authenticated_session():
@@ -160,11 +169,13 @@ async def _ensure_user_login() -> bool:
 
 
 @app.get("/health")
+# Endpoint simples para verificar se o serviço local está ativo.
 async def health() -> dict[str, Any]:
     return {"ok": True, "service": "both-local-agent", "version": app.version}
 
 
 @app.get("/api/cbcf/status")
+# Retorna o estado do navegador e da sessão CBCF.
 async def cbcf_status() -> dict[str, Any]:
     global _playwright, _context, _page, _headless
     if _page and not _page.is_closed():
@@ -194,6 +205,7 @@ async def cbcf_status() -> dict[str, Any]:
 
 
 @app.post("/api/cbcf/start")
+# Inicia o navegador e prepara o acesso ao CBCF.
 async def start_cbcf() -> dict[str, Any]:
     global _playwright, _context, _page, _headless
     async with _lock:
@@ -242,6 +254,7 @@ async def start_cbcf() -> dict[str, Any]:
 
 
 @app.get("/api/cbcf/inspect")
+# Inspeciona a tela do CBCF para identificar os elementos disponíveis.
 async def inspect_cbcf() -> dict[str, Any]:
     """Retorna estrutura da interface sem valores de campos ou dados pessoais."""
     if not _page or _page.is_closed():
@@ -310,6 +323,7 @@ async def inspect_cbcf() -> dict[str, Any]:
 
 
 @app.post("/api/cbcf/search-gsm")
+# Pesquisa um contrato pelo número GSM informado.
 async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
     """Pesquisa um GSM no formulário visível do CBCF e devolve somente resultados visíveis."""
     if not _page or _page.is_closed():
@@ -377,10 +391,12 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"Falha na pesquisa de GSM: {type(exc).__name__}: {exc}")
 
 
+# Mascara o CPF/CNPJ antes de exibi-lo em mensagens e registros.
 def _masked_document(document: str) -> str:
     return "***" + document[-4:]
 
 
+# Pesquisa o cliente pelo CPF/CNPJ e coleta contratos relacionados.
 async def search_person_document(payload: dict[str, Any]) -> dict[str, Any]:
     """Pesquisa o histórico por CPF/CNPJ sem devolver o documento pesquisado."""
     if not _page or _page.is_closed():
@@ -462,11 +478,13 @@ async def search_person_document(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/cbcf/search-cpf-cnpj")
+# Endpoint que recebe e encaminha uma pesquisa por documento.
 async def search_cpf_cnpj(payload: dict[str, Any]) -> dict[str, Any]:
     return await search_person_document(payload)
 
 
 @app.post("/api/cbcf/open-contract")
+# Abre o contrato selecionado para leitura das fidelidades.
 async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
     """Abre um contrato pela ação JavaScript da linha, sem expor identificadores."""
     if not _page or _page.is_closed():
@@ -528,6 +546,7 @@ async def open_contract(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"Falha ao abrir contrato: {type(exc).__name__}: {exc}")
 
 @app.post("/api/cbcf/read-fidelities")
+# Lê os registros de fidelidade disponíveis no contrato aberto.
 async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     """Lê somente a tabela de fidelizações da aba solicitada; não retorna dados cadastrais."""
     if not _page or _page.is_closed():
@@ -711,6 +730,7 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/cbcf/inspect-fidelity-actions")
+# Inspeciona controles e ações disponíveis sem acioná-los.
 async def inspect_fidelity_actions(payload: dict[str, Any]) -> dict[str, Any]:
     """Inspeciona controles visíveis das fidelizações sem devolver valores ou identificadores."""
     tab = str(payload.get("tab", "current")).strip().lower()
@@ -772,6 +792,7 @@ async def inspect_fidelity_actions(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/cbcf/batch-fidelities")
+# Executa as consultas de fidelidade em lote para as vendas recebidas.
 async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     """Consulta GSMs e avalia contrato exato/data da venda sem liberar a operação."""
     raw_gsms = payload.get("gsms")
@@ -1224,6 +1245,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 @app.post("/api/cbcf/stop")
+# Interrompe a automação e fecha o navegador CBCF.
 async def stop_cbcf() -> dict[str, Any]:
     async with _lock:
         await _close_browser()
