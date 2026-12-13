@@ -11,6 +11,7 @@
     seller: ["nomevendedor", "nomedovendedor", "nomeconsultor", "nomedoconsultor", "consultor", "vendedor"]
   };
 
+  // Resolve uma coluna pelo significado do cabeçalho, aceitando variações de escrita.
   function resolveSemanticHeader(headers, kind) {
     const choices = semanticHeaderAliases[kind];
     if (!Array.isArray(choices)) return null;
@@ -22,6 +23,7 @@
     return null;
   }
 
+  // Cruza Datasys e Thalles por chaves alternativas quando a chave principal não é suficiente.
   function buildFallbackMatches(datasys, thalles) {
     const matches = new Map();
     const usedThalles = new Set();
@@ -98,6 +100,7 @@
     return matches;
   }
 
+  // Infere nomes de lojas do Thalles usando correspondências já confirmadas.
   function inferThallesStoreNames(datasys, thalles, fallbackMatches = new Map()) {
     const byTransaction = new Map();
     const datasysCounts = new Map();
@@ -140,10 +143,12 @@
     });
     return resolved;
   }
+  // Normaliza cabeçalhos para comparar textos com acentos, espaços e pontuação diferentes.
   function normalizeHeader(value) {
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   }
 
+  // Classifica o identificador como IMEI, ICCID, serial de acessório ou não identificado.
   function classifySerialIdentifier(value, itemType = "") {
     const digits = String(value ?? "").replace(/\D/g, "");
     if (!digits) return "unidentified";
@@ -153,6 +158,7 @@
     return "unidentified";
   }
 
+  // Localiza as colunas que podem conter CPF ou CNPJ do cliente.
   function customerDocumentColumns(headers) {
     return headers.filter(header => {
       const key = normalizeHeader(header);
@@ -162,12 +168,14 @@
     });
   }
 
+  // Extrai documentos e sinaliza quando há mais de um valor possível.
   function customerDocumentValues(raw, headers) {
     const documents = [...new Set(headers.map(header => String(raw[header] ?? "").replace(/\D/g, ""))
       .filter(value => value.length === 11 || value.length === 14))];
     return { key: documents.length === 1 ? documents[0] : "", ambiguous: documents.length > 1 };
   }
 
+  // Converte datas para um formato único, sem considerar o horário.
   function parseDateOnly(value) {
     if (value instanceof Date && !Number.isNaN(value.getTime())) {
       return [value.getFullYear(), String(value.getMonth() + 1).padStart(2, "0"), String(value.getDate()).padStart(2, "0")].join("-");
@@ -196,6 +204,7 @@
     return "";
   }
 
+  // Seleciona somente vendas que atendem a todos os requisitos para consulta CBCF.
   function filterEligibleCbcfSales(rows) {
     const candidates = rows.filter(row => {
       const gsm = String(row.gsm ?? "").replace(/\D/g, "");
@@ -221,6 +230,7 @@
   }
 
 
+  // Reconhece operações de troca ou substituição de chip.
   function isChipSwapOperation(row) {
     const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
     return operations.some(operation =>
@@ -231,6 +241,7 @@
       operation.includes("reposicaodechip"));
   }
 
+  // Reconhece operações de troca ou transferência de titularidade.
   function isOwnershipTransferOperation(row) {
     const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
     return operations.some(operation =>
@@ -243,10 +254,12 @@
       operation.includes("mudancadetitularidade"));
   }
 
+  // Centraliza as operações que não pertencem ao escopo da auditoria.
   function isNonAuditableOperation(row) {
     return isChipSwapOperation(row) || isOwnershipTransferOperation(row);
   }
 
+  // Consulta o catálogo oficial de acessórios TIM.
   function timAccessory(row) {
     let catalog = typeof globalThis !== "undefined" ? globalThis.TelecelAuditProducts : null;
     if (!catalog && typeof require === "function") {
@@ -254,10 +267,12 @@
     }
     return catalog && typeof catalog.findAccessory === "function" ? catalog.findAccessory(row) : null;
   }
+  // Confirma se a linha representa um acessório do catálogo TIM.
   function isTimAccessorySale(row) {
     return Boolean(timAccessory(row));
   }
 
+  // Identifica acessórios de terceiros, sem classificá-los como acessórios TIM.
   function isThirdPartyAccessorySale(row) {
     const raw = row?.raw || {};
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
@@ -267,6 +282,7 @@
     return hasAccessoryMarker && !isTimAccessorySale(row);
   }
 
+  // Define se a linha representa plano, aparelho ou acessório elegível.
   function isQualifyingPlanDeviceOrAccessory(row) {
     const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
     const raw = row?.raw || {};
@@ -282,6 +298,7 @@
 
   // Remove chip swaps and ownership transfers before protocol matching.
   // Other eligible operations that share the same protocol remain auditable.
+  // Remove operações fora do escopo antes do cruzamento, preservando outras linhas do mesmo protocolo.
   function filterNonAuditableOperations(datasysRows, thallesRows) {
     const datasys = Array.isArray(datasysRows) ? datasysRows : [];
     const thalles = Array.isArray(thallesRows) ? thallesRows : [];
@@ -302,30 +319,37 @@
   }
 
   // Backward-compatible aliases for integrations using earlier helper names.
+  // Nome antigo mantido por compatibilidade; hoje aplica o filtro completo de operações não auditáveis.
   function filterChipSwapRows(datasysRows, thallesRows) {
     return filterNonAuditableOperations(datasysRows, thallesRows);
   }
+  // Alias antigo mantido para não quebrar integrações existentes.
   function filterStandaloneChipSwaps(datasysRows, thallesRows) {
     return filterNonAuditableOperations(datasysRows, thallesRows);
   }
 
+  // Impede que operações fora do escopo apareçam nos resultados restaurados.
   function filterNonAuditableAuditResults(rows) {
     return (Array.isArray(rows) ? rows : []).filter(row => !isNonAuditableOperation(row));
   }
+  // Alias antigo de compatibilidade para o filtro de resultados não auditáveis.
   function filterChipSwapAuditResults(rows) {
     return filterNonAuditableAuditResults(rows);
   }
 
+  // Obtém o texto normalizado que identifica a operação da venda.
   function operationText(row) {
     return normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
   }
 
+  // Extrai e normaliza o plano de destino da operação.
   function targetPlanText(row) {
     const raw = row?.raw || {};
     return normalizeHeader(row?.planKey || row?.plan || raw["Plano Habilitação"] ||
       raw["Nome do Plano"] || raw["Plano Habilita"] || "");
   }
 
+  // Identifica ativações ou vendas de plano pré-pago.
   function isPrepaidPlanSale(row) {
     const operation = operationText(row);
     const plan = targetPlanText(row);
@@ -335,6 +359,7 @@
     return prepaidActivation || prepaidTargetPlan;
   }
 
+  // Reconhece ofertas Express e Fit, tratadas por regra própria.
   function isExpressOrFitPlan(row) {
     const operation = operationText(row);
     const plan = targetPlanText(row);
@@ -342,11 +367,13 @@
       /(?:exp|fit)$/.test(operation);
   }
 
+  // Determina se o código da operação corresponde a uma venda ou alteração de plano.
   function isPlanSaleOperation(row) {
     const operation = operationText(row);
     return /(ativposfat|ativcontfat|ativposexp|ativcontexp|migr(?:tt)?pre(?:pos|cont)(?:fat|exp)|migracao|trcplano|trocadeplano|mudancadeplano|upgrade|portabilidade|ativacaocontrole|ativacaopos|ativacaodeplano)/.test(operation);
   }
 
+  // Identifica vendas de aparelhos e acessórios TIM.
   function isDeviceOrAccessorySale(row) {
     const raw = row?.raw || {};
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
@@ -356,6 +383,7 @@
       isTimAccessorySale(row);
   }
 
+  // Decide se a venda exige consulta de fidelidade no CBCF.
   function requiresCbcfForSale(row) {
     if (isPrepaidPlanSale(row)) return false;
     if (isDeviceOrAccessorySale(row)) return true;
@@ -363,6 +391,7 @@
     return !isExpressOrFitPlan(row);
   }
 
+  // Determina qual comprovante do Thalles é exigido para a venda.
   function requiredThallesDocumentType(row) {
     const raw = row?.raw || {};
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || raw["Grupo"] || "");
@@ -377,6 +406,7 @@
     return "";
   }
 
+  // Compara as fontes e verifica a documentação exigida para cada venda.
   function evaluateThallesDocumentation(datasysRows, thallesRows) {
     const dsRows = Array.isArray(datasysRows) ? datasysRows : [];
     const thRows = Array.isArray(thallesRows) ? thallesRows : [];
@@ -401,11 +431,13 @@
   }
 
 
+  // Reconhece o status que indica que a fidelidade não foi criada.
   function isFidelityNotCreatedStatus(status) {
     return ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]
       .includes(String(status || "").toLowerCase());
   }
 
+  // Gera a descrição legível do resultado e do motivo da auditoria.
   function describeAuditResult(row) {
     const item = row || {};
     const errors = Array.isArray(item.errors) ? item.errors.filter(Boolean) : [];
@@ -533,6 +565,7 @@
     };
   }
 
+  // Verifica se o valor recebido é um nome de loja válido.
   function isNamedStore(value) {
     const store = String(value ?? "").trim();
     const normalized = normalizeHeader(store);
