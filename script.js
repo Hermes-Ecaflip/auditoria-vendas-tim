@@ -433,7 +433,7 @@
     if (window.TelecelAuditMatch.isThirdPartyAccessorySale(row)) return true;
     if (row.source === "Thalles") return false;
     if (isChip && /ativacaopre|ativpre|prepaid|prepag/.test(op) && !row.imeiKey) return true;
-    // Troca de chip é decidida depois, com Datasys e Thales juntos, pelo protocolo/Siebel.
+    // Trocas de chip são removidas no filtro conjunto, antes da resolução de protocolo/Siebel.
     return false;
   };
   const classifyDatasysItem = item => {
@@ -1308,7 +1308,7 @@
         convertSheet(sheet.matrix, "Thalles", sheet.sheetName, (index + 1) * 1000000));
       const thallesAllRows = thallesParsed.flatMap(sheet => sheet.allRows);
       const thallesDeduped = window.TelecelAuditThales.deduplicateThallesRows(thallesAllRows);
-      const chipSwapFilter = window.TelecelAuditMatch.filterStandaloneChipSwaps(datasys.allRows, thallesDeduped.rows);
+      const chipSwapFilter = window.TelecelAuditMatch.filterChipSwapRows(datasys.allRows, thallesDeduped.rows);
       const datasysEligibleRows = chipSwapFilter.datasys;
       const thallesEligibleRows = chipSwapFilter.thalles;
       const datasysRows = datasysEligibleRows.filter(row => row.gsmKey);
@@ -1319,9 +1319,9 @@
         throw new Error("Não encontrei registros nos relatórios Datasys e Thales. Confira as abas e os cabeçalhos.");
       }
       state.datasys = datasysRows;
-      state.datasysAllRows = datasys.allRows;
+      state.datasysAllRows = datasysEligibleRows;
       state.thalles = thallesRows;
-      state.thallesAllRows = thallesDeduped.rows;
+      state.thallesAllRows = thallesEligibleRows;
       state.pendingRows = [...datasysPending, ...thallesPending];
       const comparisonResults = compareReports(datasysRows, thallesRows).concat(state.pendingRows.map((row, index) => ({
         id: "p" + index,
@@ -1377,8 +1377,8 @@
           !chipSwapFilter.ignoredThalles.some(ignored => Number(ignored.sourceRow) === Number(row.sourceRow));
       });
       state.sourceSummary = {
-        datasys: datasys.totalRead,
-        thallesRows: thallesAllRows.length,
+        datasys: datasysEligibleRows.length,
+        thallesRows: thallesAllRows.filter(row => !window.TelecelAuditMatch.isChipSwapOperation(row)).length,
         thallesUnique: thallesEligibleRows.length,
         ignoredChipSwaps: chipSwapFilter.ignoredCount,
         thallesSheets: thallesFile.sheets.map(sheet => sheet.sheetName)
@@ -1391,8 +1391,8 @@
       };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas · " + (chipSwapFilter.ignoredCount === 1 ? "1 troca de chip ignorada" : chipSwapFilter.ignoredCount + " trocas de chip ignoradas") + " (fora da auditoria) · " + ignoredUnnamedStoreResults + " registros sem nome de loja excluídos · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
-      $("#mapping-hint").textContent = chipSwapFilter.ignoredCount + (chipSwapFilter.ignoredCount === 1 ? " troca de chip foi excluída da auditoria." : " trocas de chip foram excluídas da auditoria.") + " O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasysEligibleRows.length + " registros elegíveis · Thales " + thallesEligibleRows.length + " registros elegíveis em " + thallesFile.sheets.length + " abas · " + chipSwapFilter.ignoredCount + " linhas fora do escopo removidas antes do cruzamento · " + ignoredUnnamedStoreResults + " registros sem nome de loja excluídos · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
+      $("#mapping-hint").textContent = "Trocas de chip são sempre excluídas da auditoria, mesmo quando compartilham protocolo com outra operação. " + chipSwapFilter.ignoredCount + " linhas fora do escopo foram removidas antes do cruzamento. O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
