@@ -1,3 +1,4 @@
+"""Backup do banco PostgreSQL utilizado pela API central."""
 """Create a binary-safe PostgreSQL backup through the configured Compose service."""
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = ROOT / "server" / "backups"
 
 
+# Executa a rotina de cópia de segurança do banco PostgreSQL.
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Arquivo de saída; por padrão cria server/backups/both-<data>.dump")
