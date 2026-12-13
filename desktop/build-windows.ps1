@@ -16,15 +16,19 @@ if ($LASTEXITCODE -ne 0) { throw "Falha instalando dependências de empacotament
 
 New-Item -ItemType Directory -Force -Path $browserRoot, $prerequisiteRoot | Out-Null
 
-# Create a multi-size Windows ICO from the Both SVG using Sharp (no Cairo native dependency).
-$iconToolRoot = Join-Path $buildRoot "icon-tool"
-New-Item -ItemType Directory -Force -Path $iconToolRoot | Out-Null
-Push-Location $iconToolRoot
-try {
-  npm init -y | Out-Null
-  npm install sharp --no-audit --no-fund
-  if ($LASTEXITCODE -ne 0) { throw "Falha instalando Sharp para gerar o ícone do Both." }
-  $iconScript = @'
+# Create a multi-size Windows ICO from the Both SVG when npm is available.
+$npmCommand = Get-Command npm -ErrorAction SilentlyContinue
+$nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+if ($npmCommand -and $nodeCommand) {
+  $iconToolRoot = Join-Path $buildRoot "icon-tool"
+  New-Item -ItemType Directory -Force -Path $iconToolRoot | Out-Null
+  Push-Location $iconToolRoot
+  try {
+    & $npmCommand.Source init -y | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Falha iniciando o projeto temporário do ícone." }
+    & $npmCommand.Source install sharp --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw "Falha instalando Sharp para gerar o ícone do Both." }
+    $iconScript = @'
 const fs = require("fs");
 const sharp = require("sharp");
 (async () => {
@@ -55,12 +59,15 @@ const sharp = require("sharp");
   fs.writeFileSync(process.argv[3], Buffer.concat([header, ...images]));
 })().catch(err => { console.error(err); process.exit(1); });
 '@
-  $iconScriptPath = Join-Path $iconToolRoot "make-icon.cjs"
-  Set-Content -LiteralPath $iconScriptPath -Value $iconScript -Encoding UTF8
-  node $iconScriptPath (Join-Path $repo "both.svg") $appIcon
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appIcon)) { throw "Falha gerando o ícone do aplicativo." }
-} finally {
-  Pop-Location
+    $iconScriptPath = Join-Path $iconToolRoot "make-icon.cjs"
+    Set-Content -LiteralPath $iconScriptPath -Value $iconScript -Encoding UTF8
+    & $nodeCommand.Source $iconScriptPath (Join-Path $repo "both.svg") $appIcon
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appIcon)) { throw "Falha gerando o ícone do aplicativo." }
+  } finally {
+    Pop-Location
+  }
+} else {
+  Write-Warning "npm/node indisponível: build seguirá sem ícone personalizado do executável."
 }
 # Download Microsoft's official WebView2 bootstrapper for clean Windows PCs.
 $webView2Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
@@ -98,7 +105,7 @@ $dataFiles += @(
 )
 $pyInstallerArgs = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
-  "--name", "TelecelBoth", "--icon", $appIcon, "--paths", (Join-Path $repo "both-local"),
+  "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"),
   "--hidden-import", "agent", "--collect-all", "fastapi", "--collect-all", "uvicorn",
   "--collect-all", "playwright", "--collect-all", "webview",
   "--exclude-module", "webview.platforms.android", "--exclude-module", "webview.platforms.cocoa",
@@ -107,6 +114,7 @@ $pyInstallerArgs = @(
   "--distpath", $dist, "--workpath", $work, "--specpath", $buildRoot,
   (Join-Path $PSScriptRoot "launcher.py")
 ) + $dataFiles
+if (Test-Path -LiteralPath $appIcon) { $pyInstallerArgs += @("--icon", $appIcon) }
 
 Push-Location $repo
 try {

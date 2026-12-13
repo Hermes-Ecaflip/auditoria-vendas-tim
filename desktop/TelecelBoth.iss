@@ -17,7 +17,9 @@ OutputBaseFilename=TelecelBothSetup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+#if FileExists("..\build\windows\both-app.ico")
 SetupIconFile=..\build\windows\both-app.ico
+#endif
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
 

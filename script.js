@@ -359,9 +359,10 @@
       if (!audit) return;
       state.auditId = audit.id; state.auditCreatedAt = audit.createdAt; state.auditStatus = audit.status === "running" ? "paused" : (audit.status || "paused");
       state.auditRevision = Number(audit.revision || 1);
-      state.results = Array.isArray(audit.results) ? audit.results : [];
+      state.results = window.TelecelAuditMatch.filterChipSwapAuditResults(audit.results);
       state.sourceSummary = audit.sourceSummary || {};
-      state.duplicateRecords = Array.isArray(audit.duplicateRecords) ? audit.duplicateRecords : [];
+      state.duplicateRecords = (Array.isArray(audit.duplicateRecords) ? audit.duplicateRecords : [])
+        .filter(item => !window.TelecelAuditMatch.isChipSwapOperation(item));
       state.cbcfByGsm = audit.cbcfByGsm || {};
       reconcileCachedCbcf();
       state.analyzed = state.results.length > 0; state.datasysFile = null; state.thallesFile = null;
@@ -1369,7 +1370,12 @@
       state.duplicateRecords = [
         ...thallesDeduped.duplicates,
         ...collectRepeatedKeys(datasysEligibleRows, "Datasys", row => row.saleId)
-      ].filter(item => window.TelecelAuditMatch.isNamedStore((item.original || item).store));
+      ].filter(item => {
+        const row = item.original || item;
+        return window.TelecelAuditMatch.isNamedStore(row.store) &&
+          !window.TelecelAuditMatch.isChipSwapOperation(row) &&
+          !chipSwapFilter.ignoredThalles.some(ignored => Number(ignored.sourceRow) === Number(row.sourceRow));
+      });
       state.sourceSummary = {
         datasys: datasys.totalRead,
         thallesRows: thallesAllRows.length,
@@ -1385,8 +1391,8 @@
       };
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas · " + chipSwapFilter.ignoredCount + " trocas de chip isoladas ignoradas · " + ignoredUnnamedStoreResults + " registros sem nome de loja excluídos · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
-      $("#mapping-hint").textContent = "O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasys.totalRead + " linhas · Thales " + thallesAllRows.length + " linhas em " + thallesFile.sheets.length + " abas · " + (chipSwapFilter.ignoredCount === 1 ? "1 troca de chip ignorada" : chipSwapFilter.ignoredCount + " trocas de chip ignoradas") + " (fora da auditoria) · " + ignoredUnnamedStoreResults + " registros sem nome de loja excluídos · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
+      $("#mapping-hint").textContent = chipSwapFilter.ignoredCount + (chipSwapFilter.ignoredCount === 1 ? " troca de chip foi excluída da auditoria." : " trocas de chip foram excluídas da auditoria.") + " O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();

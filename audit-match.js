@@ -200,6 +200,7 @@
     const candidates = rows.filter(row => {
       const gsm = String(row.gsm ?? "").replace(/\D/g, "");
       return gsm.length >= 10 && gsm.length <= 13
+        && !isChipSwapOperation(row)
         && row.transactionMatched === true
         && row.greenConfirmed === true
         && row.cbcfRequired === true
@@ -221,8 +222,9 @@
 
 
   function isChipSwapOperation(row) {
-    const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
-    return operation.includes("trocadechip") || operation.includes("trcchip");
+    const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
+    return operations.some(operation =>
+      operation.includes("trocadechip") || operation.includes("trcchip") || operation === "trocatit");
   }
 
   function timAccessory(row) {
@@ -266,8 +268,13 @@
       .filter(isQualifyingPlanDeviceOrAccessory)
       .map(row => String(row?.transactionKey || "").trim())
       .filter(Boolean));
-    const shouldIgnore = row => isChipSwapOperation(row) &&
-      (!String(row?.transactionKey || "").trim() || !qualifiedTransactions.has(String(row.transactionKey).trim()));
+    const shouldIgnore = row => {
+      if (!isChipSwapOperation(row)) return false;
+      const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
+      if (operations.includes("trocatit")) return true;
+      const transactionKey = String(row?.transactionKey || "").trim();
+      return !transactionKey || !qualifiedTransactions.has(transactionKey);
+    };
     const ignoredDatasys = datasys.filter(shouldIgnore);
     const ignoredThalles = thalles.filter(shouldIgnore);
     return {
@@ -277,6 +284,16 @@
       ignoredThalles,
       ignoredCount: ignoredDatasys.length + ignoredThalles.length
     };
+  }
+
+  function filterChipSwapAuditResults(rows) {
+    return (Array.isArray(rows) ? rows : []).filter(row => {
+      if (!isChipSwapOperation(row)) return true;
+      const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
+      if (operations.includes("trocatit")) return false;
+      return (row?.sourceRows?.datasys || []).length > 0 &&
+        (row?.sourceRows?.thalles || []).length > 0;
+    });
   }
 
 
@@ -505,5 +522,5 @@
     return !/^[A-Z]{2}[0-9]{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
 });

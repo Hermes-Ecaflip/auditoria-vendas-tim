@@ -27,7 +27,7 @@ both-local/.venv/Scripts/python.exe -m pip install -r both-local/requirements.tx
 ./desktop/build-windows.ps1
 ```
 
-O script instala o Chromium do Playwright, empacota UI, leitor Excel local (SheetJS Community Edition 0.18.5, Apache-2.0; licença incluída), agente e runtime local e cria o instalador. O arquivo JS bundled tem SHA-256 `C9506197CAF809A075B6DEE1DA0D36FB19DA7158FFE8A88E7B0C96C5D8623C99`. Para gerar pelo GitHub Actions, execute manualmente o workflow `Build Telecel Both Windows installer`; o artefato publicado chama-se `TelecelBothSetup`.
+O script instala o Chromium do Playwright, baixa o bootstrapper oficial do WebView2, empacota UI, leitor Excel local (SheetJS Community Edition 0.18.5, Apache-2.0; licença incluída), agente e runtime local e cria o instalador. npm/node são opcionais e servem somente para criar o ícone personalizado do executável; sem eles, o build usa o ícone padrão. O arquivo JS bundled tem SHA-256 `C9506197CAF809A075B6DEE1DA0D36FB19DA7158FFE8A88E7B0C96C5D8623C99`. Para gerar pelo GitHub Actions, execute manualmente o workflow `Build Telecel Both Windows installer`; o artefato publicado chama-se `TelecelBothSetup`.
 
 ## Uso
 
@@ -35,7 +35,7 @@ O script instala o Chromium do Playwright, empacota UI, leitor Excel local (Shee
 2. Faça login no Both central e escolha a loja, se o servidor estiver configurado.
 3. Na tela **Conferência de Vendas**, selecione os relatórios Datasys e Thales.
 4. Clique em **Conferir vendas**. O Both lê todas as abas Thales compatíveis e cruza as fontes por Pedido/ID do pacote e, para a validação comercial, pelo protocolo/ordem Siebel. GSM isolado não aprova uma venda.
-5. Consulte os valores e linhas de origem de cada registro; exporte o relatório Excel de sete abas para guardar o resumo, vínculos, divergências, pendências, exclusividades e duplicidades.
+5. Consulte os valores e linhas de origem de cada registro; exporte o relatório Excel com sete abas de auditoria e uma aba de instruções, incluindo resumo, vínculos, divergências, pendências, exclusividades e duplicidades.
 6. Acompanhe o progresso, os resultados e as pendências. Consulta CBCF incompleta não é reprovação comercial e pode ser retomada.
 
 Sem login central, histórico e arquivos permanecem neste navegador e dispositivo. Com login e loja selecionada, os resultados e arquivos de origem são enviados à URL central configurada. A tela informa essa transmissão antes do envio. Credenciais e cookies CBCF permanecem locais.
@@ -45,6 +45,7 @@ Sem login central, histórico e arquivos permanecem neste navegador e dispositiv
 - O vínculo transacional prioritário é Siebel ↔ Protocolo; GSM é usado para direcionar a pesquisa e não confirma sozinho uma venda.
 - Para aparelho, o serial Datasys cruza com IMEI Thalles. Prefixo `8955` identifica ICCID e permanece separado de IMEI na exportação.
 - Para acessório, cruza serial com serial de acessório; seriais alfanuméricos são mantidos.
+- Trocas de chip isoladas e a operação Thales `troca_tit` são excluídas dos resultados da auditoria e nunca enviadas ao CBCF. `trc_plano` continua sendo uma operação auditável de plano.
 - Linhas do mesmo protocolo podem ser itens da mesma venda e não são contadas como operações distintas.
 - O status comercial do Thales é exibido como **Liberado**; liberação no Thales e fidelização no CBCF são evidências separadas. Resultado inconclusivo continua pendente.
 - Duplicatas Thales com identificadores divergentes são preservadas e impedem aprovação automática até revisão manual. As linhas de origem não são apagadas.

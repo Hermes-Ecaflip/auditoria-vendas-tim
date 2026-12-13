@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -52,11 +52,38 @@ assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, transactionMatched: fal
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, greenConfirmed: false }]).length, 0);
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, saleDate: "" }]).length, 0);
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, contract: "" }, { ...eligibleSale, contract: "", saleDate: "08122026" }]).length, 0);
+assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, operation: "troca_tit" }]).length, 0,
+  "A troca_tit operation must never be submitted to CBCF.");
+assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, operation: "trc_chip" }]).length, 0,
+  "A chip swap must never be submitted to CBCF.");
 
 
 const standalone = filterStandaloneChipSwaps([{ transactionKey: "9001", operation: "trc_chip" }], []);
 assert.equal(standalone.datasys.length, 0);
 assert.equal(standalone.ignoredCount, 1);
+assert.equal(isChipSwapOperation({ operation: "troca_tit" }), true);
+assert.equal(isChipSwapOperation({ operation: "troca titularidade" }), false);
+
+const trocaTitWithMigration = { transactionKey: "9011", operation: "troca_tit" };
+const migrationWithTrocaTit = { transactionKey: "9011", operation: "migr_pre_pos_fat", plan: "TIM Black" };
+const excludedTrocaTit = filterStandaloneChipSwaps([trocaTitWithMigration, migrationWithTrocaTit], []);
+assert.deepEqual(excludedTrocaTit.datasys, [migrationWithTrocaTit],
+  "troca_tit must be omitted even when it shares a transaction with an eligible sale.");
+assert.equal(excludedTrocaTit.ignoredCount, 1);
+
+const excludedThallesTrocaTit = filterStandaloneChipSwaps([], [
+  { transactionKey: "9012", operation: "troca_tit" }
+]);
+assert.equal(excludedThallesTrocaTit.thalles.length, 0,
+  "An unmatched Thales troca_tit row must not become an audit result.");
+assert.equal(excludedThallesTrocaTit.ignoredCount, 1);
+assert.deepEqual(filterChipSwapAuditResults([
+  { operation: "troca_tit", sourceRows: { datasys: [1], thalles: [2] } },
+  { operation: "trc_chip", sourceRows: { datasys: [], thalles: [3] } },
+  { operation: "trc_chip", sourceRows: { datasys: [4], thalles: [5] } },
+  { operation: "ativ_cont_fat", sourceRows: { datasys: [6], thalles: [7] } }
+]).map(result => result.operation), ["trc_chip", "ativ_cont_fat"],
+  "Restore should discard standalone chip swaps and troca_tit while retaining a linked sale.");
 
 const migration = { transactionKey: "9002", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" };
 const chipWithMigration = filterStandaloneChipSwaps([{ transactionKey: "9002", operation: "trc_chip" }, migration], []);
@@ -110,6 +137,8 @@ assert.equal(isPrepaidPlanSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }),
 assert.equal(isPrepaidPlanSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }), true);
 assert.equal(isPrepaidPlanSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), false);
 assert.equal(isPlanSaleOperation({ operation: "trc_plano" }), true);
+assert.equal(filterStandaloneChipSwaps([], [{ transactionKey: "9013", operation: "trc_plano", plan: "TIM Controle" }]).thalles.length, 1,
+  "Plan changes must remain in the audit.");
 assert.equal(isPlanSaleOperation({ operation: "ativ_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_pos_fat" }), true);

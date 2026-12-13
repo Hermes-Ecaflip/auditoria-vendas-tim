@@ -1,21 +1,29 @@
 # Relatório de homologação — Both / Telecel
 
-## Atualização do escopo atual — 9 de dezembro de 2026
+## Atualização do escopo atual — 13 de dezembro de 2026
 
-Após a solicitação de remoção do DOC CENTER, a versão atual aceita somente Datasys e Thales. A interface, o processamento, a exportação e os testes foram adaptados; o relatório novo contém sete abas. A deduplicação Thales permanece ativa. O antigo XLSX de três fontes foi preservado, sem alteração, como histórico e não representa o escopo do executável atual.
+Após a solicitação de remoção do DOC CENTER, a versão atual aceita somente Datasys e Thales. A interface, o processamento, a exportação e os testes foram adaptados; a exportação detalhada contém sete abas de auditoria e uma aba de instruções. A deduplicação Thales permanece ativa. Trocas de chip isoladas e a operação Thales `troca_tit` são excluídas da auditoria e do CBCF; `trc_plano` continua auditável.
 
 - Testes Python: 10 aprovados.
-- JavaScript: testes de conciliação e deduplicação Thales aprovados; `node --check` aprovado.
-- Smoke Playwright: importação de Datasys + Thales, persistência após reload e relatório de sete abas aprovados com dados sintéticos; CBCF mockado.
-- Build Windows: executável e instalador recompilados com sucesso.
-- Esta etapa não reprocessou as planilhas reais no escopo novo; portanto, não há contagens ou relatório real Datasys + Thales atualizados.
-- A nova compilação ainda não foi instalada/testada em uma VM limpa. CBCF real, PostgreSQL e operação central permanecem pendentes.
+- JavaScript: testes de conciliação, exclusão de `troca_tit` do CBCF e deduplicação Thales aprovados; `node --check` aprovado.
+- Smoke Playwright: Datasys + Thales, exclusão de linha Thales `troca_tit`, persistência após reload e relatório de sete abas aprovados com dados sintéticos; CBCF mockado. A exportação detalhada das planilhas reais também foi gerada e verificada: oito abas, arquivo XLSX íntegro e sem `troca_tit`.
+- Planilhas originais reprocessadas localmente: Datasys 8.323 linhas; Thales 13.082 linhas em quatro abas. O aplicativo agrupou 10.505 resultados nas categorias exibidas (11 liberados, 153 reprovados e 10.341 pendentes), excluiu 2.522 resultados sem nome de loja e preservou 15 duplicidades para revisão. Essas categorias não são uma decisão comercial homologada: CBCF foi bloqueado e não houve consulta real. Nenhuma operação `troca_tit` ou troca de chip foi detectada nessas duas planilhas atuais.
+- No XLSX full enviado pelo usuário havia duas linhas Thales `troca_tit` sem vínculo Datasys. Foi criada uma cópia corrigida com essas duas linhas removidas; a cópia contém 35 registros, o original não foi sobrescrito e seu SHA-256 permaneceu `61e07bffb46b1066c613db7f2e447e11519631259e6275af0dca47d7a27857ab`.
+- Build Windows: executável e instalador recompilados com sucesso. npm/node não estavam disponíveis, então o instalador foi gerado sem o ícone personalizado opcional.
+- A nova compilação ainda não foi instalada/testada em VM limpa nem aberta no desktop. CBCF real, PostgreSQL e operação central permanecem pendentes.
 
 Artefatos atualizados:
 
 - Executável: `dist/TelecelBoth/TelecelBoth.exe`
 - Instalador: `dist/installer/TelecelBothSetup.exe`
+- Relatório detalhado Datasys + Thales das planilhas atuais (Resumo, Vendas conferidas, Divergências, Pendências, exclusivos Datasys, exclusivos Thales, Duplicidades e Instruções): `dist/conferencia-vendas-datasys-thales-2026-12-13.xlsx`
+- Relatório completo gerado das planilhas atuais: `dist/auditoria-vendas-telecel-full-corrigida-2026-12-13.xlsx`
+- Cópia corrigida do XLSX full enviado: `C:\Users\angel\Downloads\auditoria-vendas-telecel-full-corrigida.xlsx`
+- XLSX full original enviado: `C:\Users\angel\Downloads\auditoria-vendas-telecel-full.xlsx` (preservado)
 - XLSX de três fontes anterior: `dist/conferencia-vendas-telecel-2026-12-09.xlsx` (preservado; histórico)
+- SHA-256 do executável atualizado: `90041c443be4d5a609a2781a0e3e1cad4b1d278b427b9d23032a38b3f1070d58`
+- SHA-256 do instalador atualizado: `d41492d08012b020882b492d514c7ffef091560be8ce5c4d9a522d348422cb61`
+- SHA-256 do relatório detalhado: `c2206c5057a0e82492d79b636fe47c61e7eec6680e45a22af402f5159ea4c9a8`
 
 Os resultados detalhados abaixo pertencem à homologação anterior de três fontes e devem ser lidos como histórico, não como resultado da versão atual.
 
@@ -76,6 +84,8 @@ O CBCF foi **mockado somente nos testes de interface**; o mock não devolveu con
 **Limite do teste de inicialização:** a porta `127.0.0.1:8000` já estava ocupada por outro processo local. Para preservar o processo do usuário, ele não foi encerrado; assim, não foi possível abrir a janela do executável instalado nem comprovar a interface servida nessa porta nesta sessão. O teste temporário de instalação/desinstalação não equivale a uma máquina virtual limpa.
 
 ## Artefatos
+
+Os hashes de executável e instalador abaixo pertencem à compilação anterior; os mesmos caminhos foram atualizados na homologação de 13/12/2026, com hashes registrados na seção atual acima.
 
 - Executável: `dist/TelecelBoth/TelecelBoth.exe`
   SHA-256: `0768D2A874E4C244650F9EF5AE75406AA566EE706EE58E7E369C7C2908B6F56F`

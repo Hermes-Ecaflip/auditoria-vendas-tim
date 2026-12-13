@@ -58,6 +58,7 @@ async def run() -> None:
             writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação"])
             writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Ativação"])
             writer.writerow(["61999990003", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "", "Green", "Ativação"])
+            writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit"])
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *args, **kwargs: _QuietHandler(*args, directory=str(ROOT), **kwargs))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -80,13 +81,16 @@ async def run() -> None:
                 await page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 await page.route("https://fonts.gstatic.com/**", lambda route: route.abort())
                 await page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
-                assert await page.evaluate("typeof window.XLSX") == "object", "SheetJS local não carregou"
                 assert await page.locator("#doccenter-file").count() == 0, "DOC CENTER ainda aparece como fonte importável"
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
                 await page.locator("#analyze-files").click()
                 await page.wait_for_function(
-                    "() => /Nenhuma venda atende aos critérios|Auditoria concluída|Consultas CBCF encerradas/.test(document.querySelector('#import-status')?.textContent || '')",
+                    "() => (document.querySelector('#category-all-count')?.textContent || '').trim() === '3'",
+                    timeout=15000,
+                )
+                await page.wait_for_function(
+                    "() => (document.querySelector('#mapping-hint')?.textContent || '').includes('1 troca de chip foi excluída da auditoria')",
                     timeout=15000,
                 )
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "3"
@@ -94,6 +98,7 @@ async def run() -> None:
                 assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-error-count").inner_text()).strip() == "0"
                 assert "Cliente Teste" in await page.locator("#sales-rows").inner_text()
+                assert "Troca de chip ignorada" not in await page.locator("#sales-rows").inner_text()
                 await page.reload(wait_until="domcontentloaded")
                 await page.wait_for_function(
                     "() => (document.querySelector('#import-status')?.textContent || '').includes('Auditoria local restaurada')",
@@ -108,12 +113,15 @@ async def run() -> None:
                 await download.save_as(report_path)
                 with zipfile.ZipFile(report_path) as report:
                     workbook_xml = report.read("xl/workbook.xml").decode("utf-8")
-                    assert workbook_xml.count("<sheet ") == 7, workbook_xml
+                    assert workbook_xml.count("<sheet ") == 8, workbook_xml
+                    assert 'name="Instruções"' in workbook_xml, "Guia de uso do relatório não foi incluído"
                     summary_xml = report.read("xl/worksheets/sheet1.xml").decode("utf-8")
                     assert 'r="A1"' in summary_xml, "Resumo não começou com cabeçalhos"
                     assert "DOC CENTER" not in workbook_xml, "O relatório ainda inclui a fonte removida"
+                    all_xml = "".join(report.read(name).decode("utf-8", errors="ignore") for name in report.namelist() if name.endswith(".xml"))
+                    assert "Troca de chip ignorada" not in all_xml and "troca_tit" not in all_xml, "Troca de chip vazou para o relatório"
                 assert not page_errors, page_errors
-                print("OK: Datasys e Thales importados; 3 resultados restaurados do histórico; 1 liberado e 2 pendentes; relatório com 7 abas; CBCF mockado.")
+                print("OK: Datasys e Thales importados; 3 resultados restaurados do histórico; 1 liberado e 2 pendentes; 1 troca_tit excluída; 7 abas de auditoria + instruções; CBCF mockado.")
                 await browser.close()
         finally:
             server.shutdown()
