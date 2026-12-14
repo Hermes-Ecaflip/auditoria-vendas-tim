@@ -316,19 +316,34 @@
   function filterNonAuditableOperations(datasysRows, thallesRows) {
     const datasys = Array.isArray(datasysRows) ? datasysRows : [];
     const thalles = Array.isArray(thallesRows) ? thallesRows : [];
-    const shouldIgnore = row => isNonAuditableOperation(row);
-    const ignoredDatasys = datasys.filter(shouldIgnore);
-    const ignoredThalles = thalles.filter(shouldIgnore);
+    const transactionOf = row => String(row?.transactionKey || row?.transactionId || row?.protocol || row?.orderId || "").trim();
+    const productTransactions = rows => new Set(rows
+      .filter(isDeviceOrAccessorySale)
+      .map(transactionOf)
+      .filter(Boolean));
+    const datasysProductTransactions = productTransactions(datasys);
+    const thallesProductTransactions = productTransactions(thalles);
+    const isPlanSupersededByProduct = (row, productKeys) => {
+      const key = transactionOf(row);
+      return Boolean(key && productKeys.has(key) && isPlanSaleOperation(row) && !isDeviceOrAccessorySale(row));
+    };
+    const shouldIgnoreDatasys = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row, datasysProductTransactions);
+    const shouldIgnoreThalles = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row, thallesProductTransactions);
+    const ignoredDatasys = datasys.filter(shouldIgnoreDatasys);
+    const ignoredThalles = thalles.filter(shouldIgnoreThalles);
     const ignoredChipSwaps = [...ignoredDatasys, ...ignoredThalles].filter(isChipSwapOperation).length;
     const ignoredOwnershipTransfers = [...ignoredDatasys, ...ignoredThalles].filter(isOwnershipTransferOperation).length;
+    const ignoredPlanRows = [...ignoredDatasys, ...ignoredThalles].filter(row =>
+      isPlanOnlyOperation(row) || isPlanSupersededByProduct(row, datasysProductTransactions) ||
+      isPlanSupersededByProduct(row, thallesProductTransactions));
     return {
-      datasys: datasys.filter(row => !shouldIgnore(row)),
-      thalles: thalles.filter(row => !shouldIgnore(row)),
+      datasys: datasys.filter(row => !shouldIgnoreDatasys(row)),
+      thalles: thalles.filter(row => !shouldIgnoreThalles(row)),
       ignoredDatasys,
       ignoredThalles,
       ignoredChipSwaps,
       ignoredOwnershipTransfers,
-      ignoredPlanOperations: [...ignoredDatasys, ...ignoredThalles].filter(isPlanOnlyOperation).length,
+      ignoredPlanOperations: ignoredPlanRows.length,
       ignoredCount: ignoredDatasys.length + ignoredThalles.length
     };
   }
