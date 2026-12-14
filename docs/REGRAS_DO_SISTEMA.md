@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.2** (regras `2026.12.14-r6`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.3** (regras `2026.12.14-r7`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -514,7 +514,7 @@ O tipo documental é determinado pela operação, descrição e classificação 
 
 | Tipo detectado | Critério implementado |
 |---|---|
-| Fibra | Grupo/descrição/plano/operação contém Fibra ou Ultrafibra. Fibra exige documento, mas **não** exige CBCF (não há regra de fidelização de Fibra confirmada; ver `docs/HOMOLOGACAO.md`). |
+| Fibra | Grupo/descrição/plano/operação contém Fibra ou Ultrafibra. Fibra exige documento Fibra e fidelização própria no CBCF (desde 1.1.3, decisão do responsável). |
 | Aparelho | Grupo de estoque indica aparelho, tipo de produto `AP`, ou existe IMEI reconhecido. |
 | Acessório TIM | Produto pertence ao catálogo oficial de acessórios TIM. |
 | Plano faturado | Operação de plano faturado ainda elegível (por exemplo, mudança de plano comum), fora de pré-pago puro, Fit, Express e Dependente. Dependente é auditado, mas não exige esse documento; Express e Fit (ativação/migração) são excluídos. |
@@ -751,7 +751,7 @@ Já estes status são inconclusivos/pendentes, não “fidelidade não criada”
 - `person_search_incomplete`;
 - `search_result_unrecognized`.
 
-A classificação de erro por fidelidade também é condicionada a `cbcfRequired === true`. Assim, venda isolada de aparelho que não exige fidelização de plano não deve ser reprovada por ausência de fidelização do plano.
+A classificação de erro por fidelidade também é condicionada a `cbcfRequired === true`. Desde 1.1.3 aparelho, acessório TIM e Fibra exigem fidelização própria no CBCF; só Dependente, Express/Fit e o que está fora do escopo não vão ao CBCF.
 
 ### 14.5 Operações que exigem CBCF
 
@@ -759,10 +759,16 @@ A regra atual de `requiresCbcfForSale` é:
 
 1. pré-pago puro e ativação/migração somente de plano Express ou Fit: não entram na auditoria e não exigem CBCF;
 2. plano Dependente (ativação, migração, troca, portabilidade): **entra na auditoria**, mas não exige nem envia ao CBCF porque não gera fidelidade;
-3. aparelho: é contado como produto e não herda a exigência de fidelidade do plano associado;
+3. aparelho: é contado como produto e exige fidelização própria no CBCF (desde 1.1.3, decisão do responsável de 14/12/2026); não herda a classificação do plano associado;
 4. acessório TIM do catálogo: é contado como produto e mantém sua validação CBCF própria;
 5. operação de plano ainda elegível — ativação de plano comum faturado, migração para plano comum faturado (inclusive pré → pós), troca de plano comum ou portabilidade comum: exige CBCF, exceto Fit/Express/Dependente;
-6. Fibra: exige documentação Fibra, mas não exige CBCF.
+6. Fibra: exige documentação Fibra e fidelização própria no CBCF (desde 1.1.3).
+
+**Escolha do contrato no CBCF por tipo (desde 1.1.3).** O Both envia ao agente o tipo da venda (plano, aparelho, acessório TIM ou Fibra). Na lista de contratos do cadastro, o contrato de Fibra aparece com telefone zerado e "Fiber" (ex.: `(00) 00000-0000 | Fiber | Ativo`). Sem número de contrato no relatório:
+- venda de Fibra: usa a única linha de Fibra da lista (`unique_fiber_row`, "Associação pelo tipo"); nenhuma ou várias → pendente;
+- plano, aparelho e acessório: nunca são associados à linha de Fibra (nem pelo contrato único nem pelo telefone);
+- várias vendas móveis do mesmo GSM sem número de contrato (ex.: aparelho + troca de plano): todas vão ao CBCF e ficam com o único contrato móvel da lista, ou com a única linha cujo telefone é o GSM (`unique_line_contract`, "Associação pela linha"). Cada venda é conferida na sua própria data. Antes essas vendas nunca eram consultadas e ficavam em "Aguardando consulta CBCF". Se houver Fibra sem contrato no mesmo GSM, continuam fora da consulta (pendentes).
+Se o contrato aberto for de outro tipo (venda de Fibra em contrato móvel ou o contrário), a venda fica pendente com `contract_type_mismatch`. Quando há fidelização vigente, o motivo (ex.: "Multa TIM Controle", "Multa Desc Aparelho Fibra") aparece no resultado para o auditor conferir se é a fidelização do produto. A distinção automática pelo motivo ainda depende de homologação (H17).
 
 Em um grupo de protocolo, `groupRequiresCbcf` considera somente os produtos quando há aparelho/acessório TIM; só sem produto a operação de plano decide.
 
@@ -1059,6 +1065,6 @@ Toda mudança em regra de negócio deve atualizar este documento e adicionar/aju
 7. CBCF só recebe vendas elegíveis e vinculadas; contrato precisa ser exato ou inferido por regra única conservadora.
 8. A fidelização é avaliada pela vigência na data da venda, usando as abas correntes e terminadas.
 9. Falha de leitura ou período inconclusivo é pendência; contrato/fidelização ausente em venda elegível é erro de fidelidade.
-10. Aparelho é contado como produto e não exige fidelização do plano associado, mesmo quando a linha contém código de ativação/migração. Acessório TIM é contado como produto e mantém sua validação própria; alterações de plano dependente são excluídas.
+10. Aparelho é contado como produto e exige fidelização própria no CBCF (desde 1.1.3), mesmo quando a linha contém código de ativação/migração. Acessório TIM é contado como produto e mantém sua validação própria; alterações de plano dependente são excluídas.
 11. Relatórios permitem filtros e anotações em cópia Excel, sem alterar fontes nem histórico.
 12. A sincronização central é opcional e separada da sessão CBCF local.

@@ -17,7 +17,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, contract_number_matches, phone_contract_row, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, contract_number_matches, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -26,7 +26,7 @@ PROFILE_DIR = Path(os.environ.get("BOTH_PROFILE_DIR", str(ROOT / ".both-profile"
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
 MAX_CONTRACTS_PER_GSM = 500
 
-app = FastAPI(title="Both Local Agent", version="1.1.2")
+app = FastAPI(title="Both Local Agent", version="1.1.3")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -856,6 +856,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             "contractAmbiguous": item.get("contractAmbiguous") is True,
             "saleDateAmbiguous": item.get("saleDateAmbiguous") is True,
             "saleDate": sale_date,
+            # Tipo da venda (plano, aparelho, acessorio_tim, fibra) para não associar Fibra a contrato móvel.
+            "saleKind": str(item.get("saleKind", "")) if str(item.get("saleKind", "")) in {"plano", "aparelho", "acessorio_tim", "fibra"} else "",
         })
 
     # Remove duplicidades preservando a ordem, sem registrar os números em logs.
@@ -1014,21 +1016,49 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     and lookup_gsm != gsm
                     and (lookup_gsm == sale.get("portedGsm") or related_gsm_is_unique)
                 )
-                if (same_gsm or portability_gsm) and can_infer_unique_gsm_contract(
+                if (same_gsm or portability_gsm) and visible_contract_rows and row_kind_compatible(
+                    sale.get("saleKind"), visible_contract_rows[0]
+                ) and can_infer_unique_gsm_contract(
                     len(expected_for_gsm), contract_count, sale
                 ):
                     matched_sales_by_row[1] = [sale["saleId"]]
                     association_methods_by_row[1] = (
                         "unique_gsm_single_sale" if same_gsm else "unique_portability_gsm_single_sale"
                     )
-            # Vários contratos no cadastro e nenhum número de contrato no relatório: usa a única
-            # linha da lista cujo telefone é o GSM da venda (ver phone_contract_row).
-            if contract_count > 1 and len(expected_for_gsm) == 1 and not matched_sales_by_row and lookup_gsm == gsm:
-                sale = expected_for_gsm[0]
+            # Vendas ainda sem contrato associado (sem número no relatório). As que têm número
+            # seguem só a correspondência exata acima.
+            linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
+            open_sales = [
+                sale for sale in expected_for_gsm
+                if not sale.get("contract") and sale["saleId"] not in linked_ids
+            ]
+
+            def link_open_sales(row_number: int, sales: list[dict[str, Any]], method: str) -> None:
+                matched_sales_by_row[row_number] = sorted(
+                    set(matched_sales_by_row.get(row_number, [])) | {sale["saleId"] for sale in sales}
+                )
+                association_methods_by_row[row_number] = method
+
+            # Vários contratos no cadastro: usa a única linha da lista cujo telefone é o GSM da venda
+            # (ver phone_contract_row). Nunca a linha de Fibra para plano, aparelho ou acessório.
+            if contract_count > 1 and len(open_sales) == 1 and lookup_gsm == gsm and open_sales[0].get("saleKind") != "fibra":
+                sale = open_sales[0]
                 phone_row = phone_contract_row(visible_contract_rows, gsm)
-                if phone_row is not None and can_infer_unique_gsm_contract(1, 1, sale):
-                    matched_sales_by_row[phone_row] = [sale["saleId"]]
-                    association_methods_by_row[phone_row] = "unique_phone_row"
+                if phone_row is not None and row_kind_compatible(
+                    sale.get("saleKind"), visible_contract_rows[phone_row - 1]
+                ) and can_infer_unique_gsm_contract(1, 1, sale):
+                    link_open_sales(phone_row, [sale], "unique_phone_row")
+            # Várias vendas móveis do mesmo GSM sem número de contrato: todas pertencem ao contrato da linha.
+            elif len(open_sales) > 1 and lookup_gsm == gsm:
+                line_row = line_contract_row(visible_contract_rows, open_sales, gsm)
+                if line_row is not None:
+                    link_open_sales(line_row, open_sales, "unique_line_contract")
+            # Venda de Fibra sem número de contrato: a única linha "Fiber" da lista do cadastro.
+            elif len(open_sales) == 1 and open_sales[0].get("saleKind") == "fibra":
+                sale = open_sales[0]
+                fiber_row = fiber_contract_row(visible_contract_rows)
+                if fiber_row is not None and can_infer_unique_gsm_contract(1, 1, sale):
+                    link_open_sales(fiber_row, [sale], "unique_fiber_row")
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1

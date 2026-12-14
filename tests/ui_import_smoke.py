@@ -124,9 +124,9 @@ async def run() -> None:
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-error-count").inner_text()).strip() == "40"
-                # Somente a ativação vinculada, Green e com contrato foi enviada ao CBCF (simulado);
-                # aparelho não exige CBCF e vendas sem vínculo não são consultadas.
-                assert [sale["gsm"] for sale in sent_sales] == ["61999990005"], sent_sales
+                # Aparelho (fidelização própria, desde 1.1.3) e ativação vinculados e Green vão ao CBCF (simulado)
+                # com o tipo da venda; vendas sem vínculo não são consultadas.
+                assert [(sale["gsm"], sale["saleKind"]) for sale in sent_sales] == [("61999990000", "aparelho"), ("61999990005", "plano")], sent_sales
                 progress_text = await page.locator("#audit-percent").inner_text()
                 assert "CBCF" in progress_text and "registros analisados" not in progress_text, progress_text
                 # Selecionar uma venda não recria a lista nem perde a rolagem.
@@ -187,7 +187,7 @@ async def run() -> None:
                     assert "168454" in all_xml and "C47A12" in all_xml, "Cores de situação ausentes"
                     assert "autoFilter" in all_xml, "Filtro automático ausente"
                 assert not page_errors, page_errors
-                print("OK: 44 vendas importadas e restauradas do histórico; aparelho aprovado sem CBCF; ativação aprovada com CBCF SIMULADO; "
+                print("OK: 44 vendas importadas e restauradas do histórico; aparelho e ativação aprovados com CBCF SIMULADO; "
                       "2 pendentes com candidato; 40 sem par concluídas como erro; troca de titularidade excluída; seleção preserva rolagem; celular sem rolagem horizontal; "
                       "Resumo + 7 abas + Instruções com cores e filtros.")
                 await browser.close()
