@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 1.1.1 — 14/12/2026
+
+Correções encontradas ao rodar o motor em um Datasys e um Thalles reais (processados só localmente):
+
+- `Modalidade Venda` do Datasys passa a ser lida como operação (antes o motor usava a descrição do chip e deixava a maioria dos registros "não classificados").
+- `DEPENDENTE FAMILIA + CHIP` conta como ativação de dependente: entra na auditoria, sem CBCF.
+- Thalles "PF N/A Ativação Sem Venda de Aparelho/Acessório" deixa de ser classificado como venda de aparelho.
+- Versão das regras `2026.12.14-r4`: auditorias antigas restauradas avisam que as regras mudaram.
+
 ## 1.1.0 — 14/12/2026
 
 Auditoria técnica completa. Detalhes em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que ainda depende de homologação está em `docs/HOMOLOGACAO.md`.
@@ -10,7 +19,6 @@ Auditoria técnica completa. Detalhes em `docs/RELATORIO_AUDITORIA_TECNICA.md`; 
 - **CBCF:** GSM não consultado, falha técnica e tela não reconhecida ficam pendentes (antes podiam virar "Fidelidade não criada"); "sem contrato" só com mensagem explícita do portal; só controles de consulta são clicados; o navegador não esconde mais do portal que é automatizado.
 - **Segurança:** servidor local só em `127.0.0.1` com lista branca (o `INICIAR.bat` publicava a pasta na rede); agente com CORS e Host restritos; API central com limite de login, UUID, conferência de uploads, lojas inativas ocultas, proteção contra perda de resultados e sincronização incremental com concorrência otimista; planilha com dados reais removida.
 - **Interface:** seleção sem perder a rolagem, progresso de CBCF separado, layout de celular, detalhes com motivo, ação, CPF/CNPJ, contrato, data, aba e linha.
-- **Formato real do Datasys:** `Modalidade Venda` passa a ser a operação (antes caía na descrição do chip); `DEPENDENTE FAMILIA + CHIP` é ativação de dependente; "Sem Venda de Aparelho/Acessório" do Thalles não é venda de aparelho.
 - **Excel:** Resumo com os mesmos totais da tela e ignorados por motivo; "Vendas conferidas" só com aprovadas.
 - **Versão e CI:** `VERSION` como fonte única; CI roda todas as suítes (incluindo fluxo completo e interface); instalador só depois dos testes; Release só em tag nova `v<VERSION>`, com SHA-256.
 
