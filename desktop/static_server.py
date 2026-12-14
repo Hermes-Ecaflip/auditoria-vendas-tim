@@ -6,11 +6,13 @@ from urllib.parse import unquote, urlsplit
 
 # Somente estes arquivos são servidos. Perfis de navegador, o agente CBCF, bibliotecas
 # Python e navegadores empacotados nunca ficam acessíveis por HTTP.
+# Caminhos relativos à raiz do projeto, exatamente como o navegador os pede.
 ALLOWED_FILES = frozenset({
-    "index.html", "apresentacao.html", "script.js", "styles.css",
-    "audit-store.js", "audit-products.js", "audit-match.js", "audit-thales.js", "audit-engine.js", "audit-report.js",
-    "xlsx-js-style.bundle.js", "telecel-logo.jpg", "telecel-logo.png", "telecel-logo.svg", "both.svg",
-    "SHEETJS-LICENSE.txt", "XLSX-JS-STYLE-LICENSE.txt", "favicon.ico",
+    "index.html", "apresentacao.html", "favicon.ico",
+    "src/script.js", "src/styles.css",
+    "src/audit-store.js", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-engine.js", "src/audit-report.js",
+    "assets/telecel-logo.jpg", "assets/telecel-logo.png", "assets/telecel-logo.svg", "assets/both.svg",
+    "vendor/xlsx-js-style.bundle.js", "vendor/SHEETJS-LICENSE.txt", "vendor/XLSX-JS-STYLE-LICENSE.txt",
 })
 ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost"})
 
@@ -27,7 +29,7 @@ def is_allowed_path(raw_path: str) -> bool:
     if path in ("", "/"):
         return True
     name = path.lstrip("/")
-    return "/" not in name and "\\" not in name and name in ALLOWED_FILES
+    return "\\" not in name and name in ALLOWED_FILES
 
 
 class LocalUiHandler(SimpleHTTPRequestHandler):

@@ -36,9 +36,9 @@ def check(tag: str | None = None) -> list[str]:
     for asset, value in assets:
         if value != version:
             problems.append(f"index.html: {asset}?v={value}; esperado ?v={version}")
-    lazy = re.search(r'xlsx-js-style\.bundle\.js\?v=([^"]+)"', read("script.js"))
+    lazy = re.search(r'xlsx-js-style\.bundle\.js\?v=([^"]+)"', read("src/script.js"))
     if not lazy or lazy.group(1) != version:
-        problems.append(f"script.js carrega xlsx-js-style com v={lazy.group(1) if lazy else '?'}; esperado {version}")
+        problems.append(f"src/script.js carrega xlsx-js-style com v={lazy.group(1) if lazy else '?'}; esperado {version}")
     for path in ("server/app.py", "both-local/agent.py"):
         match = re.search(r'FastAPI\([^)]*version="([^"]+)"', read(path))
         if not match or match.group(1) != version:

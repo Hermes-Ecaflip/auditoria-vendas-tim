@@ -66,7 +66,7 @@ const sharp = require("sharp");
 '@
     $iconScriptPath = Join-Path $iconToolRoot "make-icon.cjs"
     Set-Content -LiteralPath $iconScriptPath -Value $iconScript -Encoding UTF8
-    & $nodeCommand.Source $iconScriptPath (Join-Path $repo "both.svg") $appIcon
+    & $nodeCommand.Source $iconScriptPath (Join-Path $repo "assets/both.svg") $appIcon
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $appIcon)) { throw "Falha gerando o ícone do aplicativo." }
   } finally {
     Pop-Location
@@ -100,10 +100,15 @@ $dist = Join-Path $repo "dist"
 $work = Join-Path $buildRoot "pyinstaller"
 $dataFiles = @()
 foreach ($file in @(
-  "index.html", "script.js", "audit-products.js", "audit-match.js", "audit-thales.js", "audit-store.js", "audit-engine.js", "audit-report.js", "styles.css", "SHEETJS-LICENSE.txt", "XLSX-JS-STYLE-LICENSE.txt",
-  "telecel-logo.jpg", "telecel-logo.png", "telecel-logo.svg", "both.svg", "apresentacao.html", "xlsx-js-style.bundle.js"
+  "index.html", "apresentacao.html",
+  "src/script.js", "src/styles.css", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-store.js", "src/audit-engine.js", "src/audit-report.js",
+  "assets/telecel-logo.jpg", "assets/telecel-logo.png", "assets/telecel-logo.svg", "assets/both.svg",
+  "vendor/xlsx-js-style.bundle.js", "vendor/SHEETJS-LICENSE.txt", "vendor/XLSX-JS-STYLE-LICENSE.txt"
 )) {
-  $dataFiles += @("--add-data", "$(Join-Path $repo $file);.")
+  # Mantém a mesma estrutura de pastas do repositório dentro do pacote (o destino é a pasta do arquivo).
+  $destination = Split-Path -Path $file -Parent
+  if (-not $destination) { $destination = "." }
+  $dataFiles += @("--add-data", "$(Join-Path $repo $file);$destination")
 }
 $dataFiles += @(
   "--add-data", "$(Join-Path $repo 'both-local/agent.py');both-local",

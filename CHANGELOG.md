@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## Não lançado
+
+- Organização do repositório: código da interface em `src/`, imagens em `assets/`, bibliotecas de terceiros e licenças em `vendor/`; documentos em `docs/`. `index.html` e `apresentacao.html` continuam na raiz (GitHub Pages). Sem mudança de regras. O servidor local e o instalador passaram a usar caminhos de pasta; novos testes garantem que a lista do instalador, a lista do servidor e as páginas coincidem.
+
 ## 1.1.2 — 14/12/2026
 
 Correções a partir de uma auditoria real (96 registros, 22 com erro e 52 pendentes antes da correção):

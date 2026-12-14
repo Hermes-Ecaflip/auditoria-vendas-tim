@@ -2,13 +2,15 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r6`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.2** (regras `2026.12.14-r6`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
 > Este documento descreve o comportamento encontrado no código. Uma regra documentada como “automática” só é considerada implementada quando existe lógica correspondente no sistema. Os pontos que dependem de autenticação, dados do portal, revisão humana ou que apresentam uma limitação conhecida estão identificados como tal.
 
 ---
+
+> **Caminhos:** `audit-*.js`, `script.js` e `styles.css` ficam em `src/`; imagens em `assets/`; biblioteca Excel e licenças em `vendor/`. O documento cita os arquivos pelo nome.
 
 ## 1. Objetivo e limites da auditoria
 

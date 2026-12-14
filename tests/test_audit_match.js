@@ -1,7 +1,7 @@
 // TESTES DAS REGRAS DE CRUZAMENTO: correspondência, elegibilidade, exclusões e CBCF.
 const assert = require("node:assert/strict");
-const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const products = require("../src/audit-products.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../src/audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -468,7 +468,7 @@ for (const status of ["fidelity_read_incomplete", "period_indeterminate", "sale_
 }
 
 // eSIM só por token: "Controle Simples" não é eSIM; "Troca de SIM" é troca de chip.
-const matchApi = require("../audit-match.js");
+const matchApi = require("../src/audit-match.js");
 assert.equal(matchApi.isEsimOperation({ operation: "Ativação eSIM", modality: "Ativação" }), true);
 assert.equal(matchApi.isEsimOperation({ operation: "Troca de tecnologia e-SIM" }), true);
 assert.equal(matchApi.isEsimOperation({ operation: "ATIV_POS_FAT", modality: "Ativação TIM Controle Simples" }), false);
