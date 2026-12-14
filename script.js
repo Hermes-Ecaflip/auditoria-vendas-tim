@@ -1,4 +1,5 @@
-// CONTROLADOR PRINCIPAL: importação, auditoria, CBCF, painel e exportação.
+// CONTROLADOR DA INTERFACE: arquivos, painel, filtros, detalhes, lote CBCF, histórico e sincronização.
+// As regras ficam em audit-match.js / audit-engine.js e o Excel em audit-report.js.
 (() => {
   // ============================================================
   // 1. UTILITÁRIOS, BIBLIOTECA EXCEL E PREFERÊNCIAS VISUAIS
@@ -11,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./xlsx-js-style.bundle.js?v=lazy-20261212";
+      library.src = "./xlsx-js-style.bundle.js?v=1.1.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -168,7 +169,14 @@
   // ============================================================
   // 3. SALVAMENTO, HISTÓRICO E RETOMADA DE AUDITORIAS
   // ============================================================
-  const makeAuditId = () => window.crypto?.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+  // Identificador UUID v4 (exigido pelo servidor central), mesmo sem crypto.randomUUID.
+  const makeAuditId = () => {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map(value => value.toString(16).padStart(2, "0")).join("");
+    return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+  };
   // Monta o objeto completo que representa a auditoria atual.
   function auditRecord() {
     const createdAt = state.auditCreatedAt || new Date().toISOString();
@@ -179,7 +187,7 @@
         protocol: row.transactionId || row.saleId || "", operation: row.operation || row.modality || "",
         status: row.status || "" };
     });
-    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates };
+    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates };
   }
   // Salva o estado atual da auditoria no armazenamento local.
   async function persistAudit() {
@@ -195,32 +203,61 @@
   }
   const centralSyncedAudits = new Set();
   const centralUploadedFiles = new Set();
-  // Sincroniza o estado da auditoria com o serviço central.
+  // Impressão digital de cada venda já confirmada no servidor (por auditoria).
+  const centralSyncedRows = new Map();
+  const rowFingerprint = row => JSON.stringify(row);
+  function rememberSyncedRows(rows) {
+    const known = centralSyncedRows.get(state.auditId) || new Map();
+    rows.forEach(row => known.set(String(row.id), rowFingerprint(row)));
+    centralSyncedRows.set(state.auditId, known);
+  }
+  // Sincroniza a auditoria com o serviço central de forma incremental e idempotente:
+  // cria uma vez com o conjunto completo e depois envia só as vendas alteradas (PATCH),
+  // que o servidor mescla por id sem duplicar nem apagar resultados já salvos.
   async function syncCentralAudit() {
     if (!centralToken || !centralShopId || !state.auditId) return;
     const rows = state.results;
+    const counts = Engine.summarizeResults(rows, state.cbcfByGsm);
     const summary = {
-      total: rows.length,
-      approved: rows.filter(row => resultState(row).released).length,
-      rejected: rows.filter(row => categoryOf(row) === "error").length,
-      pending: rows.filter(row => categoryOf(row) === "pending").length,
-      errors: rows.filter(row => row.cbcfSaleCheck?.status === "cbcf_lookup_error").length
+      total: counts.total,
+      approved: counts.released,
+      rejected: counts.error,
+      pending: counts.pending,
+      cbcfRequired: counts.cbcfRequired,
+      cbcfPending: counts.cbcfPending,
+      errors: rows.filter(row => row.cbcfSaleCheck?.status === "cbcf_lookup_error").length,
+      rulesVersion: Engine.RULES_VERSION
     };
-    state.auditRevision = Math.max(1, Number(state.auditRevision || 1));
-    if (centralSyncedAudits.has(state.auditId)) state.auditRevision += 1;
-    const record = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary, results: rows, revision: state.auditRevision };
+    const base = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary };
+    const auditPath = "/api/audits/" + encodeURIComponent(state.auditId);
+    const patch = async changed => {
+      const revision = Math.max(1, Number(state.auditRevision || 1)) + 1;
+      const response = await centralRequest(auditPath + "/results", { method: "PATCH", body: JSON.stringify({ ...base, revision, results: changed }) });
+      state.auditRevision = Number(response.revision) || revision;
+      rememberSyncedRows(changed);
+    };
     if (!centralSyncedAudits.has(state.auditId)) {
       try {
-        const created = await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...record }) });
-        if (Number(created.revision)) state.auditRevision = Number(created.revision);
+        const created = await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...base, results: rows, revision: 1 }) });
+        state.auditRevision = Number(created.revision) || 1;
+        rememberSyncedRows(rows);
       } catch (error) {
-        if (!/409|já existe/i.test(error.message)) throw error;
-        await centralRequest("/api/audits/" + encodeURIComponent(state.auditId));
-        await centralRequest("/api/audits/" + encodeURIComponent(state.auditId), { method: "PUT", body: JSON.stringify(record) });
+        if (!/409|já existe|incompletos/i.test(error.message)) throw error;
+        const remote = await centralRequest(auditPath);
+        state.auditRevision = Number(remote.revision) || 1;
+        await patch(rows);
       }
       centralSyncedAudits.add(state.auditId);
     } else {
-      await centralRequest("/api/audits/" + encodeURIComponent(state.auditId), { method: "PUT", body: JSON.stringify(record) });
+      const known = centralSyncedRows.get(state.auditId) || new Map();
+      const changed = rows.filter(row => known.get(String(row.id)) !== rowFingerprint(row));
+      try { await patch(changed); }
+      catch (error) {
+        if (!/fora de sequência|409/i.test(error.message)) throw error;
+        const remote = await centralRequest(auditPath);
+        state.auditRevision = Number(remote.revision) || state.auditRevision;
+        await patch(changed);
+      }
     }
     for (const file of [state.datasysFile, state.thallesFile]) {
       if (!file) continue;
@@ -296,7 +333,29 @@
     const released = state.results.filter(row => categoryOf(row) === "released").length;
     const cbcfPending = state.results.filter(row => row.cbcfRequired &&
       !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
-    return { total: state.results.length, pending, rejected, released, cbcfPending };
+    const cbcfRequired = state.results.filter(row => row.cbcfRequired).length;
+    return { total: state.results.length, pending, rejected, released, cbcfPending, cbcfRequired };
+  }
+  // Progresso exibido: conciliação (vendas auditadas) separada das consultas CBCF.
+  // Nunca mostra 100% como se o CBCF estivesse concluído quando ainda há vendas sem vigência avaliada.
+  function renderProgress(agentProgress) {
+    const counts = auditProgressCounts();
+    const required = counts.cbcfRequired, evaluated = required - counts.cbcfPending;
+    const run = state.cbcfRun || null;
+    const running = Boolean(agentProgress?.running || run?.running);
+    const pct = required ? Math.round(evaluated / required * 100) : 100;
+    const set = (selector, text) => { const node = $(selector); if (node) node.textContent = text; };
+    if ($("#audit-progress")) $("#audit-progress").hidden = !counts.total;
+    set("#audit-percent", !counts.total ? "0%" : required
+      ? pct + "% das vendas que exigem CBCF com vigência avaliada"
+      : "Conciliação concluída · nenhuma venda exige CBCF");
+    if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = (counts.total ? pct : 0) + "%";
+    set("#progress-processed", counts.total + " vendas auditadas · CBCF: " + evaluated + " de " + required + " vendas avaliadas" +
+      (run && run.totalGsms ? " · " + run.doneGsms + " de " + run.totalGsms + " GSMs consultados" : ""));
+    set("#progress-pending", counts.pending + " pendentes para revisão");
+    set("#progress-errors", counts.rejected + " com erro");
+    set("#progress-stage", running ? (agentProgress?.stage || "Consultas CBCF em andamento.") : finalAuditStage(counts.pending, counts.cbcfPending));
+    return counts;
   }
   // Define o status final com base nas pendências.
   function finalAuditStatus(pendingReview) {
@@ -378,13 +437,14 @@
         const remote = await centralRequest("/api/audits/" + encodeURIComponent(id));
         audit = {
           id: remote.id, createdAt: remote.created_at, updatedAt: remote.updated_at,
-          status: remote.status, durationSeconds: remote.duration_seconds || 0, files: [], results: remote.results || [],
+          status: remote.status, revision: remote.revision, durationSeconds: remote.duration_seconds || 0, files: [], results: remote.results || [],
           cbcfByGsm: Object.fromEntries((remote.results || []).filter(row => row.cbcfBatch)
             .map(row => [digits(row.gsm), row.cbcfBatch]))
         };
         centralSyncedAudits.add(audit.id);
       }
       if (!audit) return;
+      audit = Engine.migrateAuditRecord(audit);
       state.auditId = audit.id; state.auditCreatedAt = audit.createdAt; state.auditStatus = audit.status === "running" ? "paused" : (audit.status || "paused");
       state.auditRevision = Number(audit.revision || 1);
       state.results = window.TelecelAuditMatch.filterNonAuditableAuditResults(audit.results);
@@ -397,285 +457,28 @@
       state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null;
       $("#sales-search").value = "";
       $("#import-status").textContent = (record ? "Auditoria local restaurada" : "Auditoria central restaurada") +
-        (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico.";
-      $("#audit-progress").hidden = false;
-      const counts = auditProgressCounts();
-      const total = counts.total;
-      $("#audit-percent").textContent = total ? "100% dos registros analisados" : "0%";
-      $("#audit-progress-bar").style.width = total ? "100%" : "0%";
-      $("#progress-processed").textContent = total + " / " + total + " registros analisados";
-      $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      $("#progress-errors").textContent = counts.rejected + " reprovados";
-      $("#progress-stage").textContent = finalAuditStage(counts.pending, counts.cbcfPending);
+        (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico." +
+        (audit.rulesOutdated ? " Atenção: auditoria gerada com regras anteriores (" + audit.rulesVersion + "); reimporte os relatórios para reprocessar com as regras atuais." : "");
+      renderProgress();
       updateDashboard(); await persistAudit(); await refreshAuditHistory();
     } catch (error) { console.warn("Não foi possível restaurar a auditoria local.", error); }
   }
   $("#audit-history")?.addEventListener("change", event => { if (event.target.value) restoreAudit(event.target.value); });
   $("#resume-audit")?.addEventListener("click", async () => { if (!state.analyzed) return; state.auditStatus = "running"; await persistAudit(); await startAuditBot(); });
-  const aliases = {
-    gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
-    portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado"],
-    phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
-    imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie"],
-    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
-    seller: ["nomevendedor", "nomedovendedor", "vendedor", "consultor", "nomeconsultor", "nomedoconsultor"],
-    store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
-    customer: ["nomecliente", "nomedocliente", "cliente", "assinante", "nome", "titular"],
-    cpfCnpj: ["cpfcnpj", "cpfcliente", "cnpjcliente", "documentodocliente", "numerodocumento", "documento", "cpf", "cnpj"],
-    operation: ["operacao", "tipooperacao", "tipodevenda"],
-    modality: ["modalidadedevenda", "descricaocomercial", "descricao"],
-    orderType: ["tipopedido"],
-    saleId: ["numeropv", "iddopacote", "idpacote", "pedido"],
-    date: ["datapedido", "datadatransacao", "datadecriacao", "datavenda"],
-    contract: ["numerodocontrato", "contrato"],
-    productCode: ["codproduto", "codigoproduto", "codigoitem", "codigomaterial", "sku", "material"],
-    productDescription: ["aparelho", "descricaocomercial", "descricaosap", "descricaodoproduto", "descricao", "produto", "nomeproduto"],
-    transactionId: ["numeroordemsiebel", "numerodaordemsiebel", "protocolo"],
-    accessorySerial: ["serialacessorio", "serialdoacessorio"],
-    iccid: ["iccid", "serialchip", "numeroseriedochip"],
-    status: ["statusdetalhado", "statustimcapture", "status", "situacao", "resultado", "andamento"]
-  };
+  // ============================================================
+  // 2. LEITURA DOS RELATÓRIOS — o motor da auditoria fica em audit-engine.js
+  // ============================================================
+  const Engine = window.TelecelAuditEngine;
+  const Report = window.TelecelAuditReport;
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
-  const clean = value => String(value ?? "").trim();
   const parseDateOnly = value => window.TelecelAuditMatch.parseDateOnly(value);
-  // ============================================================
-  // 4. REGRAS DE NEGÓCIO E CRUZAMENTO DATASYS × THALLES
-  // ============================================================
-  const evaluateFidelizationAtSaleDate = (saleDate, fidelity) => {
-    const sale = parseDateOnly(saleDate);
-    const start = parseDateOnly(fidelity && (fidelity.createdAt || fidelity.startDate));
-    const end = parseDateOnly(fidelity && (fidelity.expiresAt || fidelity.endDate));
-    if (!sale || !start || !end) return { status: "indeterminate", label: "Período não comprovado" };
-    if (sale < start || sale > end) return { status: "not_active", label: "Fora da vigência na data da venda" };
-    return { status: "active", label: "Vigente na data da venda" };
-  };
-  const isIgnored = (row, transactionRows = []) => {
-    const op = [row.operation, row.modality, row.orderType].map(normalize).join(" ");
-    const itemClass = classifyDatasysItem(row);
-    const isChip = itemClass === "chip" || /chip|simcard/.test(op);
-    if (op.includes("trocadetecnologiaesim") || op.includes("esim")) return true;
-    // Pré-pago puro não entra no volume de vendas auditáveis.
-    // Migração com plano de destino faturado permanece; Fit/Express também permanece,
-    // mas não exigirá contrato/fidelização.
-    if (window.TelecelAuditMatch.isPrepaidPlanSale(row)) return true;
-    // A regra vale nas duas fontes: evita que o item de terceiro reapareça como
-    // registro exclusivo do Thalles depois de ter sido excluído do Datasys.
-    if (window.TelecelAuditMatch.isThirdPartyAccessorySale(row)) return true;
-    if (row.source === "Thalles") return false;
-    if (isChip && /ativacaopre|ativpre|prepaid|prepag/.test(op) && !row.imeiKey) return true;
-    // Trocas de chip e titularidade são removidas antes da resolução de protocolo/Siebel.
-    return false;
-  };
-  const classifyDatasysItem = item => {
-    const stock = normalize(item.raw["Grupo Estoque"] || "");
-    const type = normalize(item.raw["Tipo Produto"] || "");
-    const label = normalize(item.modality || item.operation);
-    if (stock.includes("chip") || type === "ch") return "chip";
-    if (stock.includes("aparelho") || type === "ap") return "aparelho";
-    if (window.TelecelAuditProducts?.isTimAccessory(item)) return "acessorio_tim";
-    if (stock.includes("acessorio") || type === "ac") return "acessorio_terceiro";
-    if (stock.includes("servico") || type === "sv") return "servico";
-    if (stock.includes("seguro") || stock.includes("garantia") || type === "se") return "seguro/garantia";
-    if (label.includes("fibra") || label.includes("ultrafibra")) return "fibra";
-    return "outros";
-  };
-  const classifyPrimaryOperation = rows => {
-    const normalized = rows.map(row => normalize([row.modality, row.operation, row.orderType].join(" "))).filter(Boolean);
-    const itemClasses = new Set(rows.map(classifyDatasysItem));
-    if (itemClasses.has("aparelho") && itemClasses.has("acessorio_tim")) return "Venda de aparelho e acessório TIM";
-    if (itemClasses.has("aparelho")) return "Venda de aparelho";
-    if (itemClasses.has("acessorio_tim")) return "Venda de acessório TIM";
-    const rules = [
-      ["Portabilidade Controle", value => value.includes("portabilidadecontrole")],
-      ["Portabilidade Pós", value => value.includes("portabilidadepos")],
-      ["Portabilidade Dependente Família", value => value.includes("portabilidadedependentefamilia")],
-      ["Troca de plano", value => value.includes("trcplano") || value.includes("trocadeplano") || value.includes("mudancadeplano") || value.includes("upgrade")],
-      ["Ativação Controle", value => value.includes("ativacaocontrole") || value.includes("ativcontfat")],
-      ["Ativação Pós-pago", value => value.includes("ativacaopos") || value.includes("ativposfat")],
-      ["Migração Pré-Pós faturado", value => value.includes("migracaoprepos") || value.includes("migrpreposfat") || value.includes("migrttpreposfat")],
-      ["Migração Pré-Controle faturado", value => value.includes("migracaoprecontrole") || value.includes("migrprecontfat") || value.includes("migrttprecontfat")],
-      ["Migração Pré-Pós Express", value => value.includes("migrpreposexp")],
-      ["Migração Pré-Controle Express", value => value.includes("migrprecontexp")],
-      ["Ativação Express", value => value.includes("ativposexp") || value.includes("ativcontexp")],
-      ["Ativação Pré-pago", value => value.includes("ativacaopre") || value.includes("ativpre")],
-      ["Dependente Família", value => value.includes("dependentefamilia")]
-    ];
-    for (const [label, test] of rules) if (normalized.some(test)) return label + " (modalidade Datasys/Thales)";
-    if (normalized.length && normalized.every(value => value.includes("vendadeacessorio"))) return "Venda de acessório";
-    if (normalized.length && normalized.every(value => value.includes("trocadechip") || value.includes("trcchip"))) return "Troca de chip isolada";
-    return "Não classificada — análise manual";
-  };
-  const getValue = (row, key) => clean(row[key]);
-  const isPortability = item => window.TelecelAuditMatch.isPortabilityOperation(item);
-  const requiresPlanCheck = item => {
-    // Quando a linha representa aparelho/acessório, a venda auditada é o produto.
-    // Não comparar nem reprovar o plano que veio associado à operação do produto.
-    if (window.TelecelAuditMatch.isDeviceOrAccessorySale(item)) return false;
-    const label = normalize([item.modality, item.operation, item.orderType].join(" "));
-    return ["ativacao","ativposfat","ativcontfat","portabilidade","migracao","migrpre","upgrade","trcplano","trocadeplano","mudancadeplano"].some(term => label.includes(term));
-  };
-  const compareOperationFields = (datasysRows, thallesRows) => {
-    const portabilityRows = datasysRows.filter(isPortability);
-    const portabilityMissingPortedGsm = portabilityRows.some(item => !item.portedGsmKey);
-    const gsmEntries = datasysRows.map(item => ({
-      value: isPortability(item) ? item.portedGsmKey : item.gsmKey,
-      kind: isPortability(item) ? "GSM Portado" : "GSM"
-    })).filter(item => item.value);
-    const thallesGsms = [...new Set(thallesRows.map(item => item.gsmKey).filter(Boolean))];
-    const dsGsms = [...new Set(gsmEntries.map(item => item.value))];
-    const gsmApplicable = gsmEntries.length > 0;
-    // O número provisório da venda e o número portado do contrato não são divergência.
-    const gsmStatus = portabilityMissingPortedGsm
-      ? "não aplicável"
-      : (!thallesRows.length || !gsmApplicable || !thallesGsms.length
-        ? "sem dados"
-        : (dsGsms.length === thallesGsms.length && dsGsms.every(value => thallesGsms.includes(value)) ? "confere" : "diverge"));
-    const planRows = datasysRows.filter(requiresPlanCheck);
-    const dsPlans = [...new Set(planRows.map(item => item.planKey).filter(Boolean))];
-    const thPlans = [...new Set(thallesRows.map(item => item.planKey).filter(Boolean))];
-    const planStatus = !planRows.length
-      ? "não aplicável"
-      : (!thallesRows.length || !dsPlans.length || !thPlans.length
-        ? "sem dados"
-        : (dsPlans.length === thPlans.length && dsPlans.every(value => thPlans.includes(value)) ? "confere" : "diverge"));
-
-    // Serial é evidência por tipo de item: aparelho (Datasys Serial ↔ Thalles IMEI)
-    // e acessório (Datasys Serial ↔ Thalles Serial Acessório). Nunca cruzar os dois.
-    const deviceRows = datasysRows.filter(item => classifyDatasysItem(item) === "aparelho");
-    const accessoryRows = datasysRows.filter(item => classifyDatasysItem(item) === "acessorio_tim");
-    const dsImeis = [...new Set(deviceRows.map(item => item.imeiKey).filter(Boolean))];
-    const thImeis = [...new Set(thallesRows.map(item => item.imeiKey).filter(Boolean))];
-    const dsAccessorySerials = [...new Set(accessoryRows.map(item => normalize(item.imei)).filter(Boolean))];
-    const thAccessorySerials = [...new Set(thallesRows.map(item => item.accessorySerialKey).filter(Boolean))];
-    const serialApplicable = deviceRows.length > 0 || accessoryRows.length > 0;
-    const serialDataMissing = (deviceRows.length > 0 && (!dsImeis.length || !thImeis.length)) ||
-      (accessoryRows.length > 0 && (!dsAccessorySerials.length || !thAccessorySerials.length));
-    const serialMatches = (deviceRows.length === 0 || (dsImeis.length === thImeis.length && dsImeis.every(value => thImeis.includes(value)))) &&
-      (accessoryRows.length === 0 || (dsAccessorySerials.length === thAccessorySerials.length && dsAccessorySerials.every(value => thAccessorySerials.includes(value))));
-    const serialStatus = !serialApplicable
-      ? "não aplicável"
-      : (!thallesRows.length || serialDataMissing ? "sem dados" : (serialMatches ? "confere" : "diverge"));
-
-    return {
-      gsmStatus,
-      gsmKind: portabilityMissingPortedGsm
-        ? "GSM provisório (portabilidade)"
-        : ([...new Set(gsmEntries.map(item => item.kind))].join(" / ") || "não aplicável"),
-      gsmDatasysCount: dsGsms.length,
-      gsmThallesCount: thallesGsms.length,
-      planStatus,
-      planDatasysCount: dsPlans.length,
-      planThallesCount: thPlans.length,
-      serialStatus,
-      serialDeviceDatasysCount: dsImeis.length,
-      serialDeviceThallesCount: thImeis.length,
-      serialAccessoryDatasysCount: dsAccessorySerials.length,
-      serialAccessoryThallesCount: thAccessorySerials.length
-    };
-  };
-  const findColumn = (headers, kind) => {
-    const normalized = headers.map(header => normalize(header));
-    const strictHeader = window.TelecelAuditMatch.resolveSemanticHeader(headers, kind);
-    if (strictHeader) return strictHeader;
-    // Não usar aproximação parcial para dados semânticos.
-    // "Tipo de cliente" não é nome, "ID do pacote" não é plano,
-    // e "Usuário criador do pacote" não é nome do vendedor.
-    if (["customer", "plan", "seller", "productCode", "productDescription"].includes(kind)) return null;
-    const choices = aliases[kind] || [];
-    for (const choice of choices) {
-      const exact = normalized.findIndex(value => value === choice);
-      if (exact >= 0) return headers[exact];
-    }
-    for (const choice of choices) {
-      const partial = normalized.findIndex(value => value.includes(choice));
-      if (partial >= 0) return headers[partial];
-    }
-    return null;
-  };
-  // Converte uma matriz de células em linhas padronizadas com cabeçalhos.
-  function convertSheet(matrix, source, sheetName = "", sourceOffset = 0) {
-    const rows = matrix.filter(row => Array.isArray(row) && row.some(cell => clean(cell) !== ""));
-    if (rows.length < 2) throw new Error("O arquivo não contém linhas suficientes para leitura.");
-    let headerIndex = 0, bestScore = -1;
-    rows.slice(0, 12).forEach((row, index) => {
-      const headerText = row.map(normalize);
-      const score = ["gsm","telefone","imei","plano","vendedor","loja","cliente"].filter(key => headerText.some(cell => cell === key || cell.includes(key))).length;
-      if (score > bestScore) { bestScore = score; headerIndex = index; }
-    });
-    const headers = rows[headerIndex].map((cell, index) => clean(cell) || "coluna_" + (index + 1));
-    const columns = {};
-    Object.keys(aliases).forEach(key => columns[key] = findColumn(headers, key));
-    if (columns.store && /^(codigo|id).*loja/.test(normalize(columns.store))) columns.store = null;
-    const storeCodeHeader = source === "Thalles" ? headers.find(header => ["codigodaloja", "iddaloja", "codigopdv", "idpdv"].includes(normalize(header))) : null;
-    if (!columns.gsm) columns.gsm = columns.phone;
-    const documentColumns = window.TelecelAuditMatch.customerDocumentColumns(headers);
-    const parsed = rows.slice(headerIndex + 1).map((values, sourceIndex) => {
-      const raw = {};
-      headers.forEach((header, index) => raw[header] = values[index] ?? "");
-      const item = { raw, source };
-      Object.keys(columns).forEach(key => item[key] = columns[key] ? clean(raw[columns[key]]) : "");
-      item.productCode = columns.productCode ? digits(raw[columns.productCode]) : "";
-      item.productDescription = columns.productDescription ? clean(raw[columns.productDescription]) : "";
-      item.storeCode = storeCodeHeader ? clean(raw[storeCodeHeader]) : "";
-      if (!item.imei && item.iccid) item.imei = item.iccid;
-      item.sheetRow = headerIndex + sourceIndex + 2;
-      item.sourceRow = sourceOffset + item.sheetRow;
-      item.sourceSheet = sheetName;
-      item.saleDateISO = parseDateOnly(item.date);
-      item.gsmKey = digits(item.gsm);
-      const document = window.TelecelAuditMatch.customerDocumentValues(raw, documentColumns);
-      item.cpfCnpjKey = document.key;
-      item.cpfCnpjAmbiguous = document.ambiguous;
-      item.cpfCnpj = item.cpfCnpjKey;
-      item.portedGsmKey = digits(item.portedGsm);
-      const serialContext = source !== "Thalles"
-        ? classifyDatasysItem(item)
-        : (/aparelho|smartphone|celular/.test(normalize(item.operation + " " + item.modality)) ? "aparelho" : "");
-      item.serialType = window.TelecelAuditMatch.classifySerialIdentifier(item.imei, serialContext);
-      item.iccidKey = digits(item.iccid) || (item.serialType === "iccid" ? digits(item.imei) : "");
-      item.imeiKey = item.serialType === "iccid" ? "" : digits(item.imei);
-      item.transactionKey = digits(item.transactionId);
-      item.accessorySerialKey = normalize(item.accessorySerial);
-      item.planKey = normalize(item.plan);
-      return item;
-    }).filter(item => Object.values(item.raw).some(value => clean(value) !== ""));
-    const ignoredRows = parsed.filter(item => {
-      const siblings = item.transactionKey
-        ? parsed.filter(other => other !== item && other.transactionKey === item.transactionKey)
-        : [];
-      return isIgnored(item, siblings);
-    });
-    const candidates = parsed.filter(item => !ignoredRows.includes(item));
-    const valid = candidates.filter(item => item.gsmKey);
-    const pending = candidates.filter(item => !item.gsmKey);
-    return { rows: valid, pending, allRows: candidates, columns, totalRead: parsed.length, ignored: ignoredRows.length };
-  }
-  // Lê o arquivo importado e extrai as abas e os registros.
+  // Lê o arquivo importado (tipo e tamanho validados) e extrai as abas relevantes.
   async function readFile(file, source) {
+    Engine.validateUploadFile(file);
     await ensureXlsx();
-    const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: "array", raw: false, cellDates: false });
-    const names = workbook.SheetNames || [];
-    const preferred = source === "Datasys"
-      ? ["RELTOTALATIVACOESExport", "RELTOTALATIVACOES", "BASEDEVENDAS"]
-      : [];
-    const selectedName = preferred.map(name => names.find(candidate => normalize(candidate) === normalize(name))).find(Boolean);
-    const selectedNames = source === "Thalles"
-      ? names.filter(name => {
-        const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: "", raw: false, blankrows: false });
-        const headers = (matrix[0] || []).map(normalize);
-        return headers.some(header => ["msisdn", "gsm", "numerodotelefone"].includes(header)) &&
-          headers.some(header => ["iddopacote", "protocolo", "numeroordemsiebel"].includes(header));
-      })
-      : selectedName ? [selectedName] : names.slice(0, 1);
-    if (!selectedNames.length) throw new Error("Não encontrei uma aba de dados compatível em " + file.name + ".");
-    return {
-      sheets: selectedNames.map(sheetName => ({
-        sheetName,
-        matrix: XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: "", raw: false, blankrows: false })
-      }))
-    };
+    const buffer = new Uint8Array(await file.arrayBuffer());
+    return Engine.readWorkbook(XLSX, buffer, file.name, source);
   }
   // Atualiza o nome e o estado visual do arquivo selecionado.
   function updateFileLabel(input, labelId, card) {
@@ -699,421 +502,6 @@
   $("#datasys-file")?.addEventListener("change", event => updateFileLabel(event.target, "#datasys-file-name", 'label[for="datasys-file"]'));
   $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
 
-  // Identifica falhas de estrutura ou conteúdo no relatório Thalles.
-  function thallesValidationFailures(rows) {
-    const failedStatuses = [...new Set(rows.map(row => clean(row.status)).filter(status => {
-      const code = normalize(status);
-      return /(^|[^a-z])(cancelad[oa]?|reprovad[oa]?|negad[oa]?|recusad[oa]?|inv[aá]lid[oa]?|divergente|erro|falha)([^a-z]|$)/i.test(status)
-        || ["red", "black", "cpfnotfound", "cpfnotmatch", "notsameperson", "notfacematch", "notcpfface"].includes(code);
-    }))];
-    return failedStatuses.map(status => "Falha de validação Thalles: " + status);
-  }
-
-  // Cruza os registros Datasys e Thalles e monta os resultados da auditoria.
-  function compareReports(datasys, thalles) {
-    // Número Ordem Siebel (Datasys) e Protocolo (Thalles) são o melhor
-    // identificador transacional encontrado. GSM é identificador de cliente,
-    // portanto não deve, sozinho, confirmar que duas linhas são a mesma venda.
-    const byTransaction = new Map();
-    thalles.forEach((row, index) => {
-      if (!row.transactionKey) return;
-      if (!byTransaction.has(row.transactionKey)) byTransaction.set(row.transactionKey, []);
-      byTransaction.get(row.transactionKey).push({ row, index });
-    });
-
-    const datasysTransactionCount = new Map();
-    datasys.forEach(row => {
-      if (row.transactionKey) datasysTransactionCount.set(row.transactionKey, (datasysTransactionCount.get(row.transactionKey) || 0) + 1);
-    });
-    const byGsm = new Map();
-    thalles.forEach((row, index) => {
-      if (!row.gsmKey) return;
-      if (!byGsm.has(row.gsmKey)) byGsm.set(row.gsmKey, []);
-      byGsm.get(row.gsmKey).push({ row, index });
-    });
-
-    // Quando não existe chave transacional comum, só faz vínculo alternativo
-    // se CPF/CNPJ + GSM identificarem exatamente uma linha em cada relatório.
-    // Se os dois arquivos têm protocolos diferentes, não força a mesclagem.
-    const fallbackMatches = window.TelecelAuditMatch
-      ? window.TelecelAuditMatch.buildFallbackMatches(datasys, thalles)
-      : new Map();
-    const inferredStoreNames = window.TelecelAuditMatch
-      ? window.TelecelAuditMatch.inferThallesStoreNames(datasys, thalles, fallbackMatches)
-      : new Map();
-    // O código do PDV só é convertido em nome quando os pares confiáveis
-    // apontam para uma única filial Datasys.
-    thalles.forEach(row => {
-      const inferred = inferredStoreNames.get(String(row.storeCode || "").trim());
-      if (inferred && !window.TelecelAuditMatch.isNamedStore(row.store)) row.store = inferred;
-    });
-
-    const usedThalles = new Set();
-    const processedGroups = new Set();
-    const results = [];
-
-    datasys.forEach((sale, index) => {
-      const transactionCandidates = sale.transactionKey ? (byTransaction.get(sale.transactionKey) || []) : [];
-      const isGroup = Boolean(sale.transactionKey &&
-        (datasysTransactionCount.get(sale.transactionKey) > 1 || transactionCandidates.length > 1));
-      if (isGroup && processedGroups.has(sale.transactionKey)) return;
-
-      let matched = null;
-      let mergeMethod = "unmatched";
-      let matchType = "Sem identificador transacional comum — pendente de vínculo";
-      const groupDatasys = isGroup
-        ? datasys.filter(item => item.transactionKey === sale.transactionKey)
-        : [sale];
-
-      if (sale.transactionKey && !isGroup && datasysTransactionCount.get(sale.transactionKey) === 1 && transactionCandidates.length === 1) {
-        matched = transactionCandidates[0];
-        mergeMethod = "transaction";
-        matchType = "Protocolo/Siebel único — validação de operação e campos pendente";
-      } else if (!isGroup && transactionCandidates.length === 0 && fallbackMatches.has(index)) {
-        const fallback = fallbackMatches.get(index);
-        if (!usedThalles.has(fallback.index)) {
-          matched = fallback;
-          mergeMethod = fallback.matchMethod || "customer_gsm_unique";
-          const methodLabels = {
-            gsm_cpf_plan_date: "GSM + CPF/CNPJ + plano de destino + data únicos — venda consolidada",
-            cpf_plan_date: "CPF/CNPJ + plano de destino + data únicos; GSM ausente em uma fonte — venda consolidada",
-            customer_gsm_unique: "CPF/CNPJ + GSM únicos — vínculo alternativo confirmado"
-          };
-          matchType = methodLabels[mergeMethod] || "Vínculo alternativo confirmado";
-          if (fallback.transactionConflict) matchType += "; IDs transacionais diferentes, corroborados pela combinação única de cliente, GSM, plano e data";
-        } else {
-          matchType = "CPF/CNPJ + GSM coincidem, mas o registro Thalles já foi associado — revisão pendente";
-        }
-      } else if (isGroup) {
-        mergeMethod = "transaction_group";
-        processedGroups.add(sale.transactionKey);
-        transactionCandidates.forEach(item => usedThalles.add(item.index));
-        // Serial Datasys só é comparado com o campo equivalente no Thalles:
-        // aparelho (AP) ↔ IMEI; acessório (AC) ↔ Serial Acessório.
-        // Chips, serviços e seguros não entram nesta comparação.
-        const serialEvidenceByType = groupDatasys.reduce((acc, item) => {
-          const itemClass = classifyDatasysItem(item);
-          if (itemClass !== "aparelho" && itemClass !== "acessorio_tim") return acc;
-          const evidenceType = itemClass === "acessorio_tim" ? "acessorio" : "aparelho";
-          const serial = normalize(item.imei);
-          if (!serial) return acc;
-          const found = transactionCandidates.some(candidate => evidenceType === "aparelho"
-            ? serial === normalize(candidate.row.imei)
-            : serial === candidate.row.accessorySerialKey
-          );
-          if (found) acc[evidenceType] = (acc[evidenceType] || 0) + 1;
-          return acc;
-        }, {});
-        const serialEvidence = Object.values(serialEvidenceByType).reduce((sum, count) => sum + count, 0);
-        const gsmEvidence = groupDatasys.filter(item =>
-          item.gsmKey && transactionCandidates.some(candidate => candidate.row.gsmKey === item.gsmKey)
-        ).length;
-        const itemTypes = [...new Set(groupDatasys.map(item => normalize(item.modality || item.operation)).filter(Boolean))];
-        const itemClasses = groupDatasys.reduce((acc, item) => {
-          const key = classifyDatasysItem(item);
-          acc[key] = (acc[key] || 0) + 1;
-          return acc;
-        }, {});
-        const itemSummary = Object.entries(itemClasses).map(([key, count]) => count + " " + key).join(", ");
-        const primaryOperation = classifyPrimaryOperation(groupDatasys);
-        matchType = "Grupo de protocolo — principal: " + primaryOperation + " (" + groupDatasys.length + " linhas: " + itemSummary + "; " + itemTypes.length +
-          " modalidades) — " +
-          (serialEvidence ? serialEvidence + " serial(is) coincidente(s) por tipo (" +
-            Object.entries(serialEvidenceByType).map(([type, count]) => type + ": " + count).join(", ") + "); " : "sem serial coincidente por tipo de item; ") +
-          gsmEvidence + " linha(s) com GSM coincidente — validação pendente";
-      } else if (sale.transactionKey && transactionCandidates.length === 0) {
-        matchType = "Protocolo/Siebel sem correspondência no Thalles";
-      }
-
-      const otherRows = isGroup
-        ? transactionCandidates.map(item => item.row)
-        : (matched ? [matched.row] : []);
-      const other = matched ? matched.row : (isGroup && transactionCandidates.length === 1 ? transactionCandidates[0].row : null);
-      if (matched) usedThalles.add(matched.index);
-      const thallesOperations = [...new Set(otherRows.map(row => clean(row.operation)).filter(Boolean))];
-      const thallesStatuses = otherRows.reduce((acc, row) => {
-        const status = clean(row.status) || "Não informado";
-        acc[status] = (acc[status] || 0) + 1;
-        return acc;
-      }, {});
-      const fieldChecks = compareOperationFields(groupDatasys, otherRows);
-      const thallesGreenCount = otherRows.filter(row => normalize(row.status).includes("green")).length;
-      const thallesAllGreen = otherRows.length > 0 && thallesGreenCount === otherRows.length;
-      const transactionMatched = Boolean(matched || (isGroup && transactionCandidates.length > 0));
-      const validationErrors = [];
-      const duplicateConflict = otherRows.some(row => row.duplicateConflict);
-      const documentationCheck = window.TelecelAuditMatch.evaluateThallesDocumentation(groupDatasys, thalles);
-      const documentationTypes = documentationCheck.types;
-      const expectedContractNumber = documentationCheck.contract;
-      const documentationMissing = documentationCheck.missing;
-      if (documentationMissing) {
-        validationErrors.push("Documentação não enviada — " + documentationTypes.join(", ") +
-          ": contrato " + expectedContractNumber + " não localizado no relatório Thalles.");
-      }
-      if (fieldChecks.gsmStatus === "diverge") validationErrors.push("GSM diverge entre Datasys e Thalles");
-      if (fieldChecks.planStatus === "diverge") validationErrors.push("Plano diverge entre Datasys e Thalles");
-      if (fieldChecks.serialStatus === "diverge") validationErrors.push("IMEI/serial diverge entre os relatórios");
-      const datasysDocuments = new Set(groupDatasys.map(item => item.cpfCnpjKey).filter(Boolean));
-      const thallesDocuments = new Set(otherRows.map(item => item.cpfCnpjKey).filter(Boolean));
-      if (datasysDocuments.size && thallesDocuments.size && ![...datasysDocuments].some(value => thallesDocuments.has(value))) {
-        validationErrors.push("CPF/CNPJ do cliente diverge entre Datasys e Thalles");
-      }
-      validationErrors.push(...thallesValidationFailures(otherRows));
-      const thallesOperationSummary = thallesOperations.length
-        ? "operações Thalles: " + thallesOperations.join(", ")
-        : "operação Thalles não informada";
-      const fieldSummary = "GSM (" + fieldChecks.gsmKind + "): " + fieldChecks.gsmStatus +
-        "; plano: " + fieldChecks.planStatus + "; serial por tipo: " + fieldChecks.serialStatus;
-      if (otherRows.length) {
-        matchType += " — " + fieldSummary;
-        if (isGroup) matchType += "; " + thallesOperationSummary + "; Liberado " + thallesGreenCount + "/" + otherRows.length;
-      }
-      if (duplicateConflict) matchType += "; ID de pacote repetido com dados divergentes — revisão manual necessária";
-      const displaySale = isGroup
-        ? (groupDatasys.find(item => item.gsmKey) || groupDatasys[0])
-        : sale;
-      const groupNeedsCbcf = groupDatasys.concat(otherRows)
-        .some(item => window.TelecelAuditMatch.requiresCbcfForSale(item));
-      const linkedSaleRows = groupDatasys.concat(otherRows);
-      const contractValues = [...new Set(linkedSaleRows
-        .map(item => digits(item.contract))
-        .filter(Boolean))];
-      const contractAmbiguous = contractValues.length > 1;
-      const resolvedContract = contractValues.length === 1 ? contractValues[0] : "";
-      const saleDateValues = [...new Set(linkedSaleRows
-        .map(item => item.saleDateISO)
-        .filter(Boolean))];
-      const saleDateAmbiguous = saleDateValues.length > 1;
-      const resolvedSaleDate = saleDateValues.length === 1 ? saleDateValues[0] : "";
-      const documentValues = [...new Set(linkedSaleRows.map(item => item.cpfCnpjKey).filter(value => value.length === 11 || value.length === 14))];
-      const documentAmbiguous = documentValues.length > 1 || groupDatasys.some(item => item.cpfCnpjAmbiguous) || otherRows.some(item => item.cpfCnpjAmbiguous);
-      const resolvedDocument = documentValues.length === 1 ? documentValues[0] : "";
-
-      results.push({
-        id: "d" + index,
-        protocol: displaySale.transactionId || displaySale.saleId || (other && (other.transactionId || other.saleId)) || "",
-        operation: displaySale.operation || displaySale.modality || (other && other.operation) || "",
-        provisional: !transactionMatched,
-        transactionMatched,
-        portability: groupDatasys.some(isPortability),
-        portedGsm: groupDatasys.map(item => digits(item.portedGsmKey)).find(Boolean) || "",
-        gsm: displaySale.gsm || "Não informado",
-        contract: resolvedContract,
-        cpfCnpj: resolvedDocument,
-        cpfCnpjAmbiguous: documentAmbiguous,
-        contractAmbiguous,
-        saleDate: resolvedSaleDate,
-        saleDateAmbiguous,
-        customer: displaySale.customer || (other && other.customer) || "Cliente não identificado",
-        seller: displaySale.seller || (other && other.seller) || "Não identificado",
-        store: displaySale.store || (other && other.store) || "Não identificada",
-        imei: groupDatasys.map(item => item.imei).find(Boolean) || "",
-        serialType: groupDatasys.map(item => item.serialType).find(type => type && type !== "unidentified") || "unidentified",
-        plan: groupDatasys.map(item => item.plan).find(Boolean) || (other && other.plan) || "",
-        other,
-        otherRows,
-        mergeMethod,
-        sourceRows: {
-          datasys: groupDatasys.map(item => item.sourceRow).filter(Number.isInteger),
-          thalles: otherRows.map(item => item.sourceRow).filter(Number.isInteger)
-        },
-        thallesRowCount: otherRows.length,
-        thallesOperations,
-        thallesStatuses,
-        thallesGreenCount,
-        fieldChecks,
-        duplicateConflict,
-        duplicateConflictFields: [...new Set(otherRows.flatMap(row => row.duplicateConflictFields || []))],
-        documentationRequired: documentationTypes.length > 0,
-        documentationTypes,
-        documentationMissing,
-        expectedContractNumber,
-        errors: validationErrors,
-        matchType,
-        groupItemCount: groupDatasys.length,
-        groupTransaction: isGroup ? sale.transactionKey : "",
-        cbcfRequired: groupNeedsCbcf,
-        greenConfirmed: isGroup
-          ? thallesAllGreen
-          : Boolean(other && normalize(other.status).includes("green")),
-        cbcf: groupNeedsCbcf ? "pending" : "na",
-        cbcfSnapshot: {
-          status: groupNeedsCbcf ? "pending" : "na",
-          label: groupNeedsCbcf ? "Aguardando consulta" : "Não aplicável",
-          currentChecked: false,
-          terminatedChecked: false,
-          contracts: [],
-          relatedGsms: [],
-          personSearchPerformed: false,
-          personSearchStatus: "not_started",
-          note: "A consulta autenticada CBCF ainda não foi executada."
-        },
-        cbcfSaleCheck: { status: "pending", label: "Aguardando contrato CBCF exato" },
-        source: "Datasys"
-      });
-    });
-
-    thalles.forEach((sale, index) => {
-      if (usedThalles.has(index)) return;
-      const thallesOperation = normalize([sale.operation, sale.modality, sale.orderType].join(" "));
-      const thallesHasPlan = Boolean(sale.planKey && !["0", "nao", "naoaplicavel", "naoinformado"].includes(sale.planKey));
-      if (thallesOperation.includes("esim") ||
-          ((thallesOperation.includes("ativpre") || thallesOperation.includes("trcchip")) && !thallesHasPlan && !sale.imeiKey)) return;
-      const sameTransactionCount = sale.transactionKey ? (byTransaction.get(sale.transactionKey) || []).length : 0;
-      const sameGsmCount = sale.gsmKey ? (byGsm.get(sale.gsmKey) || []).length : 0;
-      results.push({
-        id: "t" + index,
-        protocol: sale.transactionId || sale.saleId || "",
-        operation: sale.operation || sale.modality || "",
-        provisional: true,
-        transactionMatched: false,
-        gsm: sale.gsm || "Não informado",
-        contract: sale.contract || "",
-        cpfCnpj: sale.cpfCnpj || "",
-        saleDate: sale.saleDateISO || "",
-        customer: sale.customer || "Cliente não identificado",
-        seller: sale.seller || "Não identificado",
-        store: sale.store || "Não identificada",
-        imei: sale.imei,
-        serialType: sale.serialType || "unidentified",
-        plan: sale.plan,
-        other: null,
-        otherRows: [sale],
-        mergeMethod: "unmatched",
-        sourceRows: { datasys: [], thalles: Number.isInteger(sale.sourceRow) ? [sale.sourceRow] : [] },
-        thallesRowCount: 1,
-        thallesOperations: clean(sale.operation) ? [clean(sale.operation)] : [],
-        thallesStatuses: { [clean(sale.status) || "Não informado"]: 1 },
-        thallesGreenCount: normalize(sale.status).includes("green") ? 1 : 0,
-        duplicateConflict: sale.duplicateConflict === true,
-        duplicateConflictFields: sale.duplicateConflictFields || [],
-        errors: thallesValidationFailures([sale]),
-        matchType: sameTransactionCount > 1 ? "Protocolo/Siebel com múltiplas linhas — análise do grupo pendente" : sameGsmCount > 1 ? "GSM com múltiplos pacotes — pendente de vínculo transacional" : "Registro sem par identificado no Datasys — pendente de validação",
-        cbcfRequired: window.TelecelAuditMatch.requiresCbcfForSale(sale),
-        greenConfirmed: normalize(sale.status).includes("green"),
-        cbcf: window.TelecelAuditMatch.requiresCbcfForSale(sale) ? "pending" : "na",
-        cbcfSnapshot: {
-          status: sale.imeiKey || sale.planKey ? "pending" : "na",
-          label: sale.imeiKey || sale.planKey ? "Aguardando consulta" : "Não aplicável",
-          currentChecked: false,
-          terminatedChecked: false,
-          contracts: [],
-          relatedGsms: [],
-          personSearchPerformed: false,
-          personSearchStatus: "not_started",
-          note: "A consulta autenticada CBCF ainda não foi executada."
-        },
-        source: "Thalles"
-      });
-    });
-
-    return results;
-  }
-  // Interpreta o retrato CBCF de um contrato sem confundir histórico com vigência.
-  // currentChecked/terminatedChecked só devem ser true após abrir e ler cada aba.
-  // Classifica o retorno do CBCF em um estado compreensível para a auditoria.
-  // ============================================================
-  // 5. INTERPRETAÇÃO DAS RESPOSTAS DO CBCF
-  // ============================================================
-  function classifyCbcfSnapshot(snapshot) {
-    const current = Array.isArray(snapshot.current) ? snapshot.current : [];
-    const terminated = Array.isArray(snapshot.terminated) ? snapshot.terminated : [];
-    const currentChecked = snapshot.currentChecked === true;
-    const terminatedChecked = snapshot.terminatedChecked === true;
-    const activeEntries = current.filter(item => normalize(item.status || "ativa") === "ativa");
-    const historyEntries = terminated.length;
-    if (!currentChecked || !terminatedChecked) {
-      return {
-        status: "pending",
-        label: "Não consultado",
-        history: historyEntries ? "Histórico encontrado" : "Histórico ainda não verificado",
-        complete: false
-      };
-    }
-    if (activeEntries.length) {
-      return {
-        status: "yes",
-        label: "Fidelizado",
-        history: historyEntries ? "Também possui histórico terminado" : "Sem histórico terminado",
-        complete: true
-      };
-    }
-    return {
-      status: "no",
-      label: "Não fidelizado",
-      history: historyEntries ? "Possui fidelizações terminadas" : "Nenhuma fidelização encontrada",
-      complete: true
-    };
-  }
-
-  // Padroniza os campos de um contrato retornado pelo CBCF.
-  function normalizeCbcfContract(record) {
-    const source = record || {};
-    const normalizeFidelity = item => ({
-      category: clean(item.category), benefitType: clean(item.benefitType),
-      reason: clean(item.reason), createdAt: clean(item.createdAt),
-      expiresAt: clean(item.expiresAt), discountValue: clean(item.discountValue),
-      status: clean(item.status), penaltyValue: clean(item.penaltyValue),
-      penaltyMethod: clean(item.penaltyMethod)
-    });
-    return {
-      clientRecordId: clean(source.clientRecordId),
-      contractCode: clean(source.contractCode), gsm: clean(source.gsm),
-      serviceType: clean(source.serviceType), plan: clean(source.plan),
-      contractStatus: clean(source.contractStatus),
-      currentTabChecked: source.currentTabChecked === true,
-      terminatedTabChecked: source.terminatedTabChecked === true,
-      currentFidelities: Array.isArray(source.currentFidelities) ? source.currentFidelities.map(normalizeFidelity) : [],
-      terminatedFidelities: Array.isArray(source.terminatedFidelities) ? source.terminatedFidelities.map(normalizeFidelity) : []
-    };
-  }
-
-  // Combina os dados da pesquisa de pessoa com os dados do contrato.
-  function mergeCbcfPersonSearch(snapshot, searchResult) {
-    const base = snapshot || {};
-    const records = Array.isArray(searchResult && searchResult.contracts) ? searchResult.contracts : [];
-    const contracts = records.map(normalizeCbcfContract);
-    const relatedGsms = [...new Set(contracts.map(item => digits(item.gsm)).filter(Boolean))];
-    return {
-      ...base,
-      personSearchPerformed: true,
-      personSearchStatus: "completed",
-      contracts: [...(Array.isArray(base.contracts) ? base.contracts.map(normalizeCbcfContract) : []), ...contracts],
-      relatedGsms: [...new Set([...(base.relatedGsms || []).map(digits), ...relatedGsms].filter(Boolean))],
-      personSearchAt: clean(searchResult && searchResult.searchedAt)
-    };
-  }
-
-  // Avalia a fidelidade encontrada em relação à data da venda.
-  function evaluateCbcfForSale(snapshot, sale) {
-    const contracts = Array.isArray(snapshot && snapshot.contracts) ? snapshot.contracts : [];
-    const saleGsm = digits(sale && sale.gsm);
-    const salePortedGsm = digits(sale && sale.portedGsm);
-    const saleContract = digits(sale && sale.contract);
-    if (!saleGsm) return { status: "pending", label: "GSM da venda não identificado", contract: null };
-    const candidates = contracts.filter(contract => {
-      const contractGsm = digits(contract.gsm);
-      const contractCode = digits(contract.contractCode);
-      const gsmMatches = contractGsm === saleGsm ||
-        (sale?.portability === true && salePortedGsm && contractGsm === salePortedGsm);
-      if (!gsmMatches) return false;
-      if (saleContract) return Boolean(contractCode && contractCode === saleContract);
-      return true;
-    });
-    if (!candidates.length) return { status: "pending", label: "Contrato exato não localizado no CBCF", contract: null };
-    if (candidates.length > 1) return { status: "pending", label: "Mais de um contrato compatível — análise necessária", contract: null };
-    const contract = candidates[0];
-    if (contract.currentTabChecked !== true || contract.terminatedTabChecked !== true) {
-      return { status: "pending", label: "Abas de fidelização não verificadas", contract };
-    }
-    const current = Array.isArray(contract.currentFidelities) ? contract.currentFidelities : [];
-    const terminated = Array.isArray(contract.terminatedFidelities) ? contract.terminatedFidelities : [];
-    const temporal = current.concat(terminated).map(item => evaluateFidelizationAtSaleDate(sale.saleDate, item));
-    if (temporal.some(item => item.status === "active")) return { status: "yes", label: "Fidelização vigente na data da venda", contract };
-    if (temporal.length && temporal.every(item => item.status === "not_active")) return { status: "no", label: "Nenhuma fidelização vigente na data da venda", contract };
-    if (!temporal.length) return { status: "no", label: "Nenhuma fidelização encontrada no contrato", contract };
-    return { status: "pending", label: "Vigência não comprovada pelas datas disponíveis", contract };
-  }
 
   // ============================================================
   // 6. PAINEL, FILTROS E APRESENTAÇÃO DOS RESULTADOS
@@ -1153,9 +541,9 @@
     return String(value ?? "").replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[char]));
   }
 
+  // Classificação final única (painel, filtros, Excel, histórico e servidor central).
   function categoryOf(row) {
-    const result = resultState(row);
-    return result.released ? "released" : result.className === "error" ? "error" : "pending";
+    return Engine.categoryOf(row, state.cbcfByGsm);
   }
   function isTerminalAuditResult(row) {
     const check = row.cbcfSaleCheck?.status;
@@ -1198,49 +586,7 @@
     $("#filter-count").textContent="Mostrando "+total+" de "+state.results.length+" vendas";
   }
   function resultState(row) {
-    if ((row.errors || []).length) {
-      const missingDocumentation = row.errors.some(error => normalize(error).includes("documentacaonaoenviada"));
-      return { label: missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria", className: "error", released: false };
-    }
-    if (row.cbcfRequired && window.TelecelAuditMatch.isFidelityNotCreatedStatus(row.cbcfSaleCheck?.status)) {
-      return { label: "Erro de fidelidade — Fidelidade não criada", className: "error", released: false };
-    }
-    if (row.duplicateConflict) return { label: "Revisão manual de duplicidade", className: "pending", released: false };
-    const saleCheckStatus = row.cbcfSaleCheck?.status;
-    const cbcfStatus = saleCheckStatus === "fidelity_active_on_sale_date" ? "yes"
-      : saleCheckStatus === "no_fidelity_on_sale_date" ? "no" : row.cbcf;
-    if (row.cbcfRequired && cbcfStatus === "no") return { label: "Reprovada: sem fidelização na data", className: "error", released: false };
-    const matchType = normalize(row.matchType);
-    const transactionMatched = row.transactionMatched === true ||
-      (row.transactionMatched === undefined && (!row.provisional || (Number(row.thallesRowCount || 0) > 0 &&
-        (matchType.includes("protocolosiebelunico") || matchType.includes("grupodeprotocolo")))));
-    if (!transactionMatched) return { label: "Pendente de vínculo", className: "pending", released: false };
-    if (!row.greenConfirmed) return { label: "Aguardando liberação no Thales", className: "pending", released: false };
-    if (row.cbcfRequired && cbcfStatus !== "yes") {
-      const statusLabels = {
-        sale_contract_missing: "Contrato ausente no relatório",
-        contract_not_matched: "Contrato não localizado no CBCF",
-        ambiguous_contract_match: "Vínculo de contrato ambíguo",
-        sale_document_ambiguous: "CPF/CNPJ ambíguo",
-        sale_transaction_unmatched: "Venda sem vínculo entre relatórios",
-        sale_date_missing: "Data da venda ausente",
-        sale_date_ambiguous: "Data da venda ambígua",
-        no_contract_found: "Sem contrato encontrado no CBCF",
-        cbcf_lookup_error: "Erro na consulta CBCF",
-        fidelity_read_incomplete: "Leitura CBCF incompleta",
-        period_indeterminate: "Vigência inconclusiva"
-      };
-      return { label: statusLabels[saleCheckStatus] || "Aguardando CBCF", className: "pending", released: false };
-    }
-    const batch = row.cbcfBatch || state.cbcfByGsm[digits(row.gsm)];
-    if (Array.isArray(batch?.personSearches) && batch.personSearches.some(search => search.status !== "completed")) {
-      return { label: "Histórico CPF/CNPJ pendente", className: "pending", released: false };
-    }
-    if (row.docCenterStatus && normalize(row.docCenterStatus) !== "liberado") {
-      return { label: normalize(row.docCenterStatus) === "correspondenciadocumentalambigua"
-        ? "Vínculo documental ambíguo" : "Documentação pendente de revisão", className: "pending", released: false };
-    }
-    return { label: "Aprovada na auditoria", className: "ok", released: true };
+    return Engine.resultState(row, state.cbcfByGsm);
   }
   // Exibe os dados do contrato e da fidelidade associados à venda.
   function renderContractDetails(batch, sale) {
@@ -1266,6 +612,14 @@
     }).join("")+'</section>';
   }
   // Renderiza as linhas da tabela de resultados.
+  // Linhas visíveis conforme categoria, filtros e pesquisa.
+  function visibleRows() {
+    const query = normalize(state.search);
+    return filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) &&
+      (!query || normalize([row.id,row.customer,row.gsm,row.cpfCnpj,row.contract,row.store,row.seller,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
+  }
+  const serialLabel = row => row.serialType === "imei" ? "IMEI" : row.serialType === "accessory_serial" ? "Serial do acessório" : row.serialType === "iccid" ? "ICCID" : "Identificador";
+  // Renderiza a lista. A seleção de uma venda NÃO recria a lista (preserva a rolagem).
   function renderRows() {
     const list = $("#sales-rows");
     const all = state.results;
@@ -1273,31 +627,69 @@
     all.forEach(row => counts[categoryOf(row)]++);
     Object.entries(counts).forEach(([key, value]) => { const node = $("#category-"+key+"-count"); if (node) node.textContent = value; });
     document.querySelectorAll(".sales-category").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
-    const query = normalize(state.search);
-    const rows = filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) && (!query || normalize([row.id,row.customer,row.gsm,row.store,row.seller,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
+    const rows = visibleRows();
     $("#sales-visible-count").textContent = rows.length + (rows.length === 1 ? " venda" : " vendas");
+    const scrollTop = list.scrollTop;
     if (!all.length) list.innerHTML = '<div class="sales-empty">Importe os relatórios para visualizar as vendas.</div>';
     else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda nesta categoria corresponde à pesquisa.</div>';
     else list.innerHTML = rows.slice(0,state.visibleLimit).map(row => {
       const status = resultState(row), id = String(row.id);
-      return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+' · '+escapeHtml(row.store)+'</small><small>'+escapeHtml(row.seller)+' · '+escapeHtml(row.matchType || "Sem cruzamento")+'</small></span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
+      const line1 = row.gsm + ' · ' + row.store, line2 = row.seller + ' · ' + (row.primaryOperation || row.operation || "Operação não informada");
+      return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small></span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
     }).join("")+(rows.length>state.visibleLimit?'<button type="button" class="sales-load-more" id="sales-load-more">Carregar mais ('+(rows.length-state.visibleLimit)+')</button>':'');
+    list.scrollTop = scrollTop;
     const selected = rows.find(row => String(row.id) === state.selectedSale) || rows[0] || null;
     state.selectedSale = selected ? String(selected.id) : null;
     if (selected) {
-      const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
-      const check = selected.provisional ? selected.matchType : selected.errors.length ? selected.errors.join(" · ") : (selected.greenConfirmed ? "Liberado · " : "Status diferente de Liberado · ") + selected.matchType;
-      const cbcfText = !selected.cbcfRequired ? "Não aplicável" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
-      const evidence = selected.sourceEvidence || {};
-      const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
-        .filter(([,items]) => Array.isArray(items) && items.length)
-        .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,4).map(item =>
-          '<small>Linha '+escapeHtml(item.row || "—")+' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado")+
-          ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Plano '+escapeHtml(item.plan || "não informado")+
-          ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
-          ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+'</small>').join("")+'</div>').join("");
-      $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>PROTOCOLO / PACOTE</small><b>'+escapeHtml(selected.protocol || selected.groupTransaction || "Não identificado")+'</b></div><div><small>TIPO DE OPERAÇÃO</small><b>'+escapeHtml(selected.operation || "Não informado")+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / ICCID</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+sourceDetails+renderContractDetails(batch,selected);
-    } else $("#sale-detail").innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
+      const node = list.querySelector('[data-sale-id="'+CSS.escape(state.selectedSale)+'"]');
+      if (node) { node.classList.add("selected"); node.setAttribute("aria-selected", "true"); }
+    }
+    renderDetail(selected);
+  }
+  // Seleciona uma venda alterando apenas as classes da lista e o painel de detalhes.
+  function selectSale(id) {
+    state.selectedSale = String(id);
+    document.querySelectorAll("#sales-rows .sale-item").forEach(node => {
+      const active = node.dataset.saleId === state.selectedSale;
+      node.classList.toggle("selected", active);
+      node.setAttribute("aria-selected", String(active));
+    });
+    renderDetail(state.results.find(row => String(row.id) === state.selectedSale) || null);
+  }
+  function renderDetail(selected) {
+    const detail = $("#sale-detail");
+    if (!selected) {
+      detail.innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
+      return;
+    }
+    const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
+    const diagnostic = window.TelecelAuditMatch.describeAuditResult(selected);
+    const errors = selected.errors || [];
+    const cbcfText = !selected.cbcfRequired ? "Não exigido para esta venda" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
+    const evidence = selected.sourceEvidence || {};
+    const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
+      .filter(([,items]) => Array.isArray(items) && items.length)
+      .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,6).map(item =>
+        '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado")+
+        ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Operação '+escapeHtml(item.operation || "—")+' · Plano '+escapeHtml(item.plan || "não informado")+
+        ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
+        ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+(item.status ? ' · Status '+escapeHtml(item.status) : '')+'</small>').join("")+
+        (items.length > 6 ? '<small>… e mais '+(items.length - 6)+' linha(s); veja o Excel.</small>' : '')+'</div>').join("");
+    const field = (label, value, extraClass) => '<div'+(extraClass ? ' class="'+extraClass+'"' : '')+'><small>'+label+'</small><b>'+escapeHtml(value)+'</b></div>';
+    detail.innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields">'+
+      field("MOTIVO / EVIDÊNCIA", diagnostic.reason)+field("AÇÃO RECOMENDADA", diagnostic.action)+
+      field("LOJA", selected.store)+field("VENDEDOR", selected.seller)+
+      field("CPF/CNPJ", selected.cpfCnpj || (selected.cpfCnpjAmbiguous ? "Ambíguo" : "Não informado"))+
+      field("CONTRATO", selected.contract || (selected.contractAmbiguous ? "Ambíguo" : "Não informado"))+
+      field("DATA DA VENDA", selected.saleDate || (selected.saleDateAmbiguous ? "Ambígua" : "Não identificada"))+
+      field("PROTOCOLO / PACOTE", selected.protocol || selected.groupTransaction || "Não identificado")+
+      field("TIPO DE OPERAÇÃO", (selected.primaryOperation ? selected.primaryOperation + " · " : "") + (selected.operation || "Não informado"))+
+      field("CRUZAMENTO", selected.matchType || "Sem cruzamento")+
+      field("PLANO", selected.plan || "Não informado")+
+      field(serialLabel(selected).toUpperCase(), selected.imei || "Não informado")+
+      field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText)+
+      (errors.length ? field("DIVERGÊNCIAS IDENTIFICADAS", errors.join(" · "), "detail-errors") : '')+
+      '</div>'+sourceDetails+renderContractDetails(batch,selected);
   }
   // Atualiza indicadores, gráficos e contadores do painel.
   function updateDashboard() {
@@ -1306,10 +698,10 @@
     const released = state.results.filter(row => resultState(row).released).length;
     const pending = total - errors - released;
     const percent = value => total ? Math.round(value / total * 100) : 0;
-    setMetric("#metric-total", String(total), state.analyzed ? "Registros após exclusões" : "Aguardando relatórios");
-    setMetric("#metric-release", percent(released) + "%", released + " vendas liberadas");
+    setMetric("#metric-total", String(total), state.analyzed ? "Vendas auditadas (exclusões não contam)" : "Aguardando relatórios");
+    setMetric("#metric-release", percent(released) + "%", released + " vendas aprovadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
-    setMetric("#metric-pending", String(pending), "Aguardando liberação ou consulta do Both");
+    setMetric("#metric-pending", String(pending), "Pendentes: faltam dados, liberação Thalles ou consulta CBCF");
     const heroRate = $("#hero-release-rate");
     if (heroRate) heroRate.innerHTML = percent(released) + "<small>%</small>";
     const heroBar = $("#hero-release-bar");
@@ -1320,7 +712,7 @@
     if (kpis) {
       const cards = kpis.querySelectorAll("article");
       const values = [total, released, errors, pending];
-      const captions = ["registros importados", "liberadas após CBCF", "com divergência ou não fidelizadas", "aguardando conferência"];
+      const captions = ["vendas auditadas", "aprovadas na auditoria", "com erro comprovado", "pendentes (não é reprovação)"];
       cards.forEach((card,index) => {
         const value = card.querySelector("b");
         const note = card.querySelector("span");
@@ -1341,32 +733,9 @@
     if (count) count.textContent = String(errors);
     updateMascot(false, "CBCF NÃO CONECTADO");
   }
-  // Localiza chaves repetidas para revisão sem apagar registros de origem.
   // ============================================================
-  // 7. ANÁLISE PRINCIPAL E DETECÇÃO DE DUPLICIDADES
+  // 7. ANÁLISE PRINCIPAL (pipeline em audit-engine.js)
   // ============================================================
-  function collectRepeatedKeys(rows, source, selector) {
-    const groups = new Map();
-    rows.forEach(row => {
-      const key = String(selector(row) || "").trim().toUpperCase();
-      if (!key) return;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(row);
-    });
-    const duplicates = [];
-    groups.forEach((entries, key) => {
-      if (entries.length < 2) return;
-      entries.slice(1).forEach(row => duplicates.push({
-        source,
-        sourceSheet: row.sourceSheet || "",
-        sourceRow: row.sheetRow || row.sourceRow || "",
-        packageKey: key,
-        reason: "Chave repetida na fonte; pode ser item da mesma venda ou cópia. Preservada para revisão.",
-        original: row
-      }));
-    });
-    return duplicates;
-  }
   // Executa a análise dos relatórios depois da importação e validação.
   async function analyze() {
     if (!state.datasysFile || !state.thallesFile) return;
@@ -1380,101 +749,27 @@
         readFile(state.datasysFile, "Datasys"),
         readFile(state.thallesFile, "Thalles"),
       ]);
-      const datasys = convertSheet(datasysFile.sheets[0].matrix, "Datasys", datasysFile.sheets[0].sheetName);
-      const thallesParsed = thallesFile.sheets.map((sheet, index) =>
-        convertSheet(sheet.matrix, "Thalles", sheet.sheetName, (index + 1) * 1000000));
-      const thallesAllRows = thallesParsed.flatMap(sheet => sheet.allRows);
-      const thallesDeduped = window.TelecelAuditThales.deduplicateThallesRows(thallesAllRows);
-      const chipSwapFilter = window.TelecelAuditMatch.filterNonAuditableOperations(datasys.allRows, thallesDeduped.rows);
-      const datasysEligibleRows = chipSwapFilter.datasys;
-      const thallesEligibleRows = chipSwapFilter.thalles;
-      const datasysRows = datasysEligibleRows.filter(row => row.gsmKey);
-      const datasysPending = datasysEligibleRows.filter(row => !row.gsmKey);
-      const thallesRows = thallesEligibleRows.filter(row => row.gsmKey);
-      const thallesPending = thallesEligibleRows.filter(row => !row.gsmKey);
-      if (!datasysEligibleRows.length && !thallesEligibleRows.length) {
-        throw new Error("Não encontrei registros nos relatórios Datasys e Thales. Confira as abas e os cabeçalhos.");
-      }
-      state.datasys = datasysRows;
-      state.datasysAllRows = datasysEligibleRows;
-      state.thalles = thallesRows;
-      state.thallesAllRows = thallesEligibleRows;
-      state.pendingRows = [...datasysPending, ...thallesPending];
-      const comparisonResults = compareReports(datasysRows, thallesRows).concat(state.pendingRows.map((row, index) => ({
-        id: "p" + index,
-        provisional: true,
-        protocol: row.transactionId || row.saleId || "",
-        operation: row.operation || row.modality || "",
-        gsm: "Não informado",
-        customer: row.customer || "Cliente não identificado",
-        seller: row.seller || "Não identificado",
-        store: row.store || "Não identificada",
-        imei: row.imei || "",
-        plan: row.plan || "",
-        other: null,
-        errors: row.source === "Thalles" ? thallesValidationFailures([row]) : [],
-        transactionMatched: false,
-        sourceRows: row.source === "Datasys"
-          ? { datasys: Number.isInteger(row.sourceRow) ? [row.sourceRow] : [], thalles: [] }
-          : { datasys: [], thalles: Number.isInteger(row.sourceRow) ? [row.sourceRow] : [] },
-        mergeMethod: "unmatched",
-        matchType: "Registro sem GSM — pendente de identificação",
-        cbcfRequired: window.TelecelAuditMatch.requiresCbcfForSale(row),
-        greenConfirmed: normalize(row.status).includes("green"),
-        cbcf: "pending",
-        source: row.source
-      })));
-      const ignoredUnnamedStoreResults = comparisonResults.filter(row => !window.TelecelAuditMatch.isNamedStore(row.store)).length;
-      state.results = comparisonResults.filter(row => window.TelecelAuditMatch.isNamedStore(row.store));
-      // ============================================================
-  // 8. EVIDÊNCIAS E EXPORTAÇÃO PARA EXCEL
-  // ============================================================
-  const sourceEvidence = (row, source) => ({
-        source, sheet: row.sourceSheet || "", row: row.sheetRow || row.sourceRow || "",
-        order: row.saleId || "", protocol: row.transactionId || "",
-        packageId: window.TelecelAuditThales.valueByHeader(row, "ID DO PACOTE"),
-        gsm: row.gsm || "", store: row.store || "", seller: row.seller || "",
-        operation: row.operation || row.modality || "", plan: row.plan || "",
-        imei: row.serialType === "imei" ? row.imei : "",
-        iccid: row.serialType === "iccid" ? (row.iccid || row.imei) : "",
-        accessorySerial: row.accessorySerial || "", status: row.status || ""
-      });
-      const datasysRowsBySource = new Map(datasys.allRows.map(row => [Number(row.sourceRow), row]));
-      const thallesRowsBySource = new Map(thallesDeduped.rows.map(row => [Number(row.sourceRow), row]));
-      state.results.forEach(row => {
-        row.sourceEvidence = {
-          datasys: (row.sourceRows?.datasys || []).map(id => datasysRowsBySource.get(Number(id))).filter(Boolean).map(item => sourceEvidence(item, "Datasys")),
-          thalles: (row.sourceRows?.thalles || []).map(id => thallesRowsBySource.get(Number(id))).filter(Boolean).map(item => sourceEvidence(item, "Thales"))
-        };
-      });
-      state.duplicateRecords = [
-        ...thallesDeduped.duplicates,
-        ...collectRepeatedKeys(datasysEligibleRows, "Datasys", row => row.saleId)
-      ].filter(item => {
-        const row = item.original || item;
-        return window.TelecelAuditMatch.isNamedStore(row.store) &&
-          !window.TelecelAuditMatch.isNonAuditableOperation(row) &&
-          !chipSwapFilter.ignoredThalles.some(ignored => Number(ignored.sourceRow) === Number(row.sourceRow));
-      });
-      state.sourceSummary = {
-        datasys: datasysEligibleRows.length,
-        thallesRows: thallesAllRows.filter(row => !window.TelecelAuditMatch.isChipSwapOperation(row)).length,
-        thallesUnique: thallesEligibleRows.length,
-        ignoredChipSwaps: chipSwapFilter.ignoredChipSwaps,
-        ignoredOwnershipTransfers: chipSwapFilter.ignoredOwnershipTransfers,
-        ignoredOutOfScopeRows: chipSwapFilter.ignoredCount,
-        thallesSheets: thallesFile.sheets.map(sheet => sheet.sheetName)
-      };
-      const reconciliation = {
-        transactions: state.results.filter(row => row.mergeMethod === "transaction" || row.mergeMethod === "transaction_group").length,
-        customerGsm: state.results.filter(row => row.mergeMethod === "customer_gsm_unique").length,
-        unmatchedDatasys: state.results.filter(row => row.source === "Datasys" && row.mergeMethod === "unmatched").length,
-        unmatchedThalles: state.results.filter(row => row.source === "Thalles" && row.mergeMethod === "unmatched").length
-      };
+      const audit = Engine.runAudit({ datasysSheet: datasysFile.sheets[0], thallesSheets: thallesFile.sheets });
+      const summary = audit.sourceSummary;
+      state.datasys = audit.datasysRows;
+      state.datasysAllRows = audit.datasysRows;
+      state.thalles = audit.thallesRows;
+      state.thallesAllRows = audit.thallesRows;
+      state.pendingRows = [];
+      state.results = audit.results;
+      state.duplicateRecords = audit.duplicateRecords;
+      state.sourceSummary = { ...summary, datasysSheet: datasysFile.sheets[0].sheetName };
+      state.cbcfByGsm = {};
       state.analyzed = true;
-      state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running";
-      $("#import-status").textContent = "Leitura local concluída: Datasys " + datasysEligibleRows.length + " registros elegíveis · Thales " + thallesEligibleRows.length + " registros elegíveis em " + thallesFile.sheets.length + " abas · " + chipSwapFilter.ignoredChipSwaps + " trocas de chip e " + chipSwapFilter.ignoredOwnershipTransfers + " trocas de titularidade fora do escopo · " + ignoredUnnamedStoreResults + " registros sem nome de loja excluídos · " + state.duplicateRecords.length + " chaves repetidas preservadas para revisão.";
-      $("#mapping-hint").textContent = "Trocas de chip e trocas de titularidade são sempre excluídas da auditoria, mesmo quando compartilham protocolo com outra operação. Foram removidas " + chipSwapFilter.ignoredChipSwaps + " linhas de troca de chip e " + chipSwapFilter.ignoredOwnershipTransfers + " de troca de titularidade antes do cruzamento. O Thales é lido em todas as abas e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+      state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running"; state.auditRevision = 1;
+      const labels = { ...window.TelecelAuditMatch.SCOPE_REASON_LABELS, loja_nao_identificada: "sem nome de loja" };
+      const ignoredText = Object.entries(summary.ignoredReasons || {})
+        .map(([reason, count]) => count + " " + (labels[reason] || reason).toLowerCase()).join(" · ");
+      $("#import-status").textContent = "Leitura local concluída: Datasys " + summary.datasys + " de " + summary.datasysRead +
+        " linhas auditáveis · Thales " + summary.thallesEligible + " registros elegíveis em " + thallesFile.sheets.length + " aba(s) · " +
+        state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão" +
+        (ignoredText ? ". Fora do escopo (não contam): " + ignoredText : "") + ".";
+      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, planos Dependente/Express/Fit e acessórios de terceiros ficam fora do escopo e não entram nos totais. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
@@ -1523,59 +818,43 @@
 
   // Adiciona à planilha uma aba com instruções para leitura.
   function addExcelUserGuide(workbook) {
-    const rows = [
-      ["PERSONALIZAÇÃO DO RELATÓRIO"],
-      ["Coluna", "Como usar"],
-      ["Ação na planilha", "Em cada venda, altere o valor padrão Manter para Ocultar ou Excluir."],
-      ["Manter", "Mantém o registro no relatório."],
-      ["Ocultar", "Use o filtro da coluna Ação na planilha para desmarcar Ocultar. O registro permanece salvo no arquivo."],
-      ["Excluir", "Filtre Excluir, selecione as linhas visíveis e use Excluir Linhas no Excel para remover definitivamente."],
-      ["Observação do usuário", "Campo livre para anotar o motivo da ocultação ou exclusão."],
-      ["Importante", "Essas alterações afetam somente a cópia do Excel. Não alteram os arquivos Datasys/Thalles nem o histórico original da auditoria."]
-    ];
-    const sheet = XLSX.utils.aoa_to_sheet(rows);
+    const sheet = XLSX.utils.aoa_to_sheet(Report.userGuideRows());
     sheet["!cols"] = [{ wch: 26 }, { wch: 105 }];
     XLSX.utils.book_append_sheet(workbook, sheet, "Instruções");
   }
-
-  // Aplica formatação às linhas conforme o status da auditoria.
-  function applyFullReportStatusStyles(sheet, headers, sourceRows) {
-    const customerColumn = headers.indexOf("Cliente");
-    const resultColumn = headers.indexOf("Resultado");
+  // Colore Situação/Cliente/Resultado: verde aprovado, vermelho erro, laranja pendente.
+  function applyStatusStyles(sheet, headers, sourceRows) {
+    const columns = ["Situação", "Resultado detalhado", "Cliente"].map(name => headers.indexOf(name)).filter(index => index >= 0);
     sourceRows.forEach((row, index) => {
-      const category = categoryOf(row);
-      const rgb = category === "released" ? "168454"
-        : category === "error" ? "C83F42" : "C47A12";
-      [customerColumn, resultColumn].forEach(column => {
-        if (column < 0) return;
-        const address = XLSX.utils.encode_cell({ r: index + 1, c: column });
-        const cell = sheet[address];
+      const rgb = Report.CATEGORY_COLORS[categoryOf(row)];
+      columns.forEach(column => {
+        const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: column })];
         if (!cell) return;
-        cell.s = {
-          ...(cell.s || {}),
-          font: { ...((cell.s || {}).font || {}), bold: true, color: { rgb } }
-        };
+        cell.s = { ...(cell.s || {}), font: { ...((cell.s || {}).font || {}), bold: true, color: { rgb } } };
       });
     });
+  }
+  function salesSheet(headers, rows, sourceRows) {
+    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    sheet["!cols"] = headers.map(key => ({ wch: key === "Motivo / evidência" ? 58 : key === "Ação recomendada" ? 62 : key === "Cruzamento" ? 48 : key === "Observação do usuário" ? 38 : Math.min(36, Math.max(14, key.length + 3)) }));
+    applyWorksheetAutoFilter(sheet);
+    if (sourceRows) applyStatusStyles(sheet, headers, sourceRows);
+    return sheet;
   }
 
   // Seleciona e executa o tipo de exportação solicitado.
   async function exportExcel(mode) {
     try { await ensureXlsx(); }
     catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
-    if(!state.results.length){ $("#import-status").textContent="Importe os relatórios antes de exportar a auditoria."; return; }
-    const selected=mode==="errors"?state.results.filter(row=>categoryOf(row)==="error"):mode==="released"?state.results.filter(row=>categoryOf(row)==="released"):state.results;
-    if(!selected.length){ $("#import-status").textContent="Não há vendas nessa categoria para exportar."; return; }
-    const rows=selected.map(row=>{const diagnostic=window.TelecelAuditMatch.describeAuditResult(row);const category=categoryOf(row);return {"Linha (GSM)":row.gsm,"CPF/CNPJ":row.cpfCnpj||"",Contrato:row.contract||"",Cliente:row.customer,Loja:row.store,Vendedor:row.seller,Plano:row.plan||"",IMEI:row.serialType==="imei"?row.imei:"",ICCID:row.serialType==="iccid"?row.imei:"", "Identificador não reconhecido":row.serialType==="unidentified"?row.imei:"",Origem:row.source,"Método do vínculo":row.mergeMethod||"sem vínculo","Linhas Datasys":(row.sourceRows?.datasys||[]).join(", "),"Linhas Thalles":(row.sourceRows?.thalles||[]).join(", "),Cruzamento:row.matchType||"Sem detalhes de cruzamento","Motivo / evidência":diagnostic.reason,"Ação recomendada":diagnostic.action,"Ação na planilha":"Manter","Observação do usuário":"","Linhas Thalles associadas":row.thallesRowCount||0,"Operações Thalles":(row.thallesOperations||[]).join(" | "),"Status Thalles":Object.entries(row.thallesStatuses||{}).map(([status,count])=>(normalize(status)==="green"?"Liberado":status)+" ("+count+")").join(" | "),"Validação GSM":row.fieldChecks?row.fieldChecks.gsmStatus:"sem dados","Campo GSM":row.fieldChecks?row.fieldChecks.gsmKind:"não aplicável","Validação plano":row.fieldChecks?row.fieldChecks.planStatus:"sem dados","Validação serial por tipo":row.fieldChecks?row.fieldChecks.serialStatus:"sem dados","Data da venda":row.saleDate||"Não identificada","Vigência CBCF na venda":row.cbcfSaleCheck?row.cbcfSaleCheck.label:"Aguardando vínculo","Status da avaliação CBCF":row.cbcfSaleCheck?row.cbcfSaleCheck.status:"pending","Consulta CBCF":row.cbcfRequired?({yes:"Fidelizado",no:"Não fidelizado",pending:"Aguardando vínculo"}[row.cbcf]||"Aguardando vínculo"):"Não aplicável","Coleta CBCF por GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).status||"parcial"):"Não consultado","Contratos encontrados no GSM":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsAvailable||0):0,"Contratos consultados":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).contractsRead||0):0,"Fidelizações lidas (sem vínculo)":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).fidelityRows||0):0,"Falhas de leitura CBCF":(row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)])?((row.cbcfBatch||state.cbcfByGsm[digits(row.gsm)]).readErrors||0):0,"Consulta por CPF realizada":row.cbcfSnapshot&&row.cbcfSnapshot.personSearchPerformed?"Sim":"Não","Contratos CBCF":row.cbcfSnapshot?row.cbcfSnapshot.contracts.length:0,"Abas correntes/terminadas":row.cbcfSnapshot?(row.cbcfSnapshot.currentChecked&&row.cbcfSnapshot.terminatedChecked?"Ambas verificadas":"Não verificadas"):"Não consultado","Histórico de outros GSMs":row.cbcfSnapshot?(row.cbcfSnapshot.relatedGsms||[]).join(" | "):"",Divergências:row.errors.length?row.errors.join(" | "):category==="released"?"Nenhuma divergência confirmada":diagnostic.reason,Resultado:category==="released"?"Liberado":category==="error"?"Reprovado — "+(row.errors.join(" | ")||resultState(row).label):"Pendente — "+diagnostic.reason};});
-    const workbook=XLSX.utils.book_new(), headers=Object.keys(rows[0]), sheet=XLSX.utils.json_to_sheet(rows);
-    sheet["!cols"]=headers.map(key=>({wch:key==="Motivo / evidência"?58:key==="Ação recomendada"?62:key==="Cruzamento"?48:key==="Ação na planilha"?20:key==="Observação do usuário"?38:Math.min(36,Math.max(14,key.length+3))}));
-    applyWorksheetAutoFilter(sheet);
-    applyFullReportStatusStyles(sheet, headers, selected);
-    XLSX.utils.book_append_sheet(workbook,sheet,mode==="errors"?"Somente erros":mode==="released"?"Liberadas":"Auditoria completa");
+    if (!state.results.length) { $("#import-status").textContent = "Importe os relatórios antes de exportar a auditoria."; return; }
+    const report = Report.buildFullReport({ results: state.results, mode, cbcfByGsm: state.cbcfByGsm });
+    if (!report.rows.length) { $("#import-status").textContent = "Não há vendas nessa categoria para exportar."; return; }
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, salesSheet(report.headers, report.rows, report.source), report.sheetName);
     addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
-  // Monta o relatório detalhado com evidências das duas fontes.
+  // Monta o relatório detalhado com evidências das duas fontes (Resumo + 7 abas + Instruções).
   async function exportTwoSourceReport() {
     try { await ensureXlsx(); }
     catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
@@ -1583,95 +862,16 @@
       $("#import-status").textContent = "Conclua a conferência dos relatórios Datasys e Thales antes de exportar.";
       return;
     }
-    const helper = window.TelecelAuditThales;
-    const byRows = rows => new Map(rows.map(row => [Number(row.sourceRow), row]));
-    const datasysByRow = byRows(state.datasysAllRows);
-    const thallesByRow = byRows(state.thallesAllRows);
-    const value = (row, names) => {
-      for (const name of names) {
-        const found = helper.valueByHeader(row, name);
-        if (found) return found;
-      }
-      return "";
-    };
-    const headers = [
-      "ID auditoria", "Situação", "Motivo / evidência", "Ação recomendada",
-      "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente",
-      "Pedido Datasys", "Protocolo / ordem Siebel Datasys", "GSM Datasys", "Loja Datasys", "Vendedor Datasys",
-      "Operação Datasys", "Plano Datasys", "IMEI Datasys", "ICCID Datasys",
-      "ID pacote Thales", "Protocolo Thales", "GSM Thales", "Loja Thales", "Vendedor Thales",
-      "Operação Thales", "Plano Thales", "IMEI Thales", "Serial acessório Thales", "Status Thales",
-      "Consulta CBCF", "Ação na planilha", "Observação do usuário"
-    ];
-    const rowData = result => {
-      const sourceDs = (result.sourceRows?.datasys || []).map(id => datasysByRow.get(Number(id))).filter(Boolean);
-      const sourceTh = (result.sourceRows?.thalles || []).map(id => thallesByRow.get(Number(id))).filter(Boolean);
-      const evidence = result.sourceEvidence || {};
-      const ds = sourceDs[0] || (evidence.datasys || [])[0] || {};
-      const th = sourceTh[0] || (evidence.thalles || [])[0] || {};
-      const status = categoryOf(result) === "released" ? "Liberado" : categoryOf(result) === "error" ? "Reprovado" : "Pendente";
-      const diagnostic = window.TelecelAuditMatch.describeAuditResult(result);
-      const reason = diagnostic.reason;
-      const recommendation = diagnostic.action;
-      return [
-        result.id || "", status, reason, recommendation,
-        result.gsm || "", result.cpfCnpj || "", result.contract || "",
-        value(ds, ["Pedido", "PV", "ID do pacote"]) || ds.order || "", value(ds, ["Número da Ordem Siebel", "Protocolo"]) || ds.protocol || "",
-        ds.gsm || "", ds.store || "", ds.seller || "", ds.operation || ds.modality || "", ds.plan || "",
-        ds.serialType === "imei" ? ds.imei : "", ds.serialType === "iccid" ? (ds.iccid || ds.imei) : "",
-        th.saleId || "", th.transactionId || "", th.gsm || "", th.store || "", th.seller || "",
-        th.operation || th.modality || "", th.plan || "", th.serialType === "imei" ? th.imei : "",
-        th.accessorySerial || "", normalize(th.status) === "green" ? "Liberado" : (th.status || ""),
-        result.cbcfSaleCheck?.label || (result.cbcfRequired ? "Aguardando validação CBCF" : "Não aplicável"),
-        "Manter", ""
-      ];
-    };
-    const linked = state.results.filter(row =>
-      row.transactionMatched === true && !(row.errors || []).length);
-    const confirmedDivergences = state.results.filter(row => (row.errors || []).length > 0);
-    const pending = state.results.filter(row => categoryOf(row) === "pending");
-    const exclusiveDatasys = state.results.filter(row => row.source === "Datasys" &&
-      (row.sourceRows?.datasys || []).length && !(row.sourceRows?.thalles || []).length);
-    const exclusiveThalles = state.results.filter(row => row.source === "Thalles" &&
-      !(row.sourceRows?.datasys || []).length);
-    const duplicates = state.duplicateRecords.map(item => {
-      const sourceRow = item.original || item;
-      return [
-        item.source || "", item.sourceSheet || "", item.sourceRow || "", item.packageKey || "",
-        sourceRow.gsm || "", sourceRow.transactionId || sourceRow.saleId || "",
-        sourceRow.operation || sourceRow.modality || "", normalize(sourceRow.status) === "green" ? "Liberado" : (sourceRow.status || ""),
-        item.reason || "Chave repetida; conferir sem descartar a linha.",
-        "Manter", ""
-      ];
-    });
-    const summary = [
-      ["Indicador", "Quantidade"],
-      ["Registros considerados", state.results.length],
-      ["Vínculos confirmados Datasys/Thales", linked.length],
-      ["Divergências confirmadas", confirmedDivergences.length],
-      ["Pendências / revisão manual", pending.length],
-      ["Cópias/linhas com chave repetida preservadas", state.duplicateRecords.length],
-      ["Exclusivos Datasys", exclusiveDatasys.length],
-      ["Exclusivos Thales", exclusiveThalles.length],
-      ["Linhas Datasys lidas", state.sourceSummary.datasys || 0],
-      ["Linhas Thales lidas em todas as abas", state.sourceSummary.thallesRows || 0],
-      ["IDs Thales únicos após deduplicação", state.sourceSummary.thallesUnique || 0]
-    ];
+    const report = Report.buildTwoSourceReport({ results: state.results, duplicateRecords: state.duplicateRecords,
+      sourceSummary: state.sourceSummary, cbcfByGsm: state.cbcfByGsm });
     const workbook = XLSX.utils.book_new();
-    const addSheet = (name, columns, rows) => {
-      const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
-      applyWorksheetAutoFilter(sheet);
-      XLSX.utils.book_append_sheet(workbook, sheet, name);
-    };
-    const summarySheet = XLSX.utils.aoa_to_sheet(summary);
-    applyWorksheetAutoFilter(summarySheet);
-    XLSX.utils.book_append_sheet(workbook, summarySheet, "Resumo");
-    addSheet("Vendas conferidas", headers, linked.map(rowData));
-    addSheet("Divergências", headers, confirmedDivergences.map(rowData));
-    addSheet("Pendências", headers, pending.map(rowData));
-    addSheet("Registros exclusivos Datasys", headers, exclusiveDatasys.map(rowData));
-    addSheet("Registros exclusivos Thales", headers, exclusiveThalles.map(rowData));
-    addSheet("Duplicidades", ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação", "Status original", "Observação", "Ação na planilha", "Observação do usuário"], duplicates);
+    report.sheets.forEach(item => {
+      const sheet = item.kind === "summary"
+        ? XLSX.utils.aoa_to_sheet(item.rows)
+        : salesSheet(item.headers, item.rows, item.kind === "sales" ? item.source : null);
+      if (item.kind === "summary") { sheet["!cols"] = [{ wch: 62 }, { wch: 28 }]; applyWorksheetAutoFilter(sheet); }
+      XLSX.utils.book_append_sheet(workbook, sheet, item.name);
+    });
     addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
   }
@@ -1683,7 +883,7 @@
   $("#filter-gsm")?.addEventListener("input", event => { state.filters.gsm = event.target.value; renderRows(); updateChart(filteredResults()); });
   document.querySelectorAll(".sales-category").forEach(button => button.addEventListener("click", () => { state.category=button.dataset.category; state.visibleLimit=100; renderRows(); }));
   $("#sales-search")?.addEventListener("input", event => { state.search=event.target.value; state.visibleLimit=100; renderRows(); });
-  $("#sales-rows")?.addEventListener("click", event => { if(event.target.closest("#sales-load-more")){state.visibleLimit+=100;renderRows();return;} const item=event.target.closest("[data-sale-id]"); if(item){state.selectedSale=item.dataset.saleId;renderRows();} });
+  $("#sales-rows")?.addEventListener("click", event => { if(event.target.closest("#sales-load-more")){state.visibleLimit+=100;renderRows();return;} const item=event.target.closest("[data-sale-id]"); if(item) selectSale(item.dataset.saleId); });
   $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:"",gsm:"",protocol:"",operation:"",origin:""};["store","seller","status","protocol","operation","origin"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});$("#filter-gsm").value="";renderRows();updateChart(filteredResults());});
 
 
@@ -1720,22 +920,7 @@
     bothAuthenticated = authenticated;
     const progress = data && data.progress;
     if (progress && state.results.length) {
-      const counts = auditProgressCounts();
-      const total = counts.total;
-      const backendTotal = Number(progress.total || 0);
-      const done = backendTotal === total
-        ? Math.min(total, Math.max(0, Number(progress.processed || 0)))
-        : (progress.running ? Math.min(total, Math.max(0, Number(progress.processed || 0))) : total);
-      const pct = total ? Math.round(done / total * 100) : 0;
-      if ($("#audit-progress")) $("#audit-progress").hidden = false;
-      if ($("#audit-percent")) $("#audit-percent").textContent = pct >= 100 ? "100% dos registros analisados" : pct + "% analisados";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = pct + "%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = done + " / " + total + " registros analisados";
-      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
-      if ($("#progress-stage")) $("#progress-stage").textContent = progress.running
-        ? (progress.stage || "Consultas CBCF em andamento.")
-        : finalAuditStage(counts.pending, counts.cbcfPending);
+      const counts = renderProgress(progress);
       if ($("#bot-activity")) $("#bot-activity").textContent = progress.running
         ? "BOT EM ATIVIDADE"
         : (counts.pending > 0 ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO");
@@ -1835,14 +1020,7 @@
       if (bothBatchResult) bothBatchResult.textContent = message;
       if ($("#import-status")) $("#import-status").textContent = message;
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
-      const total = counts.total;
-      if ($("#audit-progress")) $("#audit-progress").hidden = false;
-      if ($("#audit-percent")) $("#audit-percent").textContent = total ? "100% dos registros analisados" : "0%";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = total ? "100%" : "0%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = total + " / " + total + " registros analisados";
-      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
-      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(counts.pending, counts.cbcfPending);
+      renderProgress();
       if ($("#bot-activity")) $("#bot-activity").textContent = counts.pending ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO";
       return;
     }
@@ -1851,6 +1029,7 @@
     bothBatchButton.textContent = "Consultando...";
     renderRows();
     updateMascot(true, "CONSULTANDO FIDELIZAÇÕES...");
+    state.cbcfRun = { running: true, totalGsms: gsms.length, doneGsms: 0 };
     let totals = { requested: gsms.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
     try {
       const chunks = [];
@@ -1875,6 +1054,7 @@
           });
         });
         processedOffset += chunkSales.filter(sale => attemptedGsms.has(sale.gsm)).length;
+        state.cbcfRun.doneGsms += attemptedGsms.size;
         const part = response.summary || {};
         ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));
         (Array.isArray(response.results) ? response.results : []).forEach(item => {
@@ -1959,14 +1139,11 @@
       updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
       updateDashboard();
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
-      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(counts.pending, pendingSaleChecks);
-      if ($("#audit-percent")) $("#audit-percent").textContent = counts.total ? "100% dos registros analisados" : "0%";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = counts.total ? "100%" : "0%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = counts.total + " / " + counts.total + " registros analisados";
-      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
+      state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
+      renderProgress();
     } catch (error) {
-      state.auditStatus = "paused"; await persistAudit(); updateResumeButton();
+      state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
+      state.auditStatus = "paused"; await persistAudit(); updateResumeButton(); renderProgress();
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
       updateMascot(false, "CONSULTA CBCF INTERROMPIDA");
     } finally {

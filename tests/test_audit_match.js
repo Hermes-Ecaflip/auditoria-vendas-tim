@@ -125,9 +125,10 @@ const chipWithThirdPartyAccessory = filterChipSwapRows(
 );
 assert.equal(chipWithThirdPartyAccessory.datasys.length, 0,
   "A third-party accessory must not qualify a standalone chip swap as an eligible sale.");
-assert.equal(chipWithThirdPartyAccessory.thalles.length, 1,
-  "The non-chip accessory row itself is preserved here; the main Datasys eligibility filter excludes it.");
-assert.equal(chipWithThirdPartyAccessory.ignoredCount, 1);
+assert.equal(chipWithThirdPartyAccessory.thalles.length, 0,
+  "Third-party accessories are out of scope in both sources (central scope filter).");
+assert.equal(chipWithThirdPartyAccessory.ignoredCount, 2);
+assert.equal(chipWithThirdPartyAccessory.ignoredReasons.acessorio_terceiro, 1);
 
 const unrelatedMigration = filterChipSwapRows(
   [{ transactionKey: "9005", operation: "trc_chip" }],
@@ -202,8 +203,12 @@ const planOnlyFilter = filterNonAuditableOperations([
   { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
 ]);
 assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho", "migr_pre_pos_fat"]);
-assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["venda_aparelho"]);
-assert.equal(planOnlyFilter.ignoredPlanOperations, 5,
+assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"],
+  "Thalles plan rows in a product protocol stay only as evidence of the product sale.");
+assert.equal(planOnlyFilter.thalles[0].productEvidenceOnly, true);
+assert.equal(planOnlyFilter.thalles[1].productEvidenceOnly, undefined);
+assert.equal(planOnlyFilter.ignoredReasons.associado_a_produto, 1, "The Datasys plan row is superseded by the device.");
+assert.equal(planOnlyFilter.ignoredPlanOperations, 4,
   "Normal plan-only activation and migration remain auditable; dependent, Express and Fit rows are excluded.");
 assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "ativ_pos_fat" },
@@ -455,5 +460,21 @@ for (const status of ["no_contract_found", "contract_not_matched", "no_fidelity_
 for (const status of ["fidelity_read_incomplete", "period_indeterminate", "sale_date_missing", "ambiguous_contract_match"]) {
   assert.equal(isFidelityNotCreatedStatus(status), false);
 }
+
+// eSIM só por token: "Controle Simples" não é eSIM; "Troca de SIM" é troca de chip.
+const matchApi = require("../audit-match.js");
+assert.equal(matchApi.isEsimOperation({ operation: "Ativação eSIM", modality: "Ativação" }), true);
+assert.equal(matchApi.isEsimOperation({ operation: "Troca de tecnologia e-SIM" }), true);
+assert.equal(matchApi.isEsimOperation({ operation: "ATIV_POS_FAT", modality: "Ativação TIM Controle Simples" }), false);
+assert.equal(matchApi.scopeExclusionReason({ operation: "ATIV_POS_FAT", modality: "Ativação TIM Controle Simples", plan: "TIM Controle Simples" }), "");
+assert.equal(matchApi.isChipSwapOperation({ operation: "Troca de SIM" }), true);
+assert.equal(matchApi.isChipSwapOperation({ operation: "Ativação", modality: "TIM Controle Simples" }), false);
+
+// Fallback remove pontuação de CPF/GSM antes de comparar.
+const punctuated = buildFallbackMatches(
+  [{ gsmKey: "(55) 11 99000-0001", cpfCnpjKey: "123.456.789-01", transactionKey: "" }],
+  [{ gsmKey: "5511990000001", cpfCnpjKey: "12345678901", transactionKey: "98765" }]
+);
+assert.equal(punctuated.size, 1, "pontuação não pode impedir o fallback");
 
 console.log("Audit matching and diagnostic tests passed.");

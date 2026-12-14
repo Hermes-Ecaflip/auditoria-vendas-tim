@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=auditoria-gmail-cbcf-20261209">
+  <link rel="stylesheet" href="styles.css?v=1.1.0">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
@@ -38,7 +38,7 @@
   <main id="conteudo">
     <section class="metrics" aria-label="Indicadores calculados da auditoria" id="indicadores">
       <article class="metric"><span class="metric-icon icon-orange">▤</span><div><small>VENDAS ANALISADAS</small><strong id="metric-total">0</strong><span id="metric-total-note">Aguardando relatórios</span></div></article>
-      <article class="metric"><span class="metric-icon icon-green">✓</span><div><small>VENDAS LIBERADAS</small><strong id="metric-release">0%</strong><span id="metric-release-note">Após validação e CBCF</span></div></article>
+      <article class="metric"><span class="metric-icon icon-green">✓</span><div><small>VENDAS APROVADAS</small><strong id="metric-release">0%</strong><span id="metric-release-note">Após cruzamento, Thalles, documentos e CBCF quando exigido</span></div></article>
       <article class="metric"><span class="metric-icon icon-red">!</span><div><small>PERCENTUAL DE ERROS</small><strong id="metric-errors">0%</strong><span id="metric-errors-note">Divergências encontradas</span></div></article>
       <article class="metric"><span class="metric-icon icon-amber">◷</span><div><small>PENDENTES</small><strong id="metric-pending">0</strong><span id="metric-pending-note">Aguardando conferência</span></div></article>
     </section>
@@ -127,7 +127,7 @@
                 <button type="button" class="sales-category active" data-category="all">Todas <b id="category-all-count">0</b></button>
                 <button type="button" class="sales-category" data-category="pending">Pendentes <b id="category-pending-count">0</b></button>
                 <button type="button" class="sales-category" data-category="released">Aprovadas <b id="category-released-count">0</b></button>
-                <button type="button" class="sales-category" data-category="error">Reprovadas <b id="category-error-count">0</b></button>
+                <button type="button" class="sales-category" data-category="error">Com erro <b id="category-error-count">0</b></button>
               </nav>
               <div class="sales-list-pane"><div class="sales-toolbar"><label class="sales-search">⌕ <input id="sales-search" type="search" placeholder="Pesquisar cliente, GSM, loja ou vendedor" aria-label="Pesquisar vendas"></label><span id="sales-visible-count">0 vendas</span></div><div id="sales-rows" class="sales-list" role="listbox" aria-label="Lista de vendas"><div class="sales-empty">Adicione os relatórios Datasys e Thalles para começar.</div></div></div>
               <aside id="sale-detail" class="sale-detail"><div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div></aside>
@@ -143,10 +143,12 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel</span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="audit-store.js?v=1.0.9"></script>
-  <script src="audit-products.js?v=1.0.9"></script>
-  <script src="audit-match.js?v=1.0.12"></script>
-  <script src="audit-thales.js?v=1.0.9"></script>
-  <script src="script.js?v=1.0.11"></script>
+  <script src="audit-store.js?v=1.1.0"></script>
+  <script src="audit-products.js?v=1.1.0"></script>
+  <script src="audit-match.js?v=1.1.0"></script>
+  <script src="audit-thales.js?v=1.1.0"></script>
+  <script src="audit-engine.js?v=1.1.0"></script>
+  <script src="audit-report.js?v=1.1.0"></script>
+  <script src="script.js?v=1.1.0"></script>
 </body>
 </html>

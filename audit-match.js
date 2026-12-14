@@ -1,3 +1,5 @@
+// REGRAS DE NEGÓCIO: escopo (entra/ignorado), classificação de produto, vínculo alternativo,
+// documentação exigida e exigência de CBCF. Sem DOM; usado pelo navegador e pelos testes.
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -24,16 +26,18 @@
   }
 
   // Cruza Datasys e Thalles por chaves alternativas quando a chave principal não é suficiente.
+  // Linhas cujo protocolo/Siebel existe nas duas fontes ficam reservadas para o vínculo
+  // principal e nunca são consumidas por um fallback (evita uso duplo da mesma linha Thalles).
   function buildFallbackMatches(datasys, thalles) {
     const matches = new Map();
     const usedThalles = new Set();
-    const indexRows = (rows, keyOf) => {
+    const indexRows = (rows, keyOf, skip) => {
       const index = new Map();
       rows.forEach((row, rowIndex) => {
         const key = keyOf(row);
         if (!key) return;
         if (!index.has(key)) index.set(key, []);
-        index.get(key).push({ row, index: rowIndex });
+        index.get(key).push({ row, index: rowIndex, skipped: skip(row) });
       });
       return index;
     };
@@ -43,19 +47,34 @@
       const header = Object.keys(raw).find(name => wanted.has(normalizeHeader(name)));
       return header ? String(raw[header] ?? "").trim() : "";
     };
-    const gsmOf = row => String(row?.gsmKey || row?.gsm || "").replace(/\\D/g, "");
-    const docOf = row => String(row?.cpfCnpjKey || row?.cpfCnpj || rawValue(row, ["CPF", "CNPJ", "CPF Cliente", "CNPJ Cliente"])).replace(/\\D/g, "");
+    const onlyDigits = value => String(value ?? "").replace(/\D/g, "");
+    const gsmOf = row => {
+      const value = onlyDigits(row?.gsmKey || row?.gsm);
+      return value.length >= 10 && value.length <= 13 ? value : "";
+    };
+    const docOf = row => {
+      if (row?.cpfCnpjAmbiguous === true) return "";
+      const value = onlyDigits(row?.cpfCnpjKey || row?.cpfCnpj || rawValue(row, ["CPF", "CNPJ", "CPF Cliente", "CNPJ Cliente"]));
+      return value.length === 11 || value.length === 14 ? value : "";
+    };
     const planOf = row => normalizeHeader(row?.planKey || row?.plan || rawValue(row, ["Nome do Plano", "Nome Plano", "Plano Habilitação", "Plano Contratado"]));
     const dateOf = row => parseDateOnly(row?.saleDateISO || row?.saleDate || row?.date || rawValue(row, ["Data da Transação", "Data Pedido", "Data Venda"]));
-    const transactionOf = row => String(row?.transactionKey || row?.transactionId || rawValue(row, ["Protocolo", "Número Ordem Siebel"])).replace(/\\D/g, "");
+    const transactionOf = row => onlyDigits(row?.transactionKey || row?.transactionId || rawValue(row, ["Protocolo", "Número Ordem Siebel"]));
+    const datasysTransactions = new Set(datasys.map(transactionOf).filter(Boolean));
+    const thallesTransactions = new Set(thalles.map(transactionOf).filter(Boolean));
+    // Uma linha com protocolo presente na outra fonte será tratada pelo vínculo principal.
+    const reservedDatasys = row => { const key = transactionOf(row); return Boolean(key && thallesTransactions.has(key)); };
+    const reservedThalles = row => { const key = transactionOf(row); return Boolean(key && datasysTransactions.has(key)); };
 
     const addTier = (keyOf, method, allowDifferentTransactions, requireMissingGsm = false) => {
-      const leftIndex = indexRows(datasys, keyOf);
-      const rightIndex = indexRows(thalles, keyOf);
+      const leftIndex = indexRows(datasys, keyOf, reservedDatasys);
+      const rightIndex = indexRows(thalles, keyOf, reservedThalles);
       for (const [key, leftRows] of leftIndex) {
         const rightRows = rightIndex.get(key) || [];
+        // A combinação precisa ser única nas duas fontes, inclusive contando linhas reservadas.
         if (leftRows.length !== 1 || rightRows.length !== 1) continue;
         const left = leftRows[0], right = rightRows[0];
+        if (left.skipped || right.skipped) continue;
         if (matches.has(left.index) || usedThalles.has(right.index)) continue;
         const leftGsm = gsmOf(left.row), rightGsm = gsmOf(right.row);
         const leftDoc = docOf(left.row), rightDoc = docOf(right.row);
@@ -72,27 +91,29 @@
         const transactionConflict = Boolean(leftTransaction && rightTransaction && leftTransaction !== rightTransaction);
         if (transactionConflict && !allowDifferentTransactions) continue;
         matches.set(left.index, {
-          row: right.row, index: right.index, matchMethod: method, transactionConflict
+          row: right.row, index: right.index, matchMethod: method, transactionConflict,
+          evidence: { gsm: Boolean(leftGsm && rightGsm), document: Boolean(leftDoc && rightDoc), plan: Boolean(leftPlan && rightPlan), date: Boolean(leftDate && rightDate) }
         });
         usedThalles.add(right.index);
       }
     };
 
-    // Prioridade: GSM + CPF/CNPJ + plano de destino + data, todos únicos.
+    // Prioridade 1: GSM + CPF/CNPJ + plano de destino + data, todos únicos.
     // Essa combinação pode conciliar IDs transacionais divergentes sem usar GSM isoladamente.
     addTier(row => {
       const gsm = gsmOf(row), doc = docOf(row), plan = planOf(row), date = dateOf(row);
       return gsm && doc && plan && date ? [gsm, doc, plan, date].join("|") : "";
     }, "gsm_cpf_plan_date", true);
 
-    // Se uma fonte não tiver GSM, permite CPF/CNPJ + plano + data únicos,
+    // Prioridade 2: quando uma fonte não tiver GSM, CPF/CNPJ + plano + data únicos,
     // desde que qualquer GSM disponível não entre em conflito.
     addTier(row => {
       const doc = docOf(row), plan = planOf(row), date = dateOf(row);
       return doc && plan && date ? [doc, plan, date].join("|") : "";
     }, "cpf_plan_date", true, true);
 
-    // Último recurso: GSM + CPF/CNPJ únicos, sem conflito conhecido de plano/data/ID.
+    // Prioridade 3 (último recurso): GSM + CPF/CNPJ únicos, sem conflito de plano/data
+    // e sem IDs transacionais diferentes.
     addTier(row => {
       const gsm = gsmOf(row), doc = docOf(row);
       return gsm && doc ? [gsm, doc].join("|") : "";
@@ -144,25 +165,454 @@
     return resolved;
   }
   // Normaliza cabeçalhos para comparar textos com acentos, espaços e pontuação diferentes.
+  // Memoizado: cabeçalhos e códigos de operação se repetem em milhares de linhas.
+  const normalizedCache = new Map();
   function normalizeHeader(value) {
-    return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = String(value ?? "");
+    let result = normalizedCache.get(key);
+    if (result === undefined) {
+      result = key.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normalizedCache.size > 20000) normalizedCache.clear();
+      normalizedCache.set(key, result);
+    }
+    return result;
   }
+
+  // ------------------------------------------------------------
+  // Texto e campos: utilitários usados por todas as regras abaixo.
+  // ------------------------------------------------------------
+  // Texto sem acentos, minúsculo, com separadores preservados como espaço (para tokens).
+  function plainText(value) {
+    return String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+      .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  function tokensOf(value) {
+    const text = plainText(value);
+    return text ? text.split(" ") : [];
+  }
+  const aliasSets = new WeakMap();
+  // Lê um campo da linha original pelo nome normalizado do cabeçalho.
+  function rawField(row, aliases) {
+    const raw = row?.raw;
+    if (!raw || typeof raw !== "object") return "";
+    let wanted = aliasSets.get(aliases);
+    if (!wanted) { wanted = new Set(aliases.map(normalizeHeader)); aliasSets.set(aliases, wanted); }
+    for (const [key, value] of Object.entries(raw)) {
+      if (wanted.has(normalizeHeader(key)) && String(value ?? "").trim()) return String(value).trim();
+    }
+    return "";
+  }
+  const STOCK_HEADERS = ["Grupo Estoque", "Grupo de Estoque"];
+  const PRODUCT_TYPE_HEADERS = ["Tipo Produto", "Tipo de Produto"];
+  const PLAN_HEADERS = ["Plano Habilitação", "Nome do Plano", "Nome Plano", "Plano Habilita", "Plano Contratado", "Plano"];
+  const stockOf = row => normalizeHeader(rawField(row, STOCK_HEADERS));
+  const productTypeOf = row => normalizeHeader(rawField(row, PRODUCT_TYPE_HEADERS));
+
+  // Texto de operação: código, descrição/modalidade e tipo de pedido.
+  function operationFields(row) {
+    return [row?.operation, row?.modality, row?.orderType].filter(value => String(value ?? "").trim()).join(" ");
+  }
+  function operationText(row) {
+    return normalizeHeader(operationFields(row));
+  }
+  // Plano de destino em texto original (para tokens) e normalizado.
+  function targetPlanRaw(row) {
+    return String(row?.plan || rawField(row, PLAN_HEADERS) || row?.planKey || "").trim();
+  }
+  function targetPlanText(row) {
+    return normalizeHeader(row?.planKey || targetPlanRaw(row));
+  }
+
+  // ------------------------------------------------------------
+  // Tipos de operação (detecção por código e por descrição).
+  // ------------------------------------------------------------
+  function operationKinds(row) {
+    const op = operationText(row);
+    const tokens = new Set(tokensOf(operationFields(row)));
+    // "desativação" e "reativação" não são ativações de venda.
+    const activation = /(?<!des|re)ativacao|(?<!des|re)ativ(?:pos|cont|pre|plano|fat|ctrl)|habilitacaodelinha/.test(op) || tokens.has("ativ");
+    const migration = /migr/.test(op);
+    const planChange = /trcplano|trocadeplano|trocaplano|mudancadeplano|mudancaplano|alteracaodeplano|alteracaoplano|upgrade|downgrade/.test(op);
+    const portability = /portabilidade|portab/.test(op) || tokens.has("port") || /^port(?:pos|cont|pre|in|fat)/.test(op);
+    return { activation, migration, planChange, portability, any: activation || migration || planChange || portability };
+  }
+
+  // Reconhece portabilidade em qualquer campo da operação.
+  function isPortabilityOperation(row) {
+    return operationKinds(row).portability;
+  }
+
+  // Dependente: código/descrição da operação, modalidade ou nome do plano.
+  function isDependentText(value) {
+    const compact = normalizeHeader(value);
+    if (/dependente/.test(compact)) return true;
+    const tokens = tokensOf(value);
+    return tokens.includes("dep") || tokens.includes("depend") || tokens.includes("dependentes");
+  }
+  function isDependentPlan(row) {
+    return isDependentText(operationFields(row)) || isDependentText(targetPlanRaw(row));
+  }
+
+  // Express e Fit: plano de destino, modalidade ou sufixo do código (ativ_pos_exp, migr_pre_pos_fit).
+  function isExpressText(value, isOperation) {
+    const compact = normalizeHeader(value);
+    if (compact.includes("express")) return true;
+    if (!isOperation) return false;
+    return tokensOf(value).includes("exp") || /(?:ativ|migr|port)[a-z]*exp$/.test(compact);
+  }
+  function isFitText(value, isOperation) {
+    const tokens = tokensOf(value);
+    if (tokens.includes("fit")) return true;
+    const compact = normalizeHeader(value);
+    if (isOperation) return /(?:ativ|migr|port)[a-z]*fit$/.test(compact);
+    // Plano sem separadores (ex.: "TIMCONTROLEFIT", "timfit10gb").
+    return /(?:tim|controle|pos|black|plano)fit(?:$|mensal|anual|\d)/.test(compact) || /^fit\d*$/.test(compact);
+  }
+  function isExpressOrFitPlan(row) {
+    const op = operationFields(row);
+    const plan = targetPlanRaw(row);
+    return isExpressText(op, true) || isExpressText(plan, false) || isFitText(op, true) || isFitText(plan, false);
+  }
+
+  // Pré-pago: plano de destino pré-pago, ou ativação/portabilidade identificada como pré.
+  function isPrepaidPlanName(row) {
+    const plan = targetPlanRaw(row);
+    if (!plan) return false;
+    const compact = normalizeHeader(plan);
+    return tokensOf(plan).includes("pre") || /prepag|prepaid/.test(compact) || /^(?:tim)?pre(?:top|\d|$)/.test(compact);
+  }
+  // Migração de pré-pago para pós-pago/controle faturado (entra na auditoria).
+  function isPrepaidToPostpaidMigration(row) {
+    const kinds = operationKinds(row);
+    if (!kinds.migration) return false;
+    if (targetPlanRaw(row)) return !isPrepaidPlanName(row);
+    return /pre(?:pago)?(?:para)?(?:pos|cont|ctrl|controle|fat)/.test(operationText(row));
+  }
+  function isPrepaidPlanSale(row) {
+    const kinds = operationKinds(row);
+    const op = operationText(row);
+    const opTokens = tokensOf(operationFields(row));
+    if (kinds.migration) {
+      // O plano de destino define a migração; sem plano, só a direção pós→pré é pré-pago.
+      if (targetPlanRaw(row)) return isPrepaidPlanName(row);
+      return /pos(?:pago)?(?:para)?pre/.test(op);
+    }
+    if (isPrepaidPlanName(row)) return true;
+    return /prepag|prepaid|ativacaopre(?!s)|ativpre/.test(op) || opTokens.includes("pre");
+  }
+
+  // Determina se a linha é uma operação de plano (ativação, migração, troca/upgrade ou portabilidade).
+  function isPlanSaleOperation(row) {
+    return operationKinds(row).any;
+  }
+
+  // ------------------------------------------------------------
+  // Produtos: aparelho, acessório TIM e acessório de terceiro.
+  // ------------------------------------------------------------
+  // Consulta o catálogo oficial de acessórios TIM.
+  function timAccessory(row) {
+    let catalog = typeof globalThis !== "undefined" ? globalThis.TelecelAuditProducts : null;
+    if (!catalog && typeof require === "function") {
+      try { catalog = require("./audit-products.js"); } catch (_) {}
+    }
+    return catalog && typeof catalog.findAccessory === "function" ? catalog.findAccessory(row) : null;
+  }
+  function isTimAccessorySale(row) {
+    if (row?.itemCategory === "acessorio_tim") return true;
+    return Boolean(timAccessory(row));
+  }
+  function isDeviceSale(row) {
+    if (row?.itemCategory === "aparelho") return true;
+    const stock = stockOf(row);
+    return stock.includes("aparelho") || productTypeOf(row) === "ap" || row?.serialType === "imei";
+  }
+  // Identifica vendas de aparelhos e acessórios TIM (o produto prevalece sobre o plano).
+  function isDeviceOrAccessorySale(row) {
+    if (row?.productSale === true) return true;
+    return isDeviceSale(row) || isTimAccessorySale(row);
+  }
+  // Há identificação do produto (código ou descrição) para consultar o catálogo?
+  function hasProductIdentification(row) {
+    const productCode = String(row?.productCode || rawField(row, ["Cod Produto", "Código Produto", "Codigo Produto", "Código Item", "Código Material", "SKU"]) || "").replace(/\D/g, "");
+    const description = String(row?.productDescription || rawField(row, ["Descrição Comercial", "Descrição SAP", "Descrição do Produto", "Produto", "Nome Produto", "Aparelho"]) || "").trim();
+    return Boolean(productCode || description);
+  }
+  // Acessório de terceiro: marcado como acessório, identificado, mas fora do catálogo TIM.
+  // Um serial de acessório sozinho (sem código/descrição) não prova que é de terceiro.
+  function isThirdPartyAccessorySale(row) {
+    if (row?.itemCategory === "acessorio_terceiro") return true;
+    if (isTimAccessorySale(row)) return false;
+    const stock = stockOf(row);
+    const marked = stock.includes("acessorio") || productTypeOf(row) === "ac";
+    if (marked) return true;
+    return Boolean(row?.accessorySerialKey || row?.accessorySerial) && hasProductIdentification(row) && !isDeviceSale(row);
+  }
+  // Fibra/Ultrafibra em grupo de estoque, plano, modalidade ou descrição.
+  function isFiberSale(row) {
+    const label = normalizeHeader([operationFields(row), targetPlanRaw(row), rawField(row, STOCK_HEADERS),
+      rawField(row, ["Descrição do Produto", "Descrição Comercial", "Produto", "Descrição"])].join(" "));
+    return label.includes("fibra") || label.includes("ultrafibra");
+  }
+  // Categoria do item (Datasys ou Thalles), usada na comparação de serial/IMEI.
+  function itemCategory(row) {
+    if (row?.itemCategory) return row.itemCategory;
+    const stock = stockOf(row);
+    const type = productTypeOf(row);
+    if (stock.includes("aparelho") || type === "ap" || row?.serialType === "imei") return "aparelho";
+    if (isTimAccessorySale(row)) return "acessorio_tim";
+    if (stock.includes("acessorio") || type === "ac") return "acessorio_terceiro";
+    if (stock.includes("chip") || type === "ch") return "chip";
+    if (stock.includes("servico") || type === "sv") return "servico";
+    if (stock.includes("seguro") || stock.includes("garantia") || type === "se") return "seguro/garantia";
+    if (isFiberSale(row)) return "fibra";
+    return "outros";
+  }
+  const isAccessoryCategory = category => category === "acessorio_tim";
 
   // Classifica o identificador como IMEI, ICCID, serial de acessório ou não identificado.
   function classifySerialIdentifier(value, itemType = "") {
-    const digits = String(value ?? "").replace(/\D/g, "");
+    const text = String(value ?? "").trim();
+    const digits = text.replace(/\D/g, "");
+    if (!text) return "unidentified";
+    // ICCID: somente dígitos iniciados por 8955 (separadores visuais são ignorados).
+    if (/^8955\d+$/.test(text.replace(/[\s.\-]/g, ""))) return "iccid";
+    const type = normalizeHeader(itemType);
+    if (/acessorio|accessory|acessory/.test(type)) return "accessory_serial";
     if (!digits) return "unidentified";
-    if (digits.startsWith("8955")) return "iccid";
-    if (/acessorio|acessório|acessory/.test(normalizeHeader(itemType))) return "accessory_serial";
-    if (normalizeHeader(itemType) === "aparelho" && digits.length >= 14 && digits.length <= 16) return "imei";
+    if (type === "aparelho" && digits.length >= 14 && digits.length <= 16) return "imei";
     return "unidentified";
+  }
+
+  // ------------------------------------------------------------
+  // Exclusões de escopo.
+  // ------------------------------------------------------------
+  // Reconhece operações de troca ou substituição de chip/SIM.
+  function isChipSwapOperation(row) {
+    const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
+    return operations.some(operation =>
+      operation.includes("trocadechip") ||
+      operation.includes("trocachip") ||
+      operation.includes("trcchip") ||
+      /troca(?:de)?sim(?!ples)/.test(operation) ||
+      operation.includes("substituicaodechip") ||
+      operation.includes("reposicaodechip"));
+  }
+
+  // Reconhece operações de troca ou transferência de titularidade (distintas da troca de chip).
+  function isOwnershipTransferOperation(row) {
+    const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
+    return operations.some(operation =>
+      operation === "trocatit" ||
+      operation.includes("trocatitularidade") ||
+      operation.includes("trocadetitularidade") ||
+      operation.includes("trctit") ||
+      operation.includes("transferenciadetitularidade") ||
+      operation.includes("transferenciatitularidade") ||
+      operation.includes("alteracaodetitularidade") ||
+      operation.includes("mudancadetitularidade"));
+  }
+
+  // eSIM e troca de tecnologia eSIM (detecção por token para evitar "controle simples").
+  function isEsimOperation(row) {
+    const text = String(operationFields(row)).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    return /(^|[^a-z0-9])e-?sim([^a-z0-9]|$)/.test(text) || normalizeHeader(text).includes("tecnologiaesim");
+  }
+
+  // Operação de plano Dependente, Express ou Fit, fora do escopo quando não há produto.
+  // - Dependente: qualquer ativação, migração, troca/alteração ou portabilidade.
+  // - Express/Fit: ativação ou migração somente de plano.
+  function isPlanOnlyOperation(row) {
+    if (isDeviceOrAccessorySale(row)) return false;
+    const kinds = operationKinds(row);
+    if (isDependentText(operationFields(row))) return true;
+    if (isDependentText(targetPlanRaw(row)) && (kinds.any || !operationFields(row))) return true;
+    return (kinds.activation || kinds.migration) && isExpressOrFitPlan(row);
+  }
+
+  // Motivo de exclusão de escopo de uma linha isolada ("" quando a linha está no escopo).
+  function scopeExclusionReason(row) {
+    if (isChipSwapOperation(row)) return "troca_chip";
+    if (isOwnershipTransferOperation(row)) return "troca_titularidade";
+    if (isThirdPartyAccessorySale(row)) return "acessorio_terceiro";
+    if (isDeviceOrAccessorySale(row)) return "";
+    if (isEsimOperation(row)) return "esim";
+    if (isPlanOnlyOperation(row)) return isDependentPlan(row) ? "plano_dependente" : "plano_express_fit";
+    if (isPrepaidPlanSale(row)) return "pre_pago";
+    return "";
+  }
+
+  // Centraliza as operações que não pertencem ao escopo da auditoria (troca de chip,
+  // titularidade e plano Dependente/Express/Fit sem produto).
+  function isNonAuditableOperation(row) {
+    return isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isPlanOnlyOperation(row);
+  }
+
+  const SCOPE_REASON_LABELS = {
+    troca_chip: "Troca de chip",
+    troca_titularidade: "Troca/transferência de titularidade",
+    esim: "eSIM / troca de tecnologia eSIM",
+    plano_dependente: "Plano dependente",
+    plano_express_fit: "Plano Express ou Fit (ativação/migração somente de plano)",
+    pre_pago: "Pré-pago puro",
+    acessorio_terceiro: "Acessório de terceiro",
+    associado_a_produto: "Plano associado a aparelho/acessório TIM (somente o produto é contado)"
+  };
+
+  // Remove operações fora do escopo antes do cruzamento, preservando outras linhas do mesmo protocolo.
+  // Datasys: cada linha fora do escopo é removida; linhas não-produto de um protocolo com produto
+  //          também saem (prioridade do produto), exceto Fibra.
+  // Thalles: troca de chip, titularidade, eSIM e terceiros saem sempre. Linhas de plano no
+  //          protocolo de um produto permanecem apenas como evidência do produto (status/documentos).
+  function filterNonAuditableOperations(datasysRows, thallesRows) {
+    const datasys = Array.isArray(datasysRows) ? datasysRows : [];
+    const thalles = Array.isArray(thallesRows) ? thallesRows : [];
+    const transactionOf = row => String(row?.transactionKey || row?.transactionId || row?.protocol || "").replace(/\D/g, "") ||
+      String(row?.transactionKey || row?.transactionId || row?.protocol || "").trim();
+    const reasons = new Map();
+    const reasonOf = row => {
+      if (!reasons.has(row)) reasons.set(row, scopeExclusionReason(row));
+      return reasons.get(row);
+    };
+    const productTransactions = new Set();
+    [...datasys, ...thalles].forEach(row => {
+      const key = transactionOf(row);
+      if (key && !reasonOf(row) && isDeviceOrAccessorySale(row)) productTransactions.add(key);
+    });
+    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro"]);
+    const ignoredDatasys = [];
+    const ignoredThalles = [];
+    const keptDatasys = [];
+    const keptThalles = [];
+    const ignoredReasons = {};
+    const ignore = (list, row, reason) => {
+      list.push(row);
+      ignoredReasons[reason] = (ignoredReasons[reason] || 0) + 1;
+      try { row.scopeExclusion = reason; } catch (_) {}
+    };
+    datasys.forEach(row => {
+      const reason = reasonOf(row);
+      if (reason) return ignore(ignoredDatasys, row, reason);
+      const key = transactionOf(row);
+      if (key && productTransactions.has(key) && !isDeviceOrAccessorySale(row) && !isFiberSale(row)) {
+        return ignore(ignoredDatasys, row, "associado_a_produto");
+      }
+      keptDatasys.push(row);
+    });
+    thalles.forEach(row => {
+      const reason = reasonOf(row);
+      const key = transactionOf(row);
+      if (reason && (alwaysExcluded.has(reason) || !(key && productTransactions.has(key)))) {
+        return ignore(ignoredThalles, row, reason);
+      }
+      if (key && productTransactions.has(key) && !isDeviceOrAccessorySale(row)) {
+        try { row.productEvidenceOnly = true; } catch (_) {}
+      }
+      keptThalles.push(row);
+    });
+    const allIgnored = [...ignoredDatasys, ...ignoredThalles];
+    return {
+      datasys: keptDatasys,
+      thalles: keptThalles,
+      ignoredDatasys,
+      ignoredThalles,
+      ignoredReasons,
+      ignoredChipSwaps: allIgnored.filter(row => reasons.get(row) === "troca_chip").length,
+      ignoredOwnershipTransfers: allIgnored.filter(row => reasons.get(row) === "troca_titularidade").length,
+      ignoredPlanOperations: allIgnored.filter(row => ["plano_dependente", "plano_express_fit"].includes(reasons.get(row)) ||
+        row.scopeExclusion === "associado_a_produto").length,
+      ignoredCount: allIgnored.length
+    };
+  }
+
+  // Nome antigo mantido por compatibilidade; hoje aplica o filtro completo de operações não auditáveis.
+  function filterChipSwapRows(datasysRows, thallesRows) {
+    return filterNonAuditableOperations(datasysRows, thallesRows);
+  }
+  // Alias antigo mantido para não quebrar integrações existentes.
+  function filterStandaloneChipSwaps(datasysRows, thallesRows) {
+    return filterNonAuditableOperations(datasysRows, thallesRows);
+  }
+
+  // Impede que operações fora do escopo apareçam nos resultados restaurados.
+  function filterNonAuditableAuditResults(rows) {
+    return (Array.isArray(rows) ? rows : []).filter(row => row?.productSale === true
+      ? !(isChipSwapOperation(row) || isOwnershipTransferOperation(row))
+      : !isNonAuditableOperation(row));
+  }
+  // Alias antigo de compatibilidade para o filtro de resultados não auditáveis.
+  function filterChipSwapAuditResults(rows) {
+    return filterNonAuditableAuditResults(rows);
+  }
+
+  // ------------------------------------------------------------
+  // CBCF e documentação.
+  // ------------------------------------------------------------
+  // Regra de exigência de fidelização CBCF:
+  // - acessório TIM: validação CBCF própria;
+  // - aparelho: não herda fidelidade do plano associado;
+  // - fora do escopo, pré-pago, Express/Fit: não consulta;
+  // - Fibra: sem regra CBCF confirmada (pendente de homologação com a gerência) -> não exige;
+  // - ativação, migração, troca/upgrade e portabilidade de plano comum: exige.
+  function requiresCbcfForSale(row) {
+    if (isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isThirdPartyAccessorySale(row)) return false;
+    if (isTimAccessorySale(row)) return true;
+    if (isDeviceSale(row)) return false;
+    if (isEsimOperation(row) || isPlanOnlyOperation(row) || isPrepaidPlanSale(row)) return false;
+    if (isFiberSale(row)) return false;
+    if (!isPlanSaleOperation(row)) return false;
+    return !isExpressOrFitPlan(row);
+  }
+
+  // Exigência CBCF de um grupo (protocolo): havendo produto, só os produtos decidem.
+  function groupRequiresCbcf(rows) {
+    const list = (Array.isArray(rows) ? rows : []).filter(row => !row?.productEvidenceOnly);
+    const products = list.filter(isDeviceOrAccessorySale);
+    return (products.length ? products : list).some(requiresCbcfForSale);
+  }
+
+  // Determina qual comprovante do Thalles é exigido para a venda.
+  function requiredThallesDocumentType(row) {
+    if (scopeExclusionReason(row)) return "";
+    const stock = normalizeHeader(rawField(row, [...STOCK_HEADERS, "Grupo"]));
+    if (stock.includes("fibra") || isFiberSale(row)) return "Fibra";
+    if (isDeviceSale(row)) return "Aparelho";
+    if (isTimAccessorySale(row)) return "Acessório TIM";
+    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row)) return "Plano faturado";
+    return "";
+  }
+
+  // Compara as fontes e verifica a documentação exigida para cada venda.
+  // O contrato é comparado pelo número completo (somente dígitos, zeros preservados).
+  function evaluateThallesDocumentation(datasysRows, thallesRows) {
+    const dsRows = Array.isArray(datasysRows) ? datasysRows : [];
+    // Aceita as linhas Thalles ou um Set de contratos já calculado (evita custo quadrático).
+    const thRows = Array.isArray(thallesRows) ? thallesRows : [];
+    const types = [...new Set(dsRows.map(requiredThallesDocumentType).filter(Boolean))];
+    const contractNumbers = rows => [...new Set(rows
+      .map(row => String(row?.contract || "").replace(/[^0-9]/g, ""))
+      .filter(Boolean))];
+    const datasysContracts = contractNumbers(dsRows);
+    const thallesContracts = thallesRows instanceof Set ? thallesRows : new Set(contractNumbers(thRows));
+    const contract = types.length > 0 && datasysContracts.length === 1 ? datasysContracts[0] : "";
+    const found = Boolean(contract && thallesContracts.has(contract));
+    const missing = types.length > 0 && Boolean(contract) && !found;
+    return {
+      required: types.length > 0,
+      types,
+      contract,
+      found,
+      missing,
+      ambiguous: types.length > 0 && datasysContracts.length > 1,
+      datasysContracts: types.length > 0 ? datasysContracts : [],
+      contractMissingInDatasys: types.length > 0 && datasysContracts.length === 0
+    };
   }
 
   // Localiza as colunas que podem conter CPF ou CNPJ do cliente.
   function customerDocumentColumns(headers) {
     return headers.filter(header => {
       const key = normalizeHeader(header);
-      if (/vendedor|consultor|operador|usuario/.test(key)) return false;
+      if (/vendedor|consultor|operador|usuario|atendente|promotor|gerente|responsavel|funcionario|colaborador/.test(key)) return false;
       return ["cpf", "cnpj", "cpfcnpj", "cpfcliente", "cnpjcliente", "documento", "documentodocliente", "numerodocumento"].includes(key)
         || key.startsWith("cpfcliente") || key.startsWith("cnpjcliente") || key.startsWith("documentodocliente");
     });
@@ -175,44 +625,56 @@
     return { key: documents.length === 1 ? documents[0] : "", ambiguous: documents.length > 1 };
   }
 
-  // Converte datas para um formato único, sem considerar o horário.
+  // Converte datas para AAAA-MM-DD, sem horário. Aceita data nativa (Date ou número serial do
+  // Excel), DD/MM/AAAA, DD-MM-AAAA, DD.MM.AAAA, DD/MM/AA, AAAA-MM-DD, DDMMAAAA e AAAAMMDD.
+  // Datas impossíveis ou não reconhecidas retornam "" (nunca se inventa uma data).
   function parseDateOnly(value) {
-    if (value instanceof Date && !Number.isNaN(value.getTime())) {
-      return [value.getFullYear(), String(value.getMonth() + 1).padStart(2, "0"), String(value.getDate()).padStart(2, "0")].join("-");
+    const build = (year, month, day) => {
+      if (!(year >= 1900 && year <= 2100)) return "";
+      const parsed = new Date(Date.UTC(year, month - 1, day));
+      return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+        ? [String(year), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-") : "";
+    };
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? "" : build(value.getFullYear(), value.getMonth() + 1, value.getDate());
     }
+    const excelSerial = number => {
+      if (!(number > 20000 && number < 80000)) return "";
+      const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(number) * 86400000);
+      return build(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+    };
+    if (typeof value === "number") return excelSerial(value);
     const text = String(value ?? "").trim();
     if (!text) return "";
+    if (/^\d{5}(?:\.\d+)?$/.test(text)) return excelSerial(Number(text));
     if (/^\d{8}$/.test(text)) {
       const firstYear = Number(text.slice(0, 4));
-      const day = firstYear >= 1900 && firstYear <= 2100 ? Number(text.slice(6, 8)) : Number(text.slice(0, 2));
-      const month = firstYear >= 1900 && firstYear <= 2100 ? Number(text.slice(4, 6)) : Number(text.slice(2, 4));
-      const year = firstYear >= 1900 && firstYear <= 2100 ? firstYear : Number(text.slice(4, 8));
-      const parsed = new Date(Date.UTC(year, month - 1, day));
-      return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
-        ? [String(year), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-") : "";
+      return firstYear >= 1900 && firstYear <= 2100
+        ? build(firstYear, Number(text.slice(4, 6)), Number(text.slice(6, 8)))
+        : build(Number(text.slice(4, 8)), Number(text.slice(2, 4)), Number(text.slice(0, 2)));
     }
-    let match = text.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})/);
+    let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/);
+    if (match) return build(Number(match[1]), Number(match[2]), Number(match[3]));
+    match = text.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/);
     if (match) {
-      const year = match[3].length === 2 ? Number("20" + match[3]) : Number(match[3]);
-      const day = Number(match[1]), month = Number(match[2]);
-      const parsed = new Date(Date.UTC(year, month - 1, day));
-      return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
-        ? [String(year), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-") : "";
+      const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+      return build(year, Number(match[2]), Number(match[1]));
     }
-    match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (match) return match[1] + "-" + match[2] + "-" + match[3];
     return "";
   }
 
   // Seleciona somente vendas que atendem a todos os requisitos para consulta CBCF.
+  // Vendas fora do escopo nunca são enviadas ao CBCF.
   function filterEligibleCbcfSales(rows) {
     const candidates = rows.filter(row => {
       const gsm = String(row.gsm ?? "").replace(/\D/g, "");
       return gsm.length >= 10 && gsm.length <= 13
         && !isNonAuditableOperation(row)
+        && row.scopeExclusion === undefined
         && row.transactionMatched === true
         && row.greenConfirmed === true
         && row.cbcfRequired === true
+        && row.duplicateConflict !== true
         && row.contractAmbiguous !== true
         && row.saleDateAmbiguous !== true
         && Boolean(parseDateOnly(row.saleDate));
@@ -228,249 +690,6 @@
       return perGsm.get(gsm) === 1;
     });
   }
-
-
-  // Reconhece operações de troca ou substituição de chip.
-  function isChipSwapOperation(row) {
-    const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
-    return operations.some(operation =>
-      operation.includes("trocadechip") ||
-      operation.includes("trocachip") ||
-      operation.includes("trcchip") ||
-      operation.includes("substituicaodechip") ||
-      operation.includes("reposicaodechip"));
-  }
-
-  // Reconhece operações de troca ou transferência de titularidade.
-  function isOwnershipTransferOperation(row) {
-    const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
-    return operations.some(operation =>
-      operation === "trocatit" ||
-      operation.includes("trocatitularidade") ||
-      operation.includes("trocadetitularidade") ||
-      operation.includes("trctit") ||
-      operation.includes("transferenciadetitularidade") ||
-      operation.includes("alteracaodetitularidade") ||
-      operation.includes("mudancadetitularidade"));
-  }
-
-  // Ativações e migrações somente de plano são auditáveis por padrão.
-  // São excluídas quando o plano/operação é Dependente, Express ou Fit.
-  // Se houver aparelho ou acessório TIM, prevalece a auditoria do produto.
-  function isPlanOnlyOperation(row) {
-    const operation = operationText(row);
-    const plan = targetPlanText(row);
-    const hasActivation = /ativacao|ativpos|ativcont|ativpre/.test(operation);
-    const hasMigration = /migracao|migr(?:tt)?pre/.test(operation);
-    const isPlanChange = /trcplano|trocadeplano|mudancadeplano|upgrade/.test(operation);
-    const isDependent = /dependente/.test(operation) || (isPlanChange && /dependente/.test(plan));
-    const isExcludedOffer = (hasActivation || hasMigration) && isExpressOrFitPlan(row);
-    return (isDependent || isExcludedOffer) && !isDeviceOrAccessorySale(row);
-  }
-
-  // Centraliza as operações que não pertencem ao escopo da auditoria.
-  function isNonAuditableOperation(row) {
-    return isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isPlanOnlyOperation(row);
-  }
-
-  // Consulta o catálogo oficial de acessórios TIM.
-  function timAccessory(row) {
-    let catalog = typeof globalThis !== "undefined" ? globalThis.TelecelAuditProducts : null;
-    if (!catalog && typeof require === "function") {
-      try { catalog = require("./audit-products.js"); } catch (_) {}
-    }
-    return catalog && typeof catalog.findAccessory === "function" ? catalog.findAccessory(row) : null;
-  }
-  // Confirma se a linha representa um acessório do catálogo TIM.
-  function isTimAccessorySale(row) {
-    return Boolean(timAccessory(row));
-  }
-
-  // Identifica acessórios de terceiros, sem classificá-los como acessórios TIM.
-  function isThirdPartyAccessorySale(row) {
-    const raw = row?.raw || {};
-    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
-    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
-    const hasAccessoryMarker = stock.includes("acessorio") || productType === "ac" ||
-      Boolean(row?.accessorySerialKey || row?.accessorySerial);
-    return hasAccessoryMarker && !isTimAccessorySale(row);
-  }
-
-  // Define se a linha representa plano, aparelho ou acessório elegível.
-  function isQualifyingPlanDeviceOrAccessory(row) {
-    const operation = normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
-    const raw = row?.raw || {};
-    const plan = normalizeHeader(row?.planKey || row?.plan || raw["Nome do Plano"] || raw["Plano Habilitação"] || raw["Plano Habilita"] || raw["Plano Antigo"] || "");
-    const hasPlan = Boolean(plan && !["0", "nao", "naoaplicavel", "naoinformado", "naoinformada", "-"].includes(plan));
-    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
-    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
-    const isDevice = stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey);
-    const isAccessory = isTimAccessorySale(row);
-    const isPlanMigration = hasPlan && /(migr|trocadeplano|mudancadeplano|trcplano|upgrade)/.test(operation);
-    return isPlanMigration || isDevice || isAccessory;
-  }
-
-  // Remove chip swaps and ownership transfers before protocol matching.
-  // Other eligible operations that share the same protocol remain auditable.
-  // Remove operações fora do escopo antes do cruzamento, preservando outras linhas do mesmo protocolo.
-  function filterNonAuditableOperations(datasysRows, thallesRows) {
-    const datasys = Array.isArray(datasysRows) ? datasysRows : [];
-    const thalles = Array.isArray(thallesRows) ? thallesRows : [];
-    const transactionOf = row => String(row?.transactionKey || row?.transactionId || row?.protocol || row?.orderId || "").trim();
-    const productTransactions = rows => new Set(rows
-      .filter(isDeviceOrAccessorySale)
-      .map(transactionOf)
-      .filter(Boolean));
-    const productTransactionsAcrossSources = new Set([
-      ...productTransactions(datasys),
-      ...productTransactions(thalles)
-    ]);
-    const isPlanSupersededByProduct = row => {
-      const key = transactionOf(row);
-      return Boolean(key && productTransactionsAcrossSources.has(key) && isPlanSaleOperation(row) && !isDeviceOrAccessorySale(row));
-    };
-    const shouldIgnoreDatasys = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row);
-    const shouldIgnoreThalles = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row);
-    const ignoredDatasys = datasys.filter(shouldIgnoreDatasys);
-    const ignoredThalles = thalles.filter(shouldIgnoreThalles);
-    const ignoredChipSwaps = [...ignoredDatasys, ...ignoredThalles].filter(isChipSwapOperation).length;
-    const ignoredOwnershipTransfers = [...ignoredDatasys, ...ignoredThalles].filter(isOwnershipTransferOperation).length;
-    const ignoredPlanRows = [...ignoredDatasys, ...ignoredThalles].filter(row =>
-      isPlanOnlyOperation(row) || isPlanSupersededByProduct(row));
-    return {
-      datasys: datasys.filter(row => !shouldIgnoreDatasys(row)),
-      thalles: thalles.filter(row => !shouldIgnoreThalles(row)),
-      ignoredDatasys,
-      ignoredThalles,
-      ignoredChipSwaps,
-      ignoredOwnershipTransfers,
-      ignoredPlanOperations: ignoredPlanRows.length,
-      ignoredCount: ignoredDatasys.length + ignoredThalles.length
-    };
-  }
-
-  // Backward-compatible aliases for integrations using earlier helper names.
-  // Nome antigo mantido por compatibilidade; hoje aplica o filtro completo de operações não auditáveis.
-  function filterChipSwapRows(datasysRows, thallesRows) {
-    return filterNonAuditableOperations(datasysRows, thallesRows);
-  }
-  // Alias antigo mantido para não quebrar integrações existentes.
-  function filterStandaloneChipSwaps(datasysRows, thallesRows) {
-    return filterNonAuditableOperations(datasysRows, thallesRows);
-  }
-
-  // Impede que operações fora do escopo apareçam nos resultados restaurados.
-  function filterNonAuditableAuditResults(rows) {
-    return (Array.isArray(rows) ? rows : []).filter(row => !isNonAuditableOperation(row));
-  }
-  // Alias antigo de compatibilidade para o filtro de resultados não auditáveis.
-  function filterChipSwapAuditResults(rows) {
-    return filterNonAuditableAuditResults(rows);
-  }
-
-  // Obtém o texto normalizado que identifica a operação da venda.
-  function operationText(row) {
-    return normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
-  }
-
-  // Reconhece portabilidade em qualquer campo da operação.
-  function isPortabilityOperation(row) {
-    return [row?.operation, row?.modality, row?.orderType]
-      .some(value => normalizeHeader(value).includes("portabilidade"));
-  }
-
-  // Extrai e normaliza o plano de destino da operação.
-  function targetPlanText(row) {
-    const raw = row?.raw || {};
-    return normalizeHeader(row?.planKey || row?.plan || raw["Plano Habilitação"] ||
-      raw["Nome do Plano"] || raw["Plano Habilita"] || "");
-  }
-
-  // Identifica ativações ou vendas de plano pré-pago.
-  function isPrepaidPlanSale(row) {
-    const operation = operationText(row);
-    const plan = targetPlanText(row);
-    const prepaidActivation = /ativacaopre|ativpre|prepaid|prepag/.test(operation);
-    const prepaidTargetPlan = plan === "pre" || plan.includes("timpre") ||
-      plan.includes("prepag") || plan.includes("prepaid");
-    return prepaidActivation || prepaidTargetPlan;
-  }
-
-  // Reconhece ofertas Express e Fit, tratadas por regra própria.
-  function isExpressOrFitPlan(row) {
-    const operation = operationText(row);
-    const plan = targetPlanText(row);
-    return plan.includes("express") || plan.includes("fit") ||
-      /(?:exp|fit)$/.test(operation);
-  }
-
-  // Determina se o código da operação corresponde a uma venda ou alteração de plano.
-  function isPlanSaleOperation(row) {
-    const operation = operationText(row);
-    return /(ativposfat|ativcontfat|ativposexp|ativcontexp|migr(?:tt)?pre(?:pos|cont)(?:fat|exp)|migracao|trcplano|trocadeplano|mudancadeplano|upgrade|portabilidade|ativacaocontrole|ativacaopos|ativacaodeplano)/.test(operation);
-  }
-
-  // Identifica vendas de aparelhos e acessórios TIM.
-  function isDeviceOrAccessorySale(row) {
-    const raw = row?.raw || {};
-    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || "");
-    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
-    return stock.includes("aparelho") || productType === "ap" ||
-      row?.serialType === "imei" || Boolean(row?.imeiKey) ||
-      isTimAccessorySale(row);
-  }
-
-  // Esta consulta automatizada valida fidelidade de plano, não fidelidade de aparelho isolado.
-  function requiresCbcfForSale(row) {
-    // O produto tem prioridade sobre o código de plano associado à mesma operação.
-    // Acessório TIM mantém a validação própria; aparelho não herda fidelidade de plano.
-    if (isTimAccessorySale(row)) return true;
-    if (isDeviceOrAccessorySale(row)) return false;
-    if (isPrepaidPlanSale(row) || isPlanOnlyOperation(row)) return false;
-    if (!isPlanSaleOperation(row)) return false;
-    return !isExpressOrFitPlan(row);
-  }
-
-  // Determina qual comprovante do Thalles é exigido para a venda.
-  function requiredThallesDocumentType(row) {
-    if (isPlanOnlyOperation(row)) return "";
-    const raw = row?.raw || {};
-    const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || raw["Grupo"] || "");
-    const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
-    const label = normalizeHeader([row?.operation, row?.modality, row?.orderType, row?.plan,
-      raw["Plano"] || raw["Nome do Plano"] || raw["Plano Habilitação"] ||
-      raw["Descrição do Produto"] || raw["Descrição Comercial"] || raw["Produto"] || raw["Descrição"] || ""].join(" "));
-    if (stock.includes("fibra") || label.includes("fibra") || label.includes("ultrafibra")) return "Fibra";
-    if (stock.includes("aparelho") || productType === "ap" || row?.serialType === "imei" || Boolean(row?.imeiKey)) return "Aparelho";
-    if (isTimAccessorySale(row)) return "Acessório TIM";
-    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row)) return "Plano faturado";
-    return "";
-  }
-
-  // Compara as fontes e verifica a documentação exigida para cada venda.
-  function evaluateThallesDocumentation(datasysRows, thallesRows) {
-    const dsRows = Array.isArray(datasysRows) ? datasysRows : [];
-    const thRows = Array.isArray(thallesRows) ? thallesRows : [];
-    const types = [...new Set(dsRows.map(requiredThallesDocumentType).filter(Boolean))];
-    const contractNumbers = rows => [...new Set(rows
-      .map(row => String(row?.contract || "").replace(/[^0-9]/g, ""))
-      .filter(Boolean))];
-    const datasysContracts = contractNumbers(dsRows);
-    const thallesContracts = new Set(contractNumbers(thRows));
-    const contract = types.length > 0 && datasysContracts.length === 1 ? datasysContracts[0] : "";
-    const found = Boolean(contract && thallesContracts.has(contract));
-    const missing = types.length > 0 && Boolean(contract) && !found;
-    return {
-      required: types.length > 0,
-      types,
-      contract,
-      found,
-      missing,
-      ambiguous: types.length > 0 && datasysContracts.length > 1,
-      contractMissingInDatasys: types.length > 0 && datasysContracts.length === 0
-    };
-  }
-
 
   // Reconhece o status que indica que a fidelidade não foi criada.
   function isFidelityNotCreatedStatus(status) {
@@ -615,5 +834,15 @@
     return !/^[A-Z]{2}[0-9]{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isPortabilityOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return {
+    buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult,
+    evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults,
+    filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
+    isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
+    isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, isExpressOrFitPlan, isDependentPlan,
+    isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
+    isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
+    itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS,
+    normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader
+  };
 });

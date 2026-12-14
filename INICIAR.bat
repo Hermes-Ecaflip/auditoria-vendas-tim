@@ -27,7 +27,8 @@ curl --silent --fail http://127.0.0.1:8765/health >nul 2>nul
 if errorlevel 1 start "Telecel Both Agent" /d "%CD%\both-local" /b cmd /c "set BOTH_PROFILE_DIR=%BOTH_PROFILE_DIR%&& ""%CD%\both-local\.venv\Scripts\python.exe"" -m uvicorn agent:app --host 127.0.0.1 --port 8765"
 
 curl --silent --fail http://127.0.0.1:8000/ >nul 2>nul
-if errorlevel 1 start "Telecel Auditoria Web" /b "%CD%\both-local\.venv\Scripts\pythonw.exe" -m http.server 8000 --directory "%CD%"
+@REM Interface somente em 127.0.0.1 e somente com os arquivos da tela (nunca a pasta inteira na rede).
+if errorlevel 1 start "Telecel Auditoria Web" /b "%CD%\both-local\.venv\Scripts\pythonw.exe" "%CD%\desktop\static_server.py" "%CD%"
 
 timeout /t 2 /nobreak >nul
 start "" http://127.0.0.1:8000/index.html

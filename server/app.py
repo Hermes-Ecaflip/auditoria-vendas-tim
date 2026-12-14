@@ -13,12 +13,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+import re
+import threading
+from collections import defaultdict, deque
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Table, Column, create_engine, select
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Table, Column, create_engine, select, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -27,6 +31,18 @@ JWT_SECRET = os.environ.get("BOTH_JWT_SECRET", "")
 FILE_ROOT = Path(os.environ.get("BOTH_FILE_ROOT", "./data/audits")).resolve()
 TOKEN_TTL_SECONDS = 8 * 60 * 60
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_RESULTS = 200_000
+MIN_PASSWORD_LENGTH = 12
+AUDIT_STATUSES = {"created", "running", "paused", "review", "complete", "failed"}
+UUID_PATTERN = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+# Tipo de mídia definido pelo servidor a partir da extensão (nunca pelo cliente).
+UPLOAD_MEDIA_TYPES = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
+    ".csv": "text/csv",
+}
+LOGIN_WINDOW_SECONDS = 15 * 60
+LOGIN_MAX_FAILURES = 5
 
 if not JWT_SECRET:
     if not DATABASE_URL.startswith("sqlite"):
@@ -35,17 +51,101 @@ if not JWT_SECRET:
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
-app = FastAPI(title="Both Central API", version="0.1.0")
+app = FastAPI(title="Both Central API", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in os.environ.get(
-        "BOTH_CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500,https://hermes-ecaflip.github.io"
+        "BOTH_CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500"
     ).split(",") if origin.strip()],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "PATCH"],
     allow_headers=["Authorization", "Content-Type"],
 )
 bearer = HTTPBearer(auto_error=False)
+
+
+@app.middleware("http")
+# Cabeçalhos de segurança em todas as respostas (sem cache de dados de auditoria).
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+# Limite de tentativas de login por e-mail e por endereço (proteção contra força bruta).
+_login_failures: dict[str, deque] = defaultdict(deque)
+_login_lock = threading.Lock()
+
+
+def _login_keys(request: Request, email: str) -> list[str]:
+    client = request.client.host if request.client else "unknown"
+    return ["email:" + email, "ip:" + client]
+
+
+def _login_blocked(keys: list[str]) -> bool:
+    now = time.monotonic()
+    with _login_lock:
+        for key in keys:
+            attempts = _login_failures[key]
+            while attempts and now - attempts[0] > LOGIN_WINDOW_SECONDS:
+                attempts.popleft()
+            if len(attempts) >= LOGIN_MAX_FAILURES * (4 if key.startswith("ip:") else 1):
+                return True
+    return False
+
+
+def _register_login_failure(keys: list[str]) -> None:
+    with _login_lock:
+        for key in keys:
+            _login_failures[key].append(time.monotonic())
+
+
+def _clear_login_failures(email: str) -> None:
+    with _login_lock:
+        _login_failures.pop("email:" + email, None)
+
+
+def _valid_audit_id(audit_id: str) -> str:
+    if not UUID_PATTERN.fullmatch(audit_id or ""):
+        raise HTTPException(422, "Identificador de auditoria inválido")
+    return audit_id.lower()
+
+
+def _validate_results(results: list[dict[str, Any]]) -> None:
+    if len(results) > MAX_RESULTS:
+        raise HTTPException(413, "Quantidade de resultados acima do limite")
+    seen: set[str] = set()
+    for item in results:
+        result_id = str(item.get("id", "")) if isinstance(item, dict) else ""
+        if not result_id or len(result_id) > 80:
+            raise HTTPException(422, "Cada resultado precisa de um id")
+        if result_id in seen:
+            raise HTTPException(422, "Resultado duplicado no envio: " + result_id)
+        seen.add(result_id)
+
+
+def _guard_complete_results(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
+    """Não permite substituir um conjunto de resultados por outro que perde vendas já registradas."""
+    existing_ids = {str(item.get("id")) for item in existing or [] if isinstance(item, dict)}
+    incoming_ids = {str(item.get("id")) for item in incoming if isinstance(item, dict)}
+    if existing_ids - incoming_ids:
+        raise HTTPException(409, "Envio com resultados incompletos: use a sincronização incremental (PATCH) ou reenvie o conjunto completo")
+
+
+def _merge_results(existing: list[dict[str, Any]], changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mescla por id: atualiza as vendas enviadas e preserva as demais, sem duplicar."""
+    merged = {str(item.get("id")): item for item in existing or [] if isinstance(item, dict)}
+    order = list(merged)
+    for item in changes:
+        key = str(item.get("id"))
+        if key not in merged:
+            order.append(key)
+        merged[key] = item
+    return [merged[key] for key in order]
 
 # Base declarativa usada pelo SQLAlchemy para mapear as tabelas.
 class Base(DeclarativeBase):
@@ -188,8 +288,11 @@ def _admin(user: User = Depends(_authenticated)) -> User:
 
 # Confere a existência da auditoria e a permissão do usuário.
 def _accessible_audit(db: Session, user: User, audit_id: str) -> Audit:
-    audit = db.get(Audit, audit_id)
-    if not audit or (user.role != "admin" and audit.shop_id not in {shop.id for shop in user.shops}):
+    if not UUID_PATTERN.fullmatch(audit_id or ""):
+        raise HTTPException(404, "Auditoria não encontrada")
+    audit = db.get(Audit, audit_id.lower())
+    allowed_shops = {shop.id for shop in user.shops if shop.active}
+    if not audit or (user.role != "admin" and audit.shop_id not in allowed_shops):
         raise HTTPException(404, "Auditoria não encontrada")
     return audit
 
@@ -210,7 +313,16 @@ class UserInput(BaseModel):
     shop_ids: list[str] = []
 
 
-class AuditInput(BaseModel):
+class _AuditStatusModel(BaseModel):
+    @field_validator("status", check_fields=False)
+    @classmethod
+    def _status_allowed(cls, value: str) -> str:
+        if value not in AUDIT_STATUSES:
+            raise ValueError("status inválido")
+        return value
+
+
+class AuditInput(_AuditStatusModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     shop_id: str
     status: str = "running"
@@ -221,7 +333,7 @@ class AuditInput(BaseModel):
     revision: int | None = Field(default=None, ge=1)
 
 
-class AuditUpdate(BaseModel):
+class AuditUpdate(_AuditStatusModel):
     status: str
     total_sales: int = Field(ge=0)
     duration_seconds: int = Field(default=0, ge=0)
@@ -229,7 +341,17 @@ class AuditUpdate(BaseModel):
     results: list[dict[str, Any]] = []
     revision: int | None = Field(default=None, ge=1)
 
-class AuditCheckpoint(BaseModel):
+
+class AuditResultsPatch(_AuditStatusModel):
+    """Sincronização incremental: somente as vendas alteradas desde o último envio."""
+    revision: int = Field(ge=1)
+    status: str
+    total_sales: int = Field(ge=0)
+    duration_seconds: int = Field(default=0, ge=0)
+    summary: dict[str, Any] = {}
+    results: list[dict[str, Any]] = []
+
+class AuditCheckpoint(_AuditStatusModel):
     revision: int = Field(ge=1)
     status: str
     total_sales: int = Field(ge=0)
@@ -245,6 +367,8 @@ def initialize():
     if DATABASE_URL.startswith("sqlite"):
         Base.metadata.create_all(engine)
     email, password = os.environ.get("BOTH_BOOTSTRAP_ADMIN_EMAIL"), os.environ.get("BOTH_BOOTSTRAP_ADMIN_PASSWORD")
+    if email and password and len(password) < MIN_PASSWORD_LENGTH:
+        raise RuntimeError(f"BOTH_BOOTSTRAP_ADMIN_PASSWORD deve ter ao menos {MIN_PASSWORD_LENGTH} caracteres.")
     if email and password:
         with SessionLocal() as db:
             if not db.scalar(select(User).where(User.email == email.lower())):
@@ -260,10 +384,16 @@ def health():
 
 @app.post("/api/auth/login")
 # Valida as credenciais e inicia uma sessão.
-def login(payload: LoginInput, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
+def login(payload: LoginInput, request: Request, db: Session = Depends(get_db)):
+    email = payload.email.strip().lower()
+    keys = _login_keys(request, email)
+    if _login_blocked(keys):
+        raise HTTPException(429, "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.")
+    user = db.scalar(select(User).where(User.email == email))
     if not user or not user.active or not _verify_password(payload.password, user.password_hash):
+        _register_login_failure(keys)
         raise HTTPException(401, "E-mail ou senha inválidos")
+    _clear_login_failures(email)
     return {"access_token": _token(user), "token_type": "bearer", "expires_in": TOKEN_TTL_SECONDS,
             "user": {"id": user.id, "email": user.email, "role": user.role, "shop_ids": [shop.id for shop in user.shops]}}
 
@@ -316,6 +446,8 @@ def create_user(payload: UserInput, _: User = Depends(_admin), db: Session = Dep
 @app.post("/api/audits")
 # Cria uma auditoria central para o usuário e loja atuais.
 def create_audit(payload: AuditInput, user: User = Depends(_authenticated), db: Session = Depends(get_db)):
+    payload.id = _valid_audit_id(payload.id)
+    _validate_results(payload.results)
     if user.role != "admin" and payload.shop_id not in {shop.id for shop in user.shops}:
         raise HTTPException(403, "Sem acesso à loja selecionada")
     shop = db.get(Shop, payload.shop_id)
@@ -339,6 +471,7 @@ def create_audit(payload: AuditInput, user: User = Depends(_authenticated), db: 
             existing.revision = payload.revision
         else:
             existing.revision += 1
+        _guard_complete_results(existing.results, payload.results)
         existing.status = payload.status
         existing.total_sales = payload.total_sales
         existing.duration_seconds = payload.duration_seconds
@@ -362,6 +495,7 @@ def create_audit(payload: AuditInput, user: User = Depends(_authenticated), db: 
 # Atualiza os dados e o estado de uma auditoria existente.
 def update_audit(audit_id: str, payload: AuditUpdate, user: User = Depends(_authenticated), db: Session = Depends(get_db)):
     audit = _accessible_audit(db, user, audit_id)
+    _validate_results(payload.results)
     if payload.revision is not None:
         if payload.revision < audit.revision:
             return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at,
@@ -372,6 +506,9 @@ def update_audit(audit_id: str, payload: AuditUpdate, user: User = Depends(_auth
             return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at,
                     "revision": audit.revision, "idempotent": True}
         audit.revision = payload.revision
+    else:
+        audit.revision += 1
+    _guard_complete_results(audit.results, payload.results)
     previous = audit.status
     audit.status, audit.total_sales = payload.status, payload.total_sales
     audit.duration_seconds = payload.duration_seconds
@@ -382,12 +519,45 @@ def update_audit(audit_id: str, payload: AuditUpdate, user: User = Depends(_auth
     return {"id": audit.id, "status": audit.status, "updated_at": audit.updated_at, "revision": audit.revision}
 
 
+@app.patch("/api/audits/{audit_id}/results")
+# Sincronização incremental e idempotente: mescla por id sem perder vendas já salvas.
+def patch_audit_results(audit_id: str, payload: AuditResultsPatch, user: User = Depends(_authenticated),
+                        db: Session = Depends(get_db)):
+    audit = _accessible_audit(db, user, audit_id)
+    _validate_results(payload.results)
+    if payload.revision <= audit.revision:
+        return {"id": audit.id, "status": audit.status, "revision": audit.revision, "idempotent": True,
+                "results_count": len(audit.results or [])}
+    if payload.revision > audit.revision + 1:
+        raise HTTPException(409, "Checkpoint recebido fora de sequência")
+    merged = _merge_results(audit.results, payload.results)
+    if len(merged) > MAX_RESULTS:
+        raise HTTPException(413, "Quantidade de resultados acima do limite")
+    previous, expected_revision = audit.status, audit.revision
+    # Concorrência otimista: só grava se ninguém alterou a auditoria desde a leitura.
+    updated = db.execute(
+        update(Audit)
+        .where(Audit.id == audit.id, Audit.revision == expected_revision)
+        .values(results=merged, revision=payload.revision, status=payload.status, total_sales=payload.total_sales,
+                duration_seconds=payload.duration_seconds, summary=payload.summary,
+                updated_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "Checkpoint recebido fora de sequência (atualização concorrente)")
+    db.add(AuditEvent(audit_id=audit.id, actor_id=user.id, event_type="results_merged",
+                      details={"from": previous, "to": payload.status, "changed": len(payload.results), "revision": payload.revision}))
+    db.commit()
+    return {"id": audit.id, "status": payload.status, "revision": payload.revision, "results_count": len(merged)}
+
+
 @app.get("/api/audits")
 # Lista as auditorias visíveis para o usuário.
 def list_audits(user: User = Depends(_authenticated), db: Session = Depends(get_db)):
     query = select(Audit).order_by(Audit.created_at.desc())
     if user.role != "admin":
-        shop_ids = [shop.id for shop in user.shops]
+        shop_ids = [shop.id for shop in user.shops if shop.active]
         if not shop_ids:
             return []
         query = query.where(Audit.shop_id.in_(shop_ids))
@@ -439,7 +609,29 @@ def download_audit_file(audit_id: str, file_id: str, user: User = Depends(_authe
     db.add(AuditEvent(audit_id=audit.id, actor_id=user.id, event_type="file_downloaded",
                       details={"file_id": record.id, "sha256": record.sha256}))
     db.commit()
-    return FileResponse(path, media_type=record.media_type, filename=record.original_name)
+    media_type = UPLOAD_MEDIA_TYPES.get(Path(record.original_name).suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, filename=record.original_name,
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+
+def _content_matches_extension(data: bytes, suffix: str) -> bool:
+    """Confere a assinatura do arquivo: XLSX é ZIP, XLS é OLE2 (ou HTML exportado), CSV é texto."""
+    if suffix == ".xlsx":
+        return data.startswith(b"PK\x03\x04")
+    if suffix == ".xls":
+        return data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") or data.lstrip()[:15].lower().startswith((b"<html", b"<table", b"<!doctype"))
+    if suffix == ".csv":
+        head = data[:65536]
+        if b"\x00" in head or head.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"MZ", b"%PDF")):
+            return False
+        for encoding in ("utf-8-sig", "cp1252"):
+            try:
+                head.decode(encoding)
+                return True
+            except UnicodeDecodeError:
+                continue
+        return False
+    return False
 
 
 @app.post("/api/audits/{audit_id}/files")
@@ -447,21 +639,28 @@ def download_audit_file(audit_id: str, file_id: str, user: User = Depends(_authe
 async def upload_audit_file(audit_id: str, file: UploadFile = File(...),
                             user: User = Depends(_authenticated), db: Session = Depends(get_db)):
     audit = _accessible_audit(db, user, audit_id)
-    name = Path(file.filename or "upload").name
-    if Path(name).suffix.lower() not in {".xls", ".xlsx", ".csv"}:
+    name = re.sub(r"[\x00-\x1f\\/:*?\"<>|]", "_", Path((file.filename or "upload").replace("\\", "/")).name)[:200] or "upload"
+    suffix = Path(name).suffix.lower()
+    if suffix not in UPLOAD_MEDIA_TYPES:
         raise HTTPException(415, "Formato de arquivo não permitido")
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "Arquivo excede o limite de 100 MB")
+    if not data:
+        raise HTTPException(422, "Arquivo vazio")
+    if not _content_matches_extension(data, suffix):
+        raise HTTPException(415, "O conteúdo do arquivo não corresponde à extensão informada")
     sha = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(AuditFile).where(AuditFile.audit_id == audit.id, AuditFile.sha256 == sha))
     if existing:
         return {"id": existing.id, "name": existing.original_name, "size": existing.size, "sha256": sha, "duplicate": True}
-    key = f"{audit.id}/{uuid.uuid4()}-{sha[:12]}{Path(name).suffix.lower()}"
-    target = FILE_ROOT / key
+    key = f"{audit.id}/{uuid.uuid4()}-{sha[:12]}{suffix}"
+    target = (FILE_ROOT / key).resolve()
+    if not target.is_relative_to(FILE_ROOT):
+        raise HTTPException(422, "Destino de armazenamento inválido")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
-    record = AuditFile(audit_id=audit.id, original_name=name, media_type=file.content_type or "application/octet-stream",
+    record = AuditFile(audit_id=audit.id, original_name=name, media_type=UPLOAD_MEDIA_TYPES[suffix],
                        size=len(data), sha256=sha, storage_key=key)
     db.add(record)
     db.add(AuditEvent(audit_id=audit.id, actor_id=user.id, event_type="file_uploaded",

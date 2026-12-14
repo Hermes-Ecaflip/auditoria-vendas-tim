@@ -14,28 +14,37 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from playwright.async_api import BrowserContext, Page, async_playwright
 
-from audit_helpers import can_infer_unique_gsm_contract, contract_number_matches, digits_only, fidelity_period, has_explicit_empty_fidelity_state, parse_audit_date
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+
+from audit_helpers import (
+    can_infer_unique_gsm_contract, contract_number_matches, digits_only, evaluate_sale_checks, fidelity_period,
+    has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
+)
 
 ROOT = Path(__file__).resolve().parent
 PROFILE_DIR = Path(os.environ.get("BOTH_PROFILE_DIR", str(ROOT / ".both-profile"))).expanduser().resolve()
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
 MAX_CONTRACTS_PER_GSM = 500
 
-app = FastAPI(title="Both Local Agent", version="0.1.0")
+app = FastAPI(title="Both Local Agent", version="1.1.0")
+# Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
+# iframes isolados de qualquer site) foi removida: permitiria que uma página externa
+# consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
+ALLOWED_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+] + [origin.strip() for origin in os.environ.get("BOTH_EXTRA_ORIGINS", "").split(",") if origin.strip().startswith(("http://", "https://"))]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:8000",
-        "http://localhost:8000",
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-        "https://hermes-ecaflip.github.io",
-        "null",  # Permite a interface aberta localmente por file:// no Windows.
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+# Bloqueia DNS rebinding: o agente só responde a requisições endereçadas ao próprio PC.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 _playwright = None
 _context: BrowserContext | None = None
@@ -79,7 +88,8 @@ async def _launch_browser(headless: bool) -> None:
     _context = await _playwright.chromium.launch_persistent_context(
         user_data_dir=str(PROFILE_DIR), headless=headless,
         viewport={"width": 1440, "height": 950},
-        args=["--disable-blink-features=AutomationControlled"],
+        # Sem flags que escondam a automação do portal: o CBCF deve ver o navegador
+        # como ele é (não contornar mecanismos de segurança/detecção da operadora).
         **({"executable_path": executable_path} if executable_path else {}),
     )
     _page = _context.pages[0] if _context.pages else await _context.new_page()
@@ -643,12 +653,7 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     for action in table.get("rowActions", []):
                         control_candidates = [
                             (index, control) for index, control in enumerate(action.get("controls", []))
-                            if re.search(r"detalh|visualiz|consultar|ver fideliza", str(
-                                control.get("label") or control.get("title") or control.get("ariaLabel") or ""
-                            ), re.IGNORECASE)
-                            and not re.search(r"editar|alterar|excluir|deletar|remover|cancelar|inativar", str(
-                                control.get("label") or control.get("title") or control.get("ariaLabel") or ""
-                            ), re.IGNORECASE)
+                            if is_safe_detail_control(control.get("label"), control.get("title"), control.get("ariaLabel"))
                         ]
                         if table_index < 0 or not control_candidates:
                             continue
@@ -662,6 +667,13 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                             controls = row_locator.locator("a:visible,button:visible,input[type=button]:visible,input[type=submit]:visible,[role=button]:visible")
                             control = controls.nth(control_index)
                             if not await control.count() or not await control.is_visible():
+                                continue
+                            # Confere o rótulo real do elemento antes do clique: nunca aciona
+                            # editar/excluir/cancelar/inativar mesmo que os índices mudem.
+                            actual_label = await control.evaluate(
+                                "el => [el.innerText, el.value, el.getAttribute('title'), el.getAttribute('aria-label')].filter(Boolean).join(' ')"
+                            )
+                            if not is_safe_detail_control(actual_label):
                                 continue
                             await control.click(timeout=5000)
                             await source_page.wait_for_timeout(500)
@@ -888,9 +900,13 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             if not await _ensure_user_login():
                 raise HTTPException(status_code=401, detail="O login CBCF não foi confirmado. As consultas restantes não foram realizadas.")
-            await search_gsm({"gsm": gsm})
+            primary_search = await search_gsm({"gsm": gsm})
             contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
             contract_count = await contract_rows.count() if contract_rows is not None else 0
+            # "Sem contrato" só é conclusivo quando o CBCF exibe mensagem explícita de ausência.
+            gsm_result["noResultConfirmed"] = contract_count == 0 and has_explicit_no_result_message(
+                (primary_search.get("result") or {}).get("pageText", "")
+            )
             lookup_gsm = gsm
             related_gsm_is_unique = False
             # Em portabilidade, o GSM recebido na venda pode ser provisório.
@@ -1154,121 +1170,16 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         if gsm_result.get("errorCode") == 401:
             break
 
-    # Calcula a situação temporal apenas quando existe exatamente um contrato
-    # visível que corresponde ao número informado no relatório da venda.
-    sale_checks: list[dict[str, Any]] = []
-    for gsm, sales_for_gsm in expected_sales_by_gsm.items():
-        gsm_result = next((item for item in results if any(
-            source_indexes.get(gsm, []) and index in item.get("sourceIndexes", [])
-            for index in source_indexes.get(gsm, [])
-        )), None)
-        contracts_for_gsm = gsm_result.get("contracts", []) if gsm_result else []
-        for sale in sales_for_gsm:
-            sale_date = parse_audit_date(sale.get("saleDate"))
-            expected_contract = sale.get("contract", "")
-            if sale.get("transactionMatched") is not True:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "sale_transaction_unmatched",
-                    "label": "Venda sem vínculo confirmado entre Datasys e Thalles",
-                })
-                continue
-            if sale.get("saleDateAmbiguous") is True:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "sale_date_ambiguous",
-                    "label": "Mais de uma data identificada para as linhas da mesma venda",
-                })
-                continue
-            if sale.get("contractAmbiguous") is True:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "sale_contract_ambiguous",
-                    "label": "Mais de um número de contrato identificado para a mesma venda",
-                })
-                continue
-            if sale.get("cpfCnpjAmbiguous") is True:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "sale_document_ambiguous",
-                    "label": "Mais de um CPF/CNPJ aparece associado às linhas desta venda",
-                })
-                continue
-            if gsm_result and gsm_result.get("status") == "error":
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "cbcf_lookup_error",
-                    "label": "Falha técnica na consulta CBCF; requer nova tentativa",
-                })
-                continue
-            if gsm_result and gsm_result.get("status") == "no_contract_found":
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "no_contract_found",
-                    "label": "Nenhum contrato encontrado no CBCF para o GSM consultado",
-                })
-                continue
-            matches = [contract for contract in contracts_for_gsm
-                       if sale["saleId"] in contract.get("matchedSaleIds", [])]
-            if not expected_contract:
-                if not (len(matches) == 1 and matches[0].get("associationMethod") in {
-                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale"
-                }):
-                    sale_checks.append({
-                        "saleId": sale["saleId"], "status": "sale_contract_missing",
-                        "label": "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda",
-                    })
-                    continue
-            if not matches:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "contract_not_matched",
-                    "label": "Contrato exato não localizado nas linhas visíveis do CBCF",
-                })
-                continue
-            if len(matches) != 1:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "ambiguous_contract_match",
-                    "label": "Mais de um contrato CBCF corresponde ao número informado",
-                })
-                continue
-            contract = matches[0]
-            if contract.get("status") != "completed":
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "fidelity_read_incomplete",
-                    "label": "Contrato identificado, mas a leitura das fidelizações ficou incompleta",
-                })
-                continue
-            if not sale_date:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "sale_date_missing",
-                    "label": "Contrato identificado; data da venda não foi reconhecida",
-                })
-                continue
-            fidelity_data = contract.get("fidelities", {})
-            fidelity_rows: list[dict[str, Any]] = []
-            for tab in ("current", "terminated"):
-                tables = fidelity_data.get(tab, []) if isinstance(fidelity_data, dict) else []
-                if isinstance(tables, list):
-                    for table in tables:
-                        if isinstance(table, dict) and isinstance(table.get("rows"), list):
-                            fidelity_rows.extend(row for row in table["rows"] if isinstance(row, dict))
-            if not fidelity_rows:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "no_fidelity_rows",
-                    "label": "Contrato identificado; nenhuma linha de fidelização encontrada nas duas abas",
-                })
-                continue
-            periods = [fidelity_period(row) for row in fidelity_rows]
-            if any(start is None or end is None for start, end in periods):
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "period_indeterminate",
-                    "label": "Contrato identificado; datas de vigência incompletas ou não reconhecidas",
-                })
-                continue
-            if any(start <= sale_date <= end for start, end in periods if start and end):
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "fidelity_active_on_sale_date",
-                    "label": "Há fidelização cuja vigência inclui a data da venda",
-                })
-            else:
-                sale_checks.append({
-                    "saleId": sale["saleId"], "status": "no_fidelity_on_sale_date",
-                    "label": "Nenhuma vigência listada inclui a data da venda",
-                })
+    # Avaliação por venda (audit_helpers.evaluate_sale_checks, coberta por testes).
+    # GSMs não consultados (lote interrompido por login) ficam como cbcf_not_queried.
+    results_by_gsm: dict[str, dict[str, Any]] = {}
+    for item in results:
+        for index in item.get("sourceIndexes", []):
+            if 1 <= index <= len(normalized):
+                results_by_gsm[normalized[index - 1]] = item
+    sale_checks = evaluate_sale_checks(
+        {gsm: sales for gsm, sales in expected_sales_by_gsm.items() if gsm in source_indexes}, results_by_gsm
+    )
 
     processed_sales = min(total_sales, processed_offset + processed_sale_count)
 

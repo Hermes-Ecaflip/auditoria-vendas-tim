@@ -1,0 +1,203 @@
+// MONTAGEM DOS RELATÓRIOS EXCEL (dados puros, sem DOM e sem SheetJS).
+// O script da interface converte estas matrizes em planilhas; os testes em Node
+// usam as mesmas funções, garantindo que o Excel bate com o painel.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.TelecelAuditReport = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const load = (globalName, path) => {
+    if (typeof globalThis !== "undefined" && globalThis[globalName]) return globalThis[globalName];
+    if (typeof require === "function") return require(path);
+    throw new Error("Módulo " + globalName + " não carregado.");
+  };
+  const Match = () => load("TelecelAuditMatch", "./audit-match.js");
+  const Engine = () => load("TelecelAuditEngine", "./audit-engine.js");
+  const normalize = value => String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const digits = value => String(value ?? "").replace(/\D/g, "");
+
+  // Cores por situação (verde = aprovado, vermelho = erro, laranja = pendente).
+  const CATEGORY_COLORS = { released: "168454", error: "C83F42", pending: "C47A12" };
+  const CATEGORY_LABELS = { released: "Aprovado", error: "Erro", pending: "Pendente" };
+  const SHEET_ACTIONS = ["Manter", "Ocultar", "Excluir"];
+
+  const statusLabel = status => normalize(status) === "green" ? "Liberado (Green)" : String(status || "");
+  const join = (values, separator = " | ") => [...new Set((values || []).filter(value => String(value ?? "").trim()))].join(separator);
+
+  function cbcfEvidence(row, cbcfByGsm) {
+    return row.cbcfBatch || (cbcfByGsm || {})[digits(row.gsm)] || null;
+  }
+
+  // Colunas comuns às abas de vendas: identificação, origem, resultado e ação.
+  const SALE_HEADERS = [
+    "ID auditoria", "Situação", "Resultado detalhado", "Motivo / evidência", "Ação recomendada",
+    "Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor",
+    "Operação", "Operação principal", "Plano", "Protocolo / ordem Siebel", "Data da venda",
+    "IMEI do aparelho", "Serial do acessório", "ICCID",
+    "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
+    "Documentação exigida", "CBCF exigido", "Situação CBCF", "Origem", "Método do vínculo",
+    "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
+    "Ação na planilha", "Observação do usuário"
+  ];
+
+  function saleRow(result, context = {}) {
+    const M = Match();
+    const E = Engine();
+    const state = E.resultState(result, context.cbcfByGsm || {});
+    const category = state.category;
+    const diagnostic = M.describeAuditResult(result);
+    const evidence = result.sourceEvidence || {};
+    const allEvidence = [...(evidence.datasys || []), ...(evidence.thalles || [])];
+    const imeis = join(allEvidence.map(item => item.imei));
+    const accessorySerials = join(allEvidence.map(item => item.accessorySerial));
+    const iccids = join(allEvidence.map(item => item.iccid));
+    const sheets = join(allEvidence.map(item => (item.source || "") + (item.sheet ? ": " + item.sheet : "")));
+    const checks = result.fieldChecks || {};
+    return [
+      result.id || "",
+      CATEGORY_LABELS[category],
+      state.label,
+      diagnostic.reason,
+      diagnostic.action,
+      result.customer || "",
+      result.gsm || "",
+      result.cpfCnpj || (result.cpfCnpjAmbiguous ? "Ambíguo" : ""),
+      result.contract || (result.contractAmbiguous ? "Ambíguo" : ""),
+      result.store || "",
+      result.seller || "",
+      result.operation || "",
+      result.primaryOperation || "",
+      result.plan || "",
+      result.protocol || result.groupTransaction || "",
+      result.saleDate || (result.saleDateAmbiguous ? "Ambígua" : ""),
+      imeis || (result.serialType === "imei" ? result.imei || "" : ""),
+      accessorySerials || (result.serialType === "accessory_serial" ? result.imei || "" : ""),
+      iccids,
+      Object.entries(result.thallesStatuses || {}).map(([status, count]) => statusLabel(status) + " (" + count + ")").join(" | "),
+      (result.thallesGreenCount ?? 0) + "/" + (result.thallesRowCount ?? 0),
+      checks.gsmStatus || "sem dados",
+      checks.planStatus || "sem dados",
+      checks.serialStatus || "sem dados",
+      (result.documentationTypes || []).join(", ") || "Não exigida",
+      result.cbcfRequired ? "Sim" : "Não",
+      result.cbcfRequired ? (result.cbcfSaleCheck?.label || "Aguardando consulta CBCF") : "Não aplicável",
+      result.source || "",
+      result.mergeMethod || "sem vínculo",
+      (result.sourceRows?.datasys || []).join(", ") + ((result.sourceRows?.datasysAssociated || []).length
+        ? " (plano associado ao produto: " + result.sourceRows.datasysAssociated.join(", ") + ")" : ""),
+      (result.sourceRows?.thalles || []).join(", "),
+      sheets,
+      "Manter",
+      ""
+    ];
+  }
+
+  const DUPLICATE_HEADERS = ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação",
+    "Status original", "Campos divergentes", "Observação", "Ação na planilha", "Observação do usuário"];
+  function duplicateRow(item) {
+    const row = item.original || item;
+    return [
+      item.source || "", item.sourceSheet || "", item.sourceRow || "", item.packageKey || "",
+      row.gsm || "", row.transactionId || row.saleId || row.protocol || "", row.operation || row.modality || "",
+      statusLabel(row.status), (item.conflictFields || []).join(", "),
+      item.reason || "Chave repetida; conferir sem descartar a linha.", "Manter", ""
+    ];
+  }
+
+  const IGNORED_LABELS = () => ({ ...Match().SCOPE_REASON_LABELS, loja_nao_identificada: "Loja não identificada (sem nome de loja válido)" });
+
+  // Relatório de conferência completo: Resumo + 7 abas de auditoria + Instruções.
+  function buildTwoSourceReport({ results, duplicateRecords = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt }) {
+    const E = Engine();
+    const rows = Array.isArray(results) ? results : [];
+    const summary = E.summarizeResults(rows, cbcfByGsm);
+    const category = row => E.categoryOf(row, cbcfByGsm);
+    const context = { cbcfByGsm };
+    const approved = rows.filter(row => category(row) === "released");
+    const errors = rows.filter(row => category(row) === "error");
+    const pending = rows.filter(row => category(row) === "pending");
+    const linked = rows.filter(row => row.transactionMatched === true);
+    const exclusiveDatasys = rows.filter(row => (row.sourceRows?.datasys || []).length && !(row.sourceRows?.thalles || []).length);
+    const exclusiveThalles = rows.filter(row => !(row.sourceRows?.datasys || []).length && (row.sourceRows?.thalles || []).length);
+    const ignoredReasons = sourceSummary.ignoredReasons || {};
+    const labels = IGNORED_LABELS();
+    const summaryRows = [
+      ["Indicador", "Quantidade"],
+      ["Data de geração", generatedAt || new Date().toISOString()],
+      ["Versão das regras", sourceSummary.rulesVersion || E.RULES_VERSION],
+      ["Vendas auditadas (após exclusões)", summary.total],
+      ["Aprovadas", summary.released],
+      ["Com erro", summary.error],
+      ["Pendentes (não é reprovação)", summary.pending],
+      ["Vínculos Datasys × Thalles confirmados", linked.length],
+      ["Vendas que exigem CBCF", summary.cbcfRequired],
+      ["Vendas com vigência CBCF avaliada", summary.cbcfConfirmed],
+      ["Vendas com CBCF ainda pendente", summary.cbcfPending],
+      ["Exclusivos Datasys", exclusiveDatasys.length],
+      ["Exclusivos Thalles", exclusiveThalles.length],
+      ["Linhas repetidas preservadas", duplicateRecords.length],
+      ["Linhas Datasys lidas", sourceSummary.datasysRead ?? sourceSummary.datasys ?? 0],
+      ["Linhas Datasys auditáveis", sourceSummary.datasys ?? 0],
+      ["Linhas Thalles lidas em todas as abas", sourceSummary.thallesRows ?? 0],
+      ["IDs Thalles únicos após deduplicação", sourceSummary.thallesUnique ?? 0],
+      ["Linhas fora do escopo (IGNORADO, não entram nos totais)", Object.values(ignoredReasons).reduce((sum, value) => sum + Number(value || 0), 0)],
+      ...Object.entries(ignoredReasons).map(([reason, count]) => ["  Ignorado — " + (labels[reason] || reason), count])
+    ];
+    const sales = list => list.map(row => saleRow(row, context));
+    const sheets = [
+      { name: "Resumo", rows: summaryRows, kind: "summary" },
+      { name: "Vendas conferidas", headers: SALE_HEADERS, rows: sales(approved), source: approved, kind: "sales" },
+      { name: "Divergências", headers: SALE_HEADERS, rows: sales(errors), source: errors, kind: "sales" },
+      { name: "Pendências", headers: SALE_HEADERS, rows: sales(pending), source: pending, kind: "sales" },
+      { name: "Registros exclusivos Datasys", headers: SALE_HEADERS, rows: sales(exclusiveDatasys), source: exclusiveDatasys, kind: "sales" },
+      { name: "Registros exclusivos Thales", headers: SALE_HEADERS, rows: sales(exclusiveThalles), source: exclusiveThalles, kind: "sales" },
+      { name: "Duplicidades", headers: DUPLICATE_HEADERS, rows: duplicateRecords.map(duplicateRow), kind: "duplicates" }
+    ];
+    return { sheets, summary, guide: userGuideRows() };
+  }
+
+  // Relatório "Auditoria completa" / "Somente erros" / "Liberadas" (uma aba).
+  function buildFullReport({ results, mode = "full", cbcfByGsm = {} }) {
+    const E = Engine();
+    const rows = (Array.isArray(results) ? results : []).filter(row => mode === "errors"
+      ? E.categoryOf(row, cbcfByGsm) === "error"
+      : mode === "released" ? E.categoryOf(row, cbcfByGsm) === "released" : true);
+    const context = { cbcfByGsm };
+    const extraHeaders = ["Contratos encontrados no GSM", "Contratos consultados", "Fidelizações lidas", "Falhas de leitura CBCF", "Divergências", "Cruzamento"];
+    const headers = SALE_HEADERS.slice(0, -2).concat(extraHeaders, SALE_HEADERS.slice(-2));
+    const data = rows.map(row => {
+      const base = saleRow(row, context);
+      const batch = cbcfEvidence(row, cbcfByGsm);
+      const extra = [
+        batch ? Number(batch.contractsAvailable || 0) : 0,
+        batch ? Number(batch.contractsRead || 0) : 0,
+        batch ? Number(batch.fidelityRows || 0) : 0,
+        batch ? Number(batch.readErrors || 0) : 0,
+        (row.errors || []).join(" | "),
+        row.matchType || ""
+      ];
+      return base.slice(0, -2).concat(extra, base.slice(-2));
+    });
+    const sheetName = mode === "errors" ? "Somente erros" : mode === "released" ? "Liberadas" : "Auditoria completa";
+    return { sheetName, headers, rows: data, source: rows, guide: userGuideRows() };
+  }
+
+  function userGuideRows() {
+    return [
+      ["PERSONALIZAÇÃO DO RELATÓRIO"],
+      ["Coluna", "Como usar"],
+      ["Situação", "Aprovado (verde): venda conferida sem impedimento. Erro (vermelho): divergência comprovada. Pendente (laranja): falta informação; não é reprovação."],
+      ["Ação na planilha", "Em cada venda, altere o valor padrão Manter para Ocultar ou Excluir."],
+      ["Manter", "Mantém o registro no relatório."],
+      ["Ocultar", "Use o filtro da coluna Ação na planilha para desmarcar Ocultar. O registro permanece salvo no arquivo."],
+      ["Excluir", "Filtre Excluir, selecione as linhas visíveis e use Excluir Linhas no Excel para remover definitivamente."],
+      ["Observação do usuário", "Campo livre para anotar o motivo da ocultação ou exclusão."],
+      ["Linhas de origem", "As colunas de linhas Datasys/Thalles indicam a linha da planilha original para conferência."],
+      ["Importante", "Essas alterações afetam somente a cópia do Excel. Não alteram os arquivos Datasys/Thalles nem o histórico original da auditoria."]
+    ];
+  }
+
+  return { SALE_HEADERS, DUPLICATE_HEADERS, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
+});

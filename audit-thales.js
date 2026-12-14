@@ -16,6 +16,14 @@
   };
   const packageKey = row => text(row?.saleId || valueByHeader(row, "ID do pacote")).toUpperCase();
 
+  const CONFLICT_FIELDS = ["gsmKey", "transactionKey", "imeiKey", "iccidKey", "accessorySerialKey", "planKey",
+    "operation", "modality", "contractKey", "cpfCnpjKey", "saleDateISO"];
+  const comparable = (row, field) => {
+    if (field === "contractKey") return text(row.contractKey || String(row.contract ?? "").replace(/\D/g, ""));
+    if (field === "operation" || field === "modality") return normalize(row[field]);
+    return text(row[field]).toUpperCase();
+  };
+
   // Remove duplicidades técnicas sem descartar linhas distintas do relatório Thalles.
   function deduplicateThallesRows(rows) {
     const groups = new Map();
@@ -28,8 +36,9 @@
     const canonical = [];
     const duplicates = [];
     for (const [key, entries] of groups) {
-      const conflictFields = ["gsmKey", "transactionKey", "imeiKey", "iccidKey", "planKey", "operation", "modality"]
-        .filter(field => new Set(entries.map(row => text(row[field]).toUpperCase()).filter(Boolean)).size > 1);
+      // Diferença em qualquer um destes campos bloqueia a aprovação automática do pacote.
+      const conflictFields = CONFLICT_FIELDS
+        .filter(field => new Set(entries.map(row => comparable(row, field)).filter(Boolean)).size > 1);
       entries.sort((left, right) => {
         const leftOriginal = normalize(left.sourceSheet) === "original" ? 0 : 1;
         const rightOriginal = normalize(right.sourceSheet) === "original" ? 0 : 1;
@@ -42,12 +51,14 @@
         sourceRow: entry.sheetRow || entry.sourceRow || "",
         packageKey: key.startsWith("package:") ? key.slice(8) : "",
         conflictFields,
-        reason: "Mesmo identificador de pacote em mais de uma linha/aba; linha original preservada.",
+        reason: conflictFields.length
+          ? "Mesmo ID de pacote com dados divergentes (" + conflictFields.join(", ") + "); aprovação automática bloqueada e linhas preservadas."
+          : "Mesmo identificador de pacote em mais de uma linha/aba; linha original preservada.",
         original: entry
       }));
     }
     return { rows: canonical, duplicates };
   }
 
-  return { deduplicateThallesRows, valueByHeader, packageKey };
+  return { deduplicateThallesRows, valueByHeader, packageKey, CONFLICT_FIELDS };
 });
