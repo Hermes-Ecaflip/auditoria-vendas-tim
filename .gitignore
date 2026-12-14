@@ -21,3 +21,6 @@ cbcf-profile/
 webview-profile/
 *.log
 server/.env
+
+# Pacote de entrega gerado localmente.
+entrega/
