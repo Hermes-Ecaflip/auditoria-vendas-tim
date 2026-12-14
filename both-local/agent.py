@@ -1205,7 +1205,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             matches = [contract for contract in contracts_for_gsm
                        if sale["saleId"] in contract.get("matchedSaleIds", [])]
             if not expected_contract:
-                if not (len(matches) == 1 and matches[0].get("associationMethod") == "unique_gsm_single_sale"):
+                if not (len(matches) == 1 and matches[0].get("associationMethod") in {
+                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale"
+                }):
                     sale_checks.append({
                         "saleId": sale["saleId"], "status": "sale_contract_missing",
                         "label": "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda",
