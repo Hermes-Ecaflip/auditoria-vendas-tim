@@ -2,33 +2,52 @@ name: Validate audit project
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    branches: [main]
+    branches: ["**"]
+    tags-ignore: ["**"]
   pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  syntax:
+  tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install test dependencies
-        run: python -m pip install -r server/requirements.txt -r both-local/requirements.txt
+        run: python -m pip install -r server/requirements.txt -r both-local/requirements.txt httpx
+      - name: Check version consistency
+        run: python scripts/check_version.py
       - name: Check Python syntax
-        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py desktop/launcher.py
-      - name: Run audit helper unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py desktop/launcher.py desktop/static_server.py server/app.py server/backup_postgres.py scripts/check_version.py tests/ui_import_smoke.py
       - name: Check JavaScript syntax
         run: |
-          node --check script.js
-          node --check audit-products.js
-          node --check audit-match.js
-      - name: Run JavaScript audit matching tests
+          for file in script.js audit-store.js audit-products.js audit-match.js audit-thales.js audit-engine.js audit-report.js tests/*.js; do
+            node --check "$file"
+          done
+      - name: Python tests (helpers CBCF, agente local, API central, servidor da interface)
+        run: python -m unittest discover -s tests -v
+      - name: JavaScript rule tests
         run: node tests/test_audit_match.js
-      - name: Test Excel filters and cell styling
+      - name: Thalles deduplication tests
+        run: node tests/test_audit_thales.js
+      - name: Excel export tests
         run: node tests/test_excel_export.js
+      - name: Pipeline integration tests (36 mandatory cases, import, volume)
+        run: node tests/test_audit_pipeline.js
+      - name: Install Chromium for UI smoke test
+        run: python -m playwright install --with-deps chromium
+      - name: UI smoke test (CBCF simulated)
+        run: python tests/ui_import_smoke.py

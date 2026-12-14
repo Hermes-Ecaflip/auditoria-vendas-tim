@@ -1,5 +1,4 @@
-"""Backup do banco PostgreSQL utilizado pela API central."""
-"""Create a binary-safe PostgreSQL backup through the configured Compose service."""
+"""Backup binário (pg_dump -Fc) do banco PostgreSQL da API central, via serviço do Compose."""
 from __future__ import annotations
 
 import argparse

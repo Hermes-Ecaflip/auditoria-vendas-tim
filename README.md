@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria local de vendas, com cruzamento Datasys e Thales
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.0.9.**
+**Versão do instalador: 1.1.0.**
 
 **Relatórios Excel:** as abas exportadas incluem filtros automáticos por coluna. No relatório completo, as colunas Motivo / evidência e Ação recomendada explicam todas as pendências, mesmo sem divergência confirmada. As colunas de cliente e resultado recebem destaque: verde (Liberado), vermelho (Reprovado) e laranja (Pendente). As regras desconsideram pré-pago puro e códigos de loja sem nome. Ativações e migrações somente de plano comum entram na auditoria; são excluídas quando o plano é Dependente, Express ou Fit. Quando houver aparelho ou acessório TIM do catálogo, somente o produto é contado; o plano associado não é comparado nem exige fidelidade por causa dessa linha. Acessório TIM mantém sua validação própria. Troca de plano comum não dependente e portabilidade permanecem sujeitas às validações aplicáveis.
 

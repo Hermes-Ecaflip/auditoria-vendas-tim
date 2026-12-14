@@ -1,4 +1,6 @@
 # BUILD WINDOWS: prepara dependências, empacota o aplicativo e gera o instalador.
+# -RequireInstaller (usado na CI): falha se o Inno Setup não gerar o instalador.
+param([switch]$RequireInstaller)
 # 1. Caminhos e dependências do ambiente de compilação
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -110,8 +112,8 @@ $dataFiles += @(
 )
 $pyInstallerArgs = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
-  "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"),
-  "--hidden-import", "agent", "--collect-all", "fastapi", "--collect-all", "uvicorn",
+  "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"), "--paths", $PSScriptRoot,
+  "--hidden-import", "agent", "--hidden-import", "static_server", "--collect-all", "fastapi", "--collect-all", "uvicorn",
   "--collect-all", "playwright", "--collect-all", "webview",
   "--exclude-module", "webview.platforms.android", "--exclude-module", "webview.platforms.cocoa",
   "--exclude-module", "webview.platforms.gtk", "--exclude-module", "webview.platforms.qt",
@@ -147,9 +149,12 @@ try {
     if (-not (Test-Path -LiteralPath $webView2Bootstrapper)) { throw "Instalador WebView2 ausente: $webView2Bootstrapper" }
     $setupWebView2 = Join-Path $PSScriptRoot "MicrosoftEdgeWebView2Setup.exe"
     Copy-Item -LiteralPath $webView2Bootstrapper -Destination $setupWebView2 -Force
-    & $iscc (Join-Path $PSScriptRoot "TelecelBoth.iss")
+    $appVersion = (Get-Content -LiteralPath (Join-Path $repo "VERSION") -Raw).Trim()
+    & $iscc "/DAppVersion=$appVersion" (Join-Path $PSScriptRoot "TelecelBoth.iss")
     Remove-Item -LiteralPath $setupWebView2 -Force -ErrorAction SilentlyContinue
     if ($LASTEXITCODE -ne 0) { throw "Compilação do instalador Inno Setup falhou." }
+  } elseif ($RequireInstaller) {
+    throw "ISCC.exe (Inno Setup) não encontrado: o instalador é obrigatório neste build."
   } else {
     Write-Warning "Build da aplicação concluído; ISCC.exe não instalado, então o instalador .exe não foi gerado."
   }

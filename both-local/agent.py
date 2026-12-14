@@ -26,7 +26,7 @@ PROFILE_DIR = Path(os.environ.get("BOTH_PROFILE_DIR", str(ROOT / ".both-profile"
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
 MAX_CONTRACTS_PER_GSM = 500
 
-app = FastAPI(title="Both Local Agent", version="0.1.0")
+app = FastAPI(title="Both Local Agent", version="1.1.0")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.

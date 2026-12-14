@@ -11,7 +11,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./xlsx-js-style.bundle.js?v=lazy-20261212";
+      library.src = "./xlsx-js-style.bundle.js?v=1.1.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
