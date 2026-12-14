@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.14-r4";
+  const RULES_VERSION = "2026.12.14-r6";
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
@@ -136,6 +136,19 @@
     return key.length >= 10 && key.length <= 11 ? key : digits(value);
   }
 
+  // Indica se o "contrato" informado é, na verdade, o número da linha ou o protocolo.
+  function pseudoContractReason(item) {
+    const contract = item.contractKey;
+    const lineMatches = gsm => {
+      if (!gsm || gsm.length < 10) return false;
+      const local = gsm.slice(2);
+      return contract === gsm || contract === local || (local.length === 9 && contract === local.slice(1));
+    };
+    if (lineMatches(item.gsmKey) || lineMatches(item.portedGsmKey)) return "gsm";
+    if (item.transactionKey && contract === item.transactionKey) return "protocolo";
+    return "";
+  }
+
   // Converte uma matriz de células em linhas padronizadas.
   // rowOffset: número de linhas acima do início da matriz na planilha (intervalo !ref do Excel).
   function convertSheet(matrix, source, sheetName = "", sourceOffset = 0, rowOffset = 0) {
@@ -173,6 +186,19 @@
       item.portedGsmKey = canonicalGsm(item.portedGsm);
       item.transactionKey = digits(item.transactionId);
       item.contractKey = digits(item.contract);
+      // No Datasys real, a coluna "Contrato" costuma trazer o número da linha sem DDD
+      // (ex.: GSM 61998072597 → 98072597) ou o protocolo. Isso não é contrato CBCF:
+      // é desconsiderado para não gerar "Documentação não enviada" nem bloquear a
+      // inferência de contrato único no CBCF. O valor original fica registrado.
+      if (source === "Datasys" && item.contractKey) {
+        const reason = pseudoContractReason(item);
+        if (reason) {
+          item.contractReported = item.contract;
+          item.contractNotContract = reason;
+          item.contract = "";
+          item.contractKey = "";
+        }
+      }
       item.planKey = normalize(item.plan);
       classifyItemSerial(item, source);
       parsed.push(item);
@@ -386,7 +412,9 @@
     // A data da venda vem do Datasys (sistema de vendas); o Thalles só é usado se o Datasys não tiver data.
     const saleDates = dsDates.length ? dsDates : thDates;
     const documentValues = uniqueValues(linkedRows, item => item.cpfCnpjKey, value => value.length === 11 || value.length === 14);
-    const gsmRows = primaryRows.filter(row => row.gsmKey);
+    // Sem GSM no Datasys (ex.: Fibra), usa o GSM do pacote Thalles vinculado.
+    let gsmRows = primaryRows.filter(row => row.gsmKey);
+    if (!gsmRows.length && transactionMatched) gsmRows = thRows.filter(row => row.gsmKey);
     const displayRow = gsmRows[0] || primaryRows[0] || {};
     const other = thRows[0] || null;
     const products = primaryRows.filter(row => !row.productEvidenceOnly && M.isDeviceOrAccessorySale(row));
@@ -406,10 +434,12 @@
         "; serial por tipo: " + fieldChecks.serialStatus;
     }
     if (thRows.length > 1 || dsRows.length > 1) fullMatchType += "; " + dsRows.length + " linha(s) Datasys, " + thRows.length + " linha(s) Thalles; Liberado " + thallesGreenCount + "/" + thRows.length;
+    const pseudoContracts = dsRows.filter(row => row.contractNotContract);
+    if (pseudoContracts.length) fullMatchType += "; campo Contrato do Datasys trazia o " + (pseudoContracts.some(row => row.contractNotContract === "gsm") ? "número da linha" : "protocolo") + " (" + uniqueValues(pseudoContracts, row => digits(row.contractReported)).join(", ") + ") e não foi usado como contrato";
     if (duplicateConflict) fullMatchType += "; ID de pacote repetido com dados divergentes — revisão manual necessária";
     if (dsDates.length === 1 && thDates.length && !thDates.includes(dsDates[0])) fullMatchType += "; data no Thalles (" + thDates.join(", ") + ") difere da data da venda no Datasys";
 
-    return {
+    const result = {
       id,
       rulesVersion: RULES_VERSION,
       protocol: displayRow.transactionId || displayRow.saleId || (other && (other.transactionId || other.saleId)) || "",
@@ -425,6 +455,7 @@
       gsmMissing: !gsmRows.length,
       contract: contractValues.length === 1 ? contractValues[0] : "",
       contractAmbiguous: contractValues.length > 1,
+      contractReportedAsLine: uniqueValues(dsRows, item => item.contractNotContract ? digits(item.contractReported) : ""),
       cpfCnpj: documentValues.length === 1 ? documentValues[0] : "",
       cpfCnpjAmbiguous: documentValues.length > 1 || linkedRows.some(item => item.cpfCnpjAmbiguous),
       saleDate: saleDates.length === 1 ? saleDates[0] : "",
@@ -464,6 +495,10 @@
       cbcfSaleCheck: cbcfRequired ? { status: "pending", label: "Aguardando consulta CBCF" } : { status: "not_required", label: "CBCF não exigido para esta venda" },
       source
     };
+    // Linhas de origem para a conclusão de registros sem par (não serializadas).
+    Object.defineProperty(result, "__dsRows", { value: dsRows, enumerable: false, configurable: true });
+    Object.defineProperty(result, "__thRows", { value: thRows, enumerable: false, configurable: true });
+    return result;
   }
 
   // Cruza os registros Datasys e Thalles. Cada protocolo/Siebel vira uma única venda.
@@ -524,10 +559,15 @@
         const labels = {
           gsm_cpf_plan_date: "GSM + CPF/CNPJ + plano de destino + data únicos — vínculo alternativo",
           cpf_plan_date: "CPF/CNPJ + plano de destino + data únicos; GSM ausente em uma fonte — vínculo alternativo",
-          customer_gsm_unique: "CPF/CNPJ + GSM únicos — vínculo alternativo de último recurso"
+          customer_gsm_unique: "CPF/CNPJ + GSM únicos — vínculo alternativo de último recurso",
+          imei_unique: "Mesmo IMEI do aparelho nas duas fontes — vínculo alternativo",
+          contract_unique: "Mesmo número de contrato nas duas fontes — vínculo alternativo",
+          gsm_operation_plan_window: "GSM + tipo de operação + plano iguais, datas com até 3 dias de diferença — vínculo alternativo"
         };
         matchType = labels[mergeMethod] || "Vínculo alternativo";
-        if (fallback.transactionConflict) matchType += "; IDs transacionais diferentes, corroborados por GSM, CPF/CNPJ, plano e data";
+        if (fallback.transactionConflict) matchType += fallback.matchMethod === "imei_unique"
+          ? "; IDs transacionais diferentes, corroborados pelo mesmo IMEI"
+          : "; IDs transacionais diferentes, corroborados por GSM, CPF/CNPJ, plano e data";
       } else {
         matchType = group.key ? "Protocolo/Siebel sem correspondência no Thalles" : "Sem identificador transacional comum — pendente de vínculo";
       }
@@ -583,7 +623,10 @@
     const M = Match();
     if ((row.errors || []).length) {
       const missingDocumentation = row.errors.some(error => normalize(error).includes("documentacaonaoenviada"));
-      return { label: missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria", className: "error", released: false, category: "error" };
+      const label = row.unmatchedConclusion === "nao_lancada_datasys" ? "Não lançada no Datasys"
+        : row.unmatchedConclusion === "sem_pacote_thalles" ? "Sem pacote no Thalles"
+        : missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria";
+      return { label, className: "error", released: false, category: "error" };
     }
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus)) {
@@ -668,6 +711,77 @@
     return duplicates;
   }
 
+  // Conclusão para registros que ficaram só em uma fonte depois de todos os vínculos.
+  // - Thalles abandonado sem venda no Datasys: não é venda (fora do escopo).
+  // - Thalles com data fora do período do Datasys e sem venda livre do mesmo GSM/CPF: outro período.
+  // - Thalles sem nenhuma venda livre do mesmo GSM/CPF no Datasys: erro "Não lançada no Datasys".
+  // - Datasys sem nenhum pacote livre do mesmo GSM/CPF no Thalles: erro "Sem pacote no Thalles".
+  // Só continua pendente o que tem candidato do outro lado que não pôde ser vinculado com segurança.
+  function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = []) {
+    // Pacote do Thalles cujo lançamento no Datasys está fora do escopo segue a mesma exclusão.
+    const ignoredByTransaction = new Map(), ignoredByGsmDate = new Map();
+    ignoredDatasysRows.forEach(row => {
+      const reason = row.scopeExclusion;
+      if (!reason || reason === "associado_a_produto") return;
+      if (row.transactionKey) ignoredByTransaction.set(row.transactionKey, reason);
+      if (row.gsmKey && row.saleDateISO) ignoredByGsmDate.set(row.gsmKey + "|" + row.saleDateISO, reason);
+    });
+    const dates = allDatasysRows.map(row => row.saleDateISO).filter(Boolean).sort();
+    const periodStart = dates[0] || "", periodEnd = dates[dates.length - 1] || "";
+    const freeKeys = side => {
+      const keys = new Set();
+      results.filter(row => row.transactionMatched !== true).forEach(row => {
+        (side === "Datasys" ? row.__dsRows : row.__thRows).forEach(item => {
+          if (item.gsmKey) keys.add("g" + item.gsmKey);
+          if (item.cpfCnpjKey) keys.add("c" + item.cpfCnpjKey);
+        });
+      });
+      return keys;
+    };
+    const freeDatasys = freeKeys("Datasys");
+    const freeThalles = freeKeys("Thalles");
+    const matchedThallesGsm = new Map();
+    results.filter(row => row.transactionMatched === true).forEach(row => row.__thRows.forEach(item => {
+      if (item.gsmKey) matchedThallesGsm.set(item.gsmKey, row.id);
+    }));
+    const hasCandidate = (rows, keys) => rows.some(item => (item.gsmKey && keys.has("g" + item.gsmKey)) || (item.cpfCnpjKey && keys.has("c" + item.cpfCnpjKey)));
+    const kept = [];
+    const excluded = {};
+    results.forEach(row => {
+      if (row.transactionMatched === true) return kept.push(row);
+      const ds = row.__dsRows, th = row.__thRows;
+      if (!ds.length && th.length) {
+        const followReason = th.map(item => ignoredByTransaction.get(item.transactionKey) ||
+          ignoredByGsmDate.get(item.gsmKey + "|" + item.saleDateISO)).find(Boolean);
+        if (followReason) {
+          excluded[followReason] = (excluded[followReason] || 0) + 1;
+          return;
+        }
+        if (th.every(item => /abandon/i.test(String(item.status || "")))) {
+          excluded.pacote_abandonado = (excluded.pacote_abandonado || 0) + 1;
+          return;
+        }
+        const date = row.saleDate;
+        if (date && periodStart && (date < periodStart || date > periodEnd) && !hasCandidate(th, freeDatasys)) {
+          excluded.fora_do_periodo = (excluded.fora_do_periodo || 0) + 1;
+          return;
+        }
+        if (!hasCandidate(th, freeDatasys)) {
+          row.unmatchedConclusion = "nao_lancada_datasys";
+          row.errors.push("Venda não lançada no Datasys: pacote do Thalles sem venda correspondente (mesmo GSM ou CPF/CNPJ) no relatório de vendas do período.");
+        }
+      } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles)) {
+        const linkedTo = ds.map(item => matchedThallesGsm.get(item.gsmKey)).find(Boolean);
+        row.unmatchedConclusion = "sem_pacote_thalles";
+        row.errors.push("Sem pacote no Thalles: nenhum pacote do mesmo GSM ou CPF/CNPJ foi enviado" +
+          (linkedTo ? " (o único pacote deste GSM já comprova outra venda do Datasys)" : "") + ".");
+      }
+      kept.push(row);
+    });
+    results.forEach(row => { delete row.__dsRows; delete row.__thRows; });
+    return { kept, excluded, periodStart, periodEnd };
+  }
+
   // datasysSheet: { sheetName, matrix }; thallesSheets: [{ sheetName, matrix }]
   function runAudit({ datasysSheet, thallesSheets }) {
     const M = Match();
@@ -685,7 +799,22 @@
     if (!datasys.totalRead && !thallesAllRows.length) {
       throw new Error("Não encontrei registros nos relatórios Datasys e Thalles. Confira as abas e os cabeçalhos.");
     }
-    const comparison = compareReports(scope.datasys, scope.thalles);
+    const comparisonAll = compareReports(scope.datasys, scope.thalles);
+    const conclusions = concludeUnmatched(comparisonAll, datasys.rows, scope.ignoredDatasys);
+    const comparison = conclusions.kept;
+    // O Thalles não traz nome do cliente: busca no Datasys pelo mesmo CPF/CNPJ ou GSM.
+    const nameByDocument = new Map(), nameByGsm = new Map();
+    datasys.rows.forEach(row => {
+      const name = clean(row.customer);
+      if (!name) return;
+      if (row.cpfCnpjKey && !nameByDocument.has(row.cpfCnpjKey)) nameByDocument.set(row.cpfCnpjKey, name);
+      if (row.gsmKey && !nameByGsm.has(row.gsmKey)) nameByGsm.set(row.gsmKey, name);
+    });
+    comparison.forEach(row => {
+      if (row.customer !== "Cliente não identificado") return;
+      row.customer = nameByDocument.get(row.cpfCnpj) || nameByGsm.get(digits(row.gsm)) ||
+        (row.cpfCnpj ? "Nome não consta no Thalles (CPF/CNPJ " + row.cpfCnpj + ")" : "Nome não consta no Thalles");
+    });
     const unnamed = comparison.filter(row => !M.isNamedStore(row.store));
     const results = comparison.filter(row => M.isNamedStore(row.store));
     const datasysBySource = new Map(datasys.rows.map(row => [Number(row.sourceRow), row]));
@@ -713,6 +842,7 @@
       return !ignoredThallesRows.has(Number(row.sourceRow)) && !M.scopeExclusionReason(row);
     });
     const ignoredReasons = { ...scope.ignoredReasons };
+    Object.entries(conclusions.excluded).forEach(([reason, count]) => { ignoredReasons[reason] = (ignoredReasons[reason] || 0) + count; });
     if (unnamed.length) ignoredReasons.loja_nao_identificada = unnamed.length;
     const sourceSummary = {
       rulesVersion: RULES_VERSION,
