@@ -1,0 +1,34 @@
+# Histórico de versões
+
+## 1.1.0 — 14/12/2026
+
+Auditoria técnica completa. Detalhes em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que ainda depende de homologação está em `docs/HOMOLOGACAO.md`.
+
+- **Regras:** Dependente/Express/Fit reconhecidos também na modalidade e no nome do plano; migração pré→pós e ativação/migração para plano comum faturado entram e exigem CBCF; eSIM só por token; produto (aparelho/acessório TIM) prevalece sobre o plano do mesmo protocolo; serial de acessório comparado com Serial Acessório do Thalles; operação não classificada fica pendente; categoria IGNORADO com motivos no Resumo.
+- **Motor testável:** `audit-engine.js` e `audit-report.js` (sem DOM). Painel, Excel e servidor usam a mesma classificação e os mesmos totais.
+- **Importação:** cabeçalho nas 12 primeiras linhas não vazias, linha de origem real, datas do Excel sem inversão dia/mês, CSV com vários separadores e codificações, validação de tipo, tamanho e conteúdo.
+- **CBCF:** GSM não consultado, falha técnica e tela não reconhecida ficam pendentes (antes podiam virar "Fidelidade não criada"); "sem contrato" só com mensagem explícita do portal; só controles de consulta são clicados; o navegador não esconde mais do portal que é automatizado.
+- **Segurança:** servidor local só em `127.0.0.1` com lista branca (o `INICIAR.bat` publicava a pasta na rede); agente com CORS e Host restritos; API central com limite de login, UUID, conferência de uploads, lojas inativas ocultas, proteção contra perda de resultados e sincronização incremental com concorrência otimista; planilha com dados reais removida.
+- **Interface:** seleção sem perder a rolagem, progresso de CBCF separado, layout de celular, detalhes com motivo, ação, CPF/CNPJ, contrato, data, aba e linha.
+- **Excel:** Resumo com os mesmos totais da tela e ignorados por motivo; "Vendas conferidas" só com aprovadas.
+- **Versão e CI:** `VERSION` como fonte única; CI roda todas as suítes (incluindo fluxo completo e interface); instalador só depois dos testes; Release só em tag nova `v<VERSION>`, com SHA-256.
+
+## Notas das versões 1.0.9 a 1.0.11 (como estavam no README)
+
+**Conciliação de fontes e progresso (1.0.9):** a leitura identifica os cabeçalhos exatos de Nome do Cliente, Nome do Plano e Nome do Vendedor, evitando confundir tipo de cliente, ID do pacote ou usuário criador com esses dados. O cruzamento alternativo exige combinações únicas de GSM, CPF/CNPJ, plano de destino e data; quando um GSM estiver ausente, pode usar CPF/CNPJ, plano e data sem conflito. Códigos de PDV do Thalles recebem nome de loja somente quando uma única loja Datasys é corroborada pelos cruzamentos. O painel separa registros analisados, liberados, reprovados e pendentes, sem tratar a fila CBCF como o total da auditoria.
+
+**Aprimoramentos 1.0.9:** o leitor Excel é carregado sob demanda, reduzindo o trabalho executado na abertura inicial da janela. O WebView2 usa perfil próprio persistente, renderer EdgeChromium explícito e confirmação de disponibilidade dos serviços locais antes de abrir a interface; falhas de inicialização são registradas em `%LOCALAPPDATA%\\Telecel\\Both\\launcher.log`. Os relatórios trazem a coluna **Ação na planilha** (Manter/Ocultar/Excluir) e **Observação do usuário**, com aba de instruções. Quando há um contrato no Datasys para plano faturado, fibra, aparelho ou acessório e o mesmo número não aparece no Thalles, a auditoria retorna **Documentação não enviada**. Fit, Express e operações pré-pagas puras não entram nessa regra.
+
+**Modo de renderização WebView2:** o atalho padrão usa renderização por software para priorizar estabilidade na abertura e maximização. O Menu Iniciar oferece **Telecel Both (Aceleração gráfica)** como alternativa, caso o hardware do computador funcione melhor com aceleração. O log fica em `%LOCALAPPDATA%\\Telecel\\Both\\launcher.log`.
+
+**Aprimoramentos 1.0.9:** o histórico local passou a manter um índice leve de metadados, evitando carregar todas as auditorias completas na abertura. A restauração da última auditoria e a verificação do agente CBCF são adiadas até a interface aparecer. O relatório Excel inclui Linha (GSM), CPF/CNPJ e Contrato. A ausência de contrato/fidelização confirmada no CBCF para operações elegíveis retorna **Erro de fidelidade — Fidelidade não criada**. A elegibilidade de acessórios usa apenas os 119 códigos e descrições da aba **ACESSÓRIOS REV** da tabela de preços TIM/Telecel; acessórios de terceiros não entram na auditoria.
+
+**Estabilidade na abertura (1.0.9):** o aplicativo inicia com renderização por software e aguarda o DOM estar pronto antes de exibir a janela. O histórico do seletor usa um índice leve e a restauração da última auditoria ocorre depois da primeira renderização. O Menu Iniciar oferece um atalho alternativo **Telecel Both (Aceleração gráfica)**, caso o hardware do computador funcione melhor com aceleração.
+
+**Regra de fibra:** a classificação documental também reconhece "Fibra" no campo Plano/Nome do Plano, além da descrição e modalidade, para não depender apenas do nome da operação.
+
+**Publicação 1.0.9:** versão final com inicialização WebView2 estabilizada, histórico local indexado sem carregar todos os resultados no primeiro quadro, relatório contendo linha (GSM), CPF/CNPJ e contrato, diagnóstico de fidelidade não criada e documentação não enviada, whitelist dos 119 acessórios TIM da aba ACESSÓRIOS REV e exclusão dos acessórios de terceiros. A validação automática Python, JavaScript e Excel passou antes desta publicação.
+
+**Correção da auditoria (1.0.10):** todas as linhas de troca de chip são removidas antes do cruzamento por protocolo/Siebel, independentemente de estarem vinculadas a outra operação. Migrações, mudanças de plano e vendas legítimas no mesmo protocolo continuam elegíveis; trocas de chip não geram pendências nem entram nos totais de auditoria.
+
+**Correção da auditoria (1.0.11):** troca de titularidade foi separada da classificação de troca de chip. O código `troca_tit` e as descrições de troca/transferência de titularidade são reconhecidos como operação fora do escopo; ambos os tipos são excluídos dos totais, resultados, histórico restaurado e CBCF, sem remover uma migração ou mudança de plano legítima que compartilhe o mesmo protocolo.

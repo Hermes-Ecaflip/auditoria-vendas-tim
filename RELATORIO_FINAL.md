@@ -1,4 +1,6 @@
-# Relatório de homologação — Both / Telecel
+# Relatório de homologação — Both / Telecel (histórico, até 1.0.11)
+
+> **Documento histórico.** Descreve versões anteriores à 1.1.0. Os números e artefatos abaixo não valem para a versão atual. Para a 1.1.0, ver `docs/RELATORIO_AUDITORIA_TECNICA.md` (bugs e validação) e `docs/HOMOLOGACAO.md` (o que falta homologar).
 
 ## Atualização do escopo atual — 13 de dezembro de 2026
 
