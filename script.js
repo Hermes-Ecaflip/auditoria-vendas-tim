@@ -1201,7 +1201,7 @@
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     const cbcfStatus = saleCheckStatus === "fidelity_active_on_sale_date" ? "yes"
       : saleCheckStatus === "no_fidelity_on_sale_date" ? "no" : row.cbcf;
-    if (cbcfStatus === "no") return { label: "Reprovada: sem fidelização na data", className: "error", released: false };
+    if (row.cbcfRequired && cbcfStatus === "no") return { label: "Reprovada: sem fidelização na data", className: "error", released: false };
     const matchType = normalize(row.matchType);
     const transactionMatched = row.transactionMatched === true ||
       (row.transactionMatched === undefined && (!row.provisional || (Number(row.thallesRowCount || 0) > 0 &&
