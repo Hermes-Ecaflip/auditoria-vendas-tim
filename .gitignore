@@ -8,3 +8,16 @@ server/backups/
 build/
 dist/
 TelecelBoth.spec
+
+# Relatórios e planilhas operacionais contêm dados pessoais de clientes (CPF/CNPJ, GSM, nomes).
+# Nunca versionar exportações nem arquivos de origem Datasys/Thalles.
+*.xlsx
+*.xls
+*.csv
+!tests/fixtures/**/*.csv
+# Perfis de navegador e sessões CBCF.
+.both-profile/
+cbcf-profile/
+webview-profile/
+*.log
+server/.env
