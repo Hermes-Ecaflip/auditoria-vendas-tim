@@ -77,10 +77,11 @@ assert.equal(isNonAuditableOperation({ operation: "troca de titularidade" }), tr
 const trocaTitWithMigration = { transactionKey: "9011", operation: "troca_tit" };
 const migrationWithTrocaTit = { transactionKey: "9011", operation: "migr_pre_pos_fat", plan: "TIM Black" };
 const excludedTrocaTit = filterNonAuditableOperations([trocaTitWithMigration, migrationWithTrocaTit], []);
-assert.deepEqual(excludedTrocaTit.datasys, [migrationWithTrocaTit],
-  "The ownership-transfer row must be omitted even when it shares a transaction with an eligible migration.");
-assert.equal(excludedTrocaTit.ignoredCount, 1);
+assert.deepEqual(excludedTrocaTit.datasys, [],
+  "Both an ownership transfer and a plan-only migration must be excluded, even when they share a transaction.");
+assert.equal(excludedTrocaTit.ignoredCount, 2);
 assert.equal(excludedTrocaTit.ignoredOwnershipTransfers, 1);
+assert.equal(excludedTrocaTit.ignoredPlanOperations, 1);
 assert.equal(excludedTrocaTit.ignoredChipSwaps, 0);
 
 const excludedThallesTrocaTit = filterNonAuditableOperations([], [
@@ -96,14 +97,15 @@ assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "trc_chip", sourceRows: { datasys: [], thalles: [3] } },
   { operation: "trc_chip", sourceRows: { datasys: [4], thalles: [5] } },
   { operation: "ativ_cont_fat", sourceRows: { datasys: [6], thalles: [7] } }
-]).map(result => result.operation), ["ativ_cont_fat"],
-  "Restored audits must discard chip swaps and ownership transfers.");
+]).map(result => result.operation), [],
+  "Restored audits must discard chip swaps, ownership transfers and plan-only activations.");
 
 const migration = { transactionKey: "9002", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" };
 const chipWithMigration = filterChipSwapRows([{ transactionKey: "9002", operation: "trc_chip" }, migration], []);
-assert.deepEqual(chipWithMigration.datasys, [migration],
-  "A chip swap is excluded even when it shares a transaction with an eligible migration.");
-assert.equal(chipWithMigration.ignoredCount, 1);
+assert.deepEqual(chipWithMigration.datasys, [],
+  "A plan-only migration is excluded even when it shares a transaction with a chip swap.");
+assert.equal(chipWithMigration.ignoredCount, 2);
+assert.equal(chipWithMigration.ignoredPlanOperations, 1);
 
 const handset = { transactionKey: "9003", operation: "venda_aparelho", serialType: "imei", imeiKey: "353510849723706" };
 const chipWithHandset = filterChipSwapRows([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
@@ -132,6 +134,7 @@ const unrelatedMigration = filterChipSwapRows(
   [{ transactionKey: "9999", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" }]
 );
 assert.equal(unrelatedMigration.datasys.length, 0);
+assert.equal(unrelatedMigration.thalles.length, 0, "An unmatched plan-only migration must not become an audit result.");
 
 
 const rawPlanMigration = { transactionKey: "9006", operation: "migr_pre_pos_fat", raw: { "Plano Habilitação": "TIM Black" } };
@@ -139,8 +142,8 @@ const rawChipSwap = { transactionKey: "9006", operation: "TROCA DE CHIP POS" };
 const rawPlanCompanion = filterChipSwapRows([rawChipSwap], [rawPlanMigration]);
 assert.equal(rawPlanCompanion.datasys.length, 0,
   "The actual Plano Habilitação field must not make the chip-swap row auditable.");
-assert.deepEqual(rawPlanCompanion.thalles, [rawPlanMigration],
-  "The linked migration itself remains eligible.");
+assert.deepEqual(rawPlanCompanion.thalles, [],
+  "A plan-only migration is excluded even when it shares a protocol with a chip swap.");
 
 const titularityWithMigration = filterNonAuditableOperations([
   { transactionKey: "9014", operation: "troca titularidade" },
