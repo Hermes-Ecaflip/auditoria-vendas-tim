@@ -12,7 +12,7 @@ import threading
 import time
 from urllib.request import urlopen
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import uvicorn
@@ -129,14 +129,9 @@ def main() -> int:
 
     web_root = bundle
 
-    # Personaliza o servidor HTTP local para reduzir mensagens técnicas no terminal.
-    class QuietHandler(SimpleHTTPRequestHandler):
-        def end_headers(self):
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            super().end_headers()
-
-        def log_message(self, _format, *_args):
-            pass
+    # Interface servida somente com lista branca de arquivos e Host local (static_server.py).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from static_server import LocalUiHandler as QuietHandler
 
     static_server = ThreadingHTTPServer(
         ("127.0.0.1", 8000), partial(QuietHandler, directory=str(web_root))

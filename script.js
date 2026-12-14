@@ -168,7 +168,14 @@
   // ============================================================
   // 3. SALVAMENTO, HISTÓRICO E RETOMADA DE AUDITORIAS
   // ============================================================
-  const makeAuditId = () => window.crypto?.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+  // Identificador UUID v4 (exigido pelo servidor central), mesmo sem crypto.randomUUID.
+  const makeAuditId = () => {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map(value => value.toString(16).padStart(2, "0")).join("");
+    return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+  };
   // Monta o objeto completo que representa a auditoria atual.
   function auditRecord() {
     const createdAt = state.auditCreatedAt || new Date().toISOString();
@@ -195,7 +202,17 @@
   }
   const centralSyncedAudits = new Set();
   const centralUploadedFiles = new Set();
-  // Sincroniza o estado da auditoria com o serviço central.
+  // Impressão digital de cada venda já confirmada no servidor (por auditoria).
+  const centralSyncedRows = new Map();
+  const rowFingerprint = row => JSON.stringify(row);
+  function rememberSyncedRows(rows) {
+    const known = centralSyncedRows.get(state.auditId) || new Map();
+    rows.forEach(row => known.set(String(row.id), rowFingerprint(row)));
+    centralSyncedRows.set(state.auditId, known);
+  }
+  // Sincroniza a auditoria com o serviço central de forma incremental e idempotente:
+  // cria uma vez com o conjunto completo e depois envia só as vendas alteradas (PATCH),
+  // que o servidor mescla por id sem duplicar nem apagar resultados já salvos.
   async function syncCentralAudit() {
     if (!centralToken || !centralShopId || !state.auditId) return;
     const rows = state.results;
@@ -210,21 +227,36 @@
       errors: rows.filter(row => row.cbcfSaleCheck?.status === "cbcf_lookup_error").length,
       rulesVersion: Engine.RULES_VERSION
     };
-    state.auditRevision = Math.max(1, Number(state.auditRevision || 1));
-    if (centralSyncedAudits.has(state.auditId)) state.auditRevision += 1;
-    const record = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary, results: rows, revision: state.auditRevision };
+    const base = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary };
+    const auditPath = "/api/audits/" + encodeURIComponent(state.auditId);
+    const patch = async changed => {
+      const revision = Math.max(1, Number(state.auditRevision || 1)) + 1;
+      const response = await centralRequest(auditPath + "/results", { method: "PATCH", body: JSON.stringify({ ...base, revision, results: changed }) });
+      state.auditRevision = Number(response.revision) || revision;
+      rememberSyncedRows(changed);
+    };
     if (!centralSyncedAudits.has(state.auditId)) {
       try {
-        const created = await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...record }) });
-        if (Number(created.revision)) state.auditRevision = Number(created.revision);
+        const created = await centralRequest("/api/audits", { method: "POST", body: JSON.stringify({ id: state.auditId, shop_id: centralShopId, ...base, results: rows, revision: 1 }) });
+        state.auditRevision = Number(created.revision) || 1;
+        rememberSyncedRows(rows);
       } catch (error) {
-        if (!/409|já existe/i.test(error.message)) throw error;
-        await centralRequest("/api/audits/" + encodeURIComponent(state.auditId));
-        await centralRequest("/api/audits/" + encodeURIComponent(state.auditId), { method: "PUT", body: JSON.stringify(record) });
+        if (!/409|já existe|incompletos/i.test(error.message)) throw error;
+        const remote = await centralRequest(auditPath);
+        state.auditRevision = Number(remote.revision) || 1;
+        await patch(rows);
       }
       centralSyncedAudits.add(state.auditId);
     } else {
-      await centralRequest("/api/audits/" + encodeURIComponent(state.auditId), { method: "PUT", body: JSON.stringify(record) });
+      const known = centralSyncedRows.get(state.auditId) || new Map();
+      const changed = rows.filter(row => known.get(String(row.id)) !== rowFingerprint(row));
+      try { await patch(changed); }
+      catch (error) {
+        if (!/fora de sequência|409/i.test(error.message)) throw error;
+        const remote = await centralRequest(auditPath);
+        state.auditRevision = Number(remote.revision) || state.auditRevision;
+        await patch(changed);
+      }
     }
     for (const file of [state.datasysFile, state.thallesFile]) {
       if (!file) continue;
@@ -382,7 +414,7 @@
         const remote = await centralRequest("/api/audits/" + encodeURIComponent(id));
         audit = {
           id: remote.id, createdAt: remote.created_at, updatedAt: remote.updated_at,
-          status: remote.status, durationSeconds: remote.duration_seconds || 0, files: [], results: remote.results || [],
+          status: remote.status, revision: remote.revision, durationSeconds: remote.duration_seconds || 0, files: [], results: remote.results || [],
           cbcfByGsm: Object.fromEntries((remote.results || []).filter(row => row.cbcfBatch)
             .map(row => [digits(row.gsm), row.cbcfBatch]))
         };
