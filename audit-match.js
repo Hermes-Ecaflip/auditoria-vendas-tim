@@ -230,7 +230,9 @@
     const op = operationText(row);
     const tokens = new Set(tokensOf(operationFields(row)));
     // "desativação" e "reativação" não são ativações de venda.
-    const activation = /(?<!des|re)ativacao|(?<!des|re)ativ(?:pos|cont|pre|plano|fat|ctrl)|habilitacaodelinha/.test(op) || tokens.has("ativ");
+    // "DEPENDENTE FAMILIA + CHIP" é a ativação de uma linha dependente (sem troca/substituição de chip).
+    const dependentWithChip = /dependente/.test(op) && /chip/.test(op) && !/troca|trc|substitu|reposi/.test(op);
+    const activation = /(?<!des|re)ativacao|(?<!des|re)ativ(?:pos|cont|pre|plano|fat|ctrl)|habilitacaodelinha/.test(op) || tokens.has("ativ") || dependentWithChip;
     const migration = /migr/.test(op);
     const planChange = /trcplano|trocadeplano|trocaplano|mudancadeplano|mudancaplano|alteracaodeplano|alteracaoplano|upgrade|downgrade/.test(op);
     const portability = /portabilidade|portab/.test(op) || tokens.has("port") || /^port(?:pos|cont|pre|in|fat)/.test(op);

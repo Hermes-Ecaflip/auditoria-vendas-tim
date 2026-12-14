@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.14-r3";
+  const RULES_VERSION = "2026.12.14-r4";
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
@@ -39,7 +39,7 @@
     customer: ["nomecliente", "nomedocliente", "cliente", "assinante", "nome", "titular"],
     cpfCnpj: ["cpfcnpj", "cpfcliente", "cnpjcliente", "documentodocliente", "numerodocumento", "documento", "cpf", "cnpj"],
     operation: ["operacao", "tipooperacao", "tipodeoperacao", "tipodevenda"],
-    modality: ["modalidadedevenda", "modalidade", "descricaocomercial", "descricao"],
+    modality: ["modalidadedevenda", "modalidadevenda", "modalidade", "descricaocomercial", "descricao"],
     orderType: ["tipopedido", "tipodepedido"],
     saleId: ["numeropv", "iddopacote", "idpacote", "pedido"],
     date: ["datapedido", "datadatransacao", "datavenda", "datadavenda", "datadecriacao"],
@@ -186,7 +186,8 @@
     const M = Match();
     const serial = clean(item.imei);
     if (source === "Thalles") {
-      const opText = normalize([item.operation, item.modality].join(" "));
+      // "Sem Venda de Aparelho/Acessório" (pacote de documentação de plano) NÃO é venda de aparelho.
+      const opText = normalize([item.operation, item.modality].join(" ")).replace(/sem\s*venda\s*de\s*aparelho(\s*\/?\s*acessorio)?/g, "");
       const deviceContext = /aparelho|smartphone|celular/.test(opText);
       const serialType = M.classifySerialIdentifier(serial, deviceContext ? "aparelho" : "");
       item.serialType = serialType;
