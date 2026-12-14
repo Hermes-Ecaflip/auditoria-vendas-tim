@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Table, Column, create_engine, select
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Table, Column, create_engine, select, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -533,15 +533,23 @@ def patch_audit_results(audit_id: str, payload: AuditResultsPatch, user: User = 
     merged = _merge_results(audit.results, payload.results)
     if len(merged) > MAX_RESULTS:
         raise HTTPException(413, "Quantidade de resultados acima do limite")
-    previous = audit.status
-    audit.results = merged
-    audit.revision = payload.revision
-    audit.status, audit.total_sales = payload.status, payload.total_sales
-    audit.duration_seconds, audit.summary = payload.duration_seconds, payload.summary
+    previous, expected_revision = audit.status, audit.revision
+    # Concorrência otimista: só grava se ninguém alterou a auditoria desde a leitura.
+    updated = db.execute(
+        update(Audit)
+        .where(Audit.id == audit.id, Audit.revision == expected_revision)
+        .values(results=merged, revision=payload.revision, status=payload.status, total_sales=payload.total_sales,
+                duration_seconds=payload.duration_seconds, summary=payload.summary,
+                updated_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "Checkpoint recebido fora de sequência (atualização concorrente)")
     db.add(AuditEvent(audit_id=audit.id, actor_id=user.id, event_type="results_merged",
-                      details={"from": previous, "to": payload.status, "changed": len(payload.results), "revision": audit.revision}))
+                      details={"from": previous, "to": payload.status, "changed": len(payload.results), "revision": payload.revision}))
     db.commit()
-    return {"id": audit.id, "status": audit.status, "revision": audit.revision, "results_count": len(merged)}
+    return {"id": audit.id, "status": payload.status, "revision": payload.revision, "results_count": len(merged)}
 
 
 @app.get("/api/audits")

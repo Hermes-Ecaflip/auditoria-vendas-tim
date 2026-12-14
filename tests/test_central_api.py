@@ -206,6 +206,32 @@ class CentralApiTests(unittest.TestCase):
             blocked = client.post("/api/auth/login", json={"email": "bloqueio@example.test", "password": "bloqueio-test-password-123"})
             self.assertEqual(blocked.status_code, 429)
 
+    def test_concurrent_patches_never_lose_or_duplicate_results(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with TestClient(app) as client:
+            headers = self._admin_headers(client)
+            shop_id = client.post("/api/admin/shops", headers=headers, json={"name": "Loja Concorrência"}).json()["id"]
+            audit_id = "00000000-0000-4000-8000-000000000020"
+            client.post("/api/audits", headers=headers, json={
+                "id": audit_id, "shop_id": shop_id, "status": "running", "total_sales": 20,
+                "results": [{"id": f"d{index}", "c": "pending"} for index in range(20)]})
+
+            def send(index):
+                return client.patch(f"/api/audits/{audit_id}/results", headers=headers, json={
+                    "revision": 2, "status": "running", "total_sales": 20, "results": [{"id": f"d{index}", "c": "released"}]
+                }).status_code
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                statuses = list(pool.map(send, range(8)))
+            self.assertTrue(all(status in (200, 409) for status in statuses), statuses)
+            audit = client.get("/api/audits/" + audit_id, headers=headers).json()
+            ids = [item["id"] for item in audit["results"]]
+            self.assertEqual(len(ids), 20)
+            self.assertEqual(len(set(ids)), 20)
+            self.assertEqual(audit["revision"], 2)
+            # Exatamente uma alteração da revisão 2 foi aplicada; as demais foram idempotentes ou recusadas.
+            self.assertEqual(sum(1 for item in audit["results"] if item["c"] == "released"), 1)
+
     def test_security_headers_on_api(self):
         with TestClient(app) as client:
             response = client.get("/health")

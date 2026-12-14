@@ -12,9 +12,16 @@
   const descriptionHeaders = new Set(["aparelho","descricaocomercial","descricaosap","descricao","produtodescricao","produto","nomeproduto"]);
 
   // Normaliza descrições para comparar nomes de produtos sem depender de acentos ou pontuação.
+  const normalizedCache = new Map();
   function normalize(value) {
-    return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = String(value ?? "");
+    let result = normalizedCache.get(key);
+    if (result === undefined) {
+      result = key.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normalizedCache.size > 20000) normalizedCache.clear();
+      normalizedCache.set(key, result);
+    }
+    return result;
   }
   // Mantém apenas dígitos em códigos e identificadores.
   function digits(value) {

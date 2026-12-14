@@ -163,8 +163,17 @@
     return resolved;
   }
   // Normaliza cabeçalhos para comparar textos com acentos, espaços e pontuação diferentes.
+  // Memoizado: cabeçalhos e códigos de operação se repetem em milhares de linhas.
+  const normalizedCache = new Map();
   function normalizeHeader(value) {
-    return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = String(value ?? "");
+    let result = normalizedCache.get(key);
+    if (result === undefined) {
+      result = key.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normalizedCache.size > 20000) normalizedCache.clear();
+      normalizedCache.set(key, result);
+    }
+    return result;
   }
 
   // ------------------------------------------------------------
@@ -179,11 +188,13 @@
     const text = plainText(value);
     return text ? text.split(" ") : [];
   }
+  const aliasSets = new WeakMap();
   // Lê um campo da linha original pelo nome normalizado do cabeçalho.
   function rawField(row, aliases) {
     const raw = row?.raw;
     if (!raw || typeof raw !== "object") return "";
-    const wanted = new Set(aliases.map(normalizeHeader));
+    let wanted = aliasSets.get(aliases);
+    if (!wanted) { wanted = new Set(aliases.map(normalizeHeader)); aliasSets.set(aliases, wanted); }
     for (const [key, value] of Object.entries(raw)) {
       if (wanted.has(normalizeHeader(key)) && String(value ?? "").trim()) return String(value).trim();
     }
@@ -572,13 +583,14 @@
   // O contrato é comparado pelo número completo (somente dígitos, zeros preservados).
   function evaluateThallesDocumentation(datasysRows, thallesRows) {
     const dsRows = Array.isArray(datasysRows) ? datasysRows : [];
+    // Aceita as linhas Thalles ou um Set de contratos já calculado (evita custo quadrático).
     const thRows = Array.isArray(thallesRows) ? thallesRows : [];
     const types = [...new Set(dsRows.map(requiredThallesDocumentType).filter(Boolean))];
     const contractNumbers = rows => [...new Set(rows
       .map(row => String(row?.contract || "").replace(/[^0-9]/g, ""))
       .filter(Boolean))];
     const datasysContracts = contractNumbers(dsRows);
-    const thallesContracts = new Set(contractNumbers(thRows));
+    const thallesContracts = thallesRows instanceof Set ? thallesRows : new Set(contractNumbers(thRows));
     const contract = types.length > 0 && datasysContracts.length === 1 ? datasysContracts[0] : "";
     const found = Boolean(contract && thallesContracts.has(contract));
     const missing = types.length > 0 && Boolean(contract) && !found;

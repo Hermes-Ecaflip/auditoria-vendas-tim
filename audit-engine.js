@@ -94,14 +94,18 @@
     return headerKeywords.filter(key => cells.some(cell => cell === key || cell.includes(key))).length;
   }
   // Localiza o cabeçalho entre as 12 primeiras linhas não vazias (relatórios com título/logotipo).
+  // Linhas vazias são ignoradas, mas o número original da linha é preservado (linha de origem).
   function findHeaderRow(matrix) {
-    const rows = (Array.isArray(matrix) ? matrix : []).filter(row => Array.isArray(row) && row.some(cell => clean(cell) !== ""));
+    const entries = (Array.isArray(matrix) ? matrix : [])
+      .map((row, index) => ({ row, index }))
+      .filter(entry => Array.isArray(entry.row) && entry.row.some(cell => clean(cell) !== ""));
+    const rows = entries.map(entry => entry.row);
     let headerIndex = 0, bestScore = -1;
     rows.slice(0, 12).forEach((row, index) => {
       const score = headerScore(row);
       if (score > bestScore) { bestScore = score; headerIndex = index; }
     });
-    return { rows, headerIndex, score: bestScore };
+    return { rows, entries, headerIndex, score: bestScore, headerMatrixIndex: entries[headerIndex] ? entries[headerIndex].index : 0 };
   }
   // Aba Thalles compatível: possui GSM e um identificador (pacote, protocolo ou Siebel).
   function isThallesSheet(matrix) {
@@ -133,10 +137,11 @@
   }
 
   // Converte uma matriz de células em linhas padronizadas.
-  function convertSheet(matrix, source, sheetName = "", sourceOffset = 0) {
+  // rowOffset: número de linhas acima do início da matriz na planilha (intervalo !ref do Excel).
+  function convertSheet(matrix, source, sheetName = "", sourceOffset = 0, rowOffset = 0) {
     const M = Match();
-    const { rows, headerIndex } = findHeaderRow(matrix);
-    if (rows.length < 2) throw new Error("A aba " + (sheetName || source) + " não contém linhas suficientes para leitura.");
+    const { rows, entries, headerIndex, headerMatrixIndex } = findHeaderRow(matrix);
+    if (rows.length < 1) throw new Error("A aba " + (sheetName || source) + " está vazia ou sem cabeçalho reconhecível.");
     const headers = uniqueHeaders(rows[headerIndex]);
     const columns = {};
     Object.keys(aliases).forEach(key => { columns[key] = findColumn(headers, key); });
@@ -146,7 +151,7 @@
     if (!columns.gsm) columns.gsm = columns.phone;
     const documentColumns = M.customerDocumentColumns(headers);
     const parsed = [];
-    rows.slice(headerIndex + 1).forEach((values, sourceIndex) => {
+    entries.slice(headerIndex + 1).forEach(({ row: values, index: matrixIndex }) => {
       const raw = {};
       headers.forEach((header, index) => { raw[header] = values[index] ?? ""; });
       if (!Object.values(raw).some(value => clean(value) !== "")) return;
@@ -155,7 +160,7 @@
       item.productCode = columns.productCode ? digits(raw[columns.productCode]) : "";
       item.productDescription = columns.productDescription ? clean(raw[columns.productDescription]) : "";
       item.storeCode = storeCodeHeader ? clean(raw[storeCodeHeader]) : "";
-      item.sheetRow = headerIndex + sourceIndex + 2;
+      item.sheetRow = rowOffset + matrixIndex + 1;
       item.sourceRow = sourceOffset + item.sheetRow;
       item.sourceSheet = sheetName;
       item.saleDateISO = M.parseDateOnly(columns.date ? raw[columns.date] : "");
@@ -172,7 +177,7 @@
       classifyItemSerial(item, source);
       parsed.push(item);
     });
-    return { rows: parsed, columns, headers, headerRow: headerIndex + 1, totalRead: parsed.length };
+    return { rows: parsed, columns, headers, headerRow: rowOffset + headerMatrixIndex + 1, totalRead: parsed.length };
   }
 
   // Classifica o item e separa IMEI (aparelho), ICCID (chip) e serial de acessório.
@@ -345,7 +350,7 @@
     return values[0] || fallback;
   };
 
-  function buildResult({ id, datasysRows, thallesRows, mergeMethod, matchType, source, thallesUniverse, fallback }) {
+  function buildResult({ id, datasysRows, thallesRows, mergeMethod, matchType, source, thallesUniverse, thallesContracts, fallback }) {
     const M = Match();
     const dsRows = datasysRows || [];
     const thRows = thallesRows || [];
@@ -356,7 +361,7 @@
     const errors = [];
     let documentation = { required: false, types: [], contract: "", found: false, missing: false, ambiguous: false };
     if (dsRows.length) {
-      documentation = M.evaluateThallesDocumentation(dsRows, thallesUniverse || thRows);
+      documentation = M.evaluateThallesDocumentation(dsRows, thallesContracts || thallesUniverse || thRows);
       if (documentation.missing) {
         errors.push("Documentação não enviada — " + documentation.types.join(", ") + ": contrato " + documentation.contract + " não localizado no relatório Thalles.");
       }
@@ -472,6 +477,7 @@
       thallesByTransaction.get(row.transactionKey).push(index);
     });
     const fallbackMatches = M.buildFallbackMatches(datasys, thalles);
+    const thallesContracts = new Set(thalles.map(row => digits(row.contract)).filter(Boolean));
     const inferredStoreNames = M.inferThallesStoreNames(datasys, thalles, fallbackMatches);
     thalles.forEach(row => {
       const inferred = inferredStoreNames.get(String(row.storeCode || "").trim());
@@ -527,7 +533,7 @@
       thIndexes.forEach(index => usedThalles.add(index));
       results.push(buildResult({
         id: "d" + firstIndex, datasysRows: dsRows, thallesRows: thIndexes.map(index => thalles[index]),
-        mergeMethod, matchType, source: "Datasys", thallesUniverse: thalles, fallback
+        mergeMethod, matchType, source: "Datasys", thallesContracts, fallback
       }));
     });
 
@@ -643,8 +649,8 @@
     const groups = new Map();
     rows.forEach(row => {
       if (!row.saleId && !row.transactionKey) return;
-      const key = [row.saleId, row.transactionKey, row.productCode, normalize(row.productDescription), normalize(row.imei),
-        row.gsmKey, normalize(row.operation), row.planKey].join("|").toUpperCase();
+      // Cópia = linha idêntica em todas as colunas (contrato, data e CPF inclusos).
+      const key = JSON.stringify(Object.values(row.raw || {}).map(value => clean(value)));
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(row);
     });
@@ -654,7 +660,7 @@
       entries.slice(1).forEach(row => duplicates.push({
         source: "Datasys", sourceSheet: row.sourceSheet || "", sourceRow: row.sheetRow || row.sourceRow || "",
         packageKey: row.saleId || row.transactionKey, conflictFields: [],
-        reason: "Linha Datasys repetida (mesmo pedido, item, serial, GSM e operação). Preservada para revisão; não contada duas vezes.",
+        reason: "Linha Datasys idêntica a outra (todas as colunas). Preservada para revisão; não contada duas vezes.",
         original: row
       }));
     });
@@ -665,16 +671,18 @@
   function runAudit({ datasysSheet, thallesSheets }) {
     const M = Match();
     if (!datasysSheet || !Array.isArray(thallesSheets) || !thallesSheets.length) throw new Error("Informe as abas Datasys e Thalles.");
-    const datasys = convertSheet(datasysSheet.matrix, "Datasys", datasysSheet.sheetName || "");
-    const thallesParsed = thallesSheets.map((sheet, index) => convertSheet(sheet.matrix, "Thalles", sheet.sheetName || "", (index + 1) * 1000000));
+    const datasys = convertSheet(datasysSheet.matrix, "Datasys", datasysSheet.sheetName || "", 0, datasysSheet.rowOffset || 0);
+    const thallesParsed = thallesSheets.map((sheet, index) => convertSheet(sheet.matrix, "Thalles", sheet.sheetName || "", (index + 1) * 1000000, sheet.rowOffset || 0));
     const thallesAllRows = thallesParsed.flatMap(sheet => sheet.rows);
     const thallesDeduped = Thales().deduplicateThallesRows(thallesAllRows);
     const datasysCopies = collectDatasysCopies(datasys.rows);
     const copyRows = new Set(datasysCopies.map(item => item.original));
     const datasysUnique = datasys.rows.filter(row => !copyRows.has(row));
     const scope = M.filterNonAuditableOperations(datasysUnique, thallesDeduped.rows);
-    if (!scope.datasys.length && !scope.thalles.length) {
-      throw new Error("Não encontrei registros elegíveis nos relatórios Datasys e Thalles. Confira as abas e os cabeçalhos.");
+    // Nenhuma linha lida = arquivo/aba errado. Linhas lidas mas todas fora do escopo é um
+    // resultado válido (zero vendas auditáveis, com os motivos de exclusão no resumo).
+    if (!datasys.totalRead && !thallesAllRows.length) {
+      throw new Error("Não encontrei registros nos relatórios Datasys e Thalles. Confira as abas e os cabeçalhos.");
     }
     const comparison = compareReports(scope.datasys, scope.thalles);
     const unnamed = comparison.filter(row => !M.isNamedStore(row.store));
@@ -825,10 +833,12 @@
       sheets = (workbook.SheetNames || []).map(name => {
         const sheet = workbook.Sheets[name];
         normalizeDateCells(XLSX, sheet);
-        return { sheetName: name, matrix: XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false, blankrows: false }) };
+        const range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : { s: { r: 0 } };
+        return { sheetName: name, rowOffset: range.s.r,
+          matrix: XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false, blankrows: true }) };
       });
     }
-    const nonEmpty = sheets.filter(sheet => Array.isArray(sheet.matrix) && sheet.matrix.length >= 2);
+    const nonEmpty = sheets.filter(sheet => Array.isArray(sheet.matrix) && sheet.matrix.filter(row => Array.isArray(row) && row.some(cell => clean(cell) !== "")).length >= 2);
     let selected;
     if (source === "Thalles") {
       selected = nonEmpty.filter(sheet => isThallesSheet(sheet.matrix));
