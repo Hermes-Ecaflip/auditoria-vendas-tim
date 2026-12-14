@@ -1,7 +1,7 @@
 // TESTES DAS REGRAS DE CRUZAMENTO: correspondência, elegibilidade, exclusões e CBCF.
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -171,6 +171,36 @@ assert.equal(isPrepaidPlanSale({ operation: "migr_pre_pos_fat", plan: "TIM Black
 assert.equal(isPlanSaleOperation({ operation: "trc_plano" }), true);
 assert.equal(filterChipSwapRows([], [{ transactionKey: "9013", operation: "trc_plano", plan: "TIM Controle" }]).thalles.length, 1,
   "Plan changes must remain in the audit.");
+
+assert.equal(isPlanOnlyOperation({ operation: "ativ_pos_fat", plan: "TIM Black" }), true);
+assert.equal(isPlanOnlyOperation({ operation: "migr_pre_pos_fat", plan: "TIM Black" }), true);
+assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), true);
+assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Controle" }), false,
+  "A normal plan change is not treated as a dependent-plan operation.");
+assert.equal(isPlanOnlyOperation({
+  operation: "ativ_pos_fat",
+  raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
+  imeiKey: "357066766589337"
+}), false, "A product row is retained even when its operation field contains a plan activation.");
+
+const planOnlyFilter = filterNonAuditableOperations([
+  { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
+  { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" },
+  { transactionKey: "9021", operation: "migr_pre_pos_fat", plan: "TIM Black" },
+  { transactionKey: "9022", operation: "trc_plano", plan: "TIM Black Dependente Família" }
+], [
+  { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
+  { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
+]);
+assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho"]);
+assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["venda_aparelho"]);
+assert.equal(planOnlyFilter.ignoredPlanOperations, 4,
+  "Plan-only activation, migration and dependent-plan rows are excluded, but the device product row remains.");
+assert.deepEqual(filterNonAuditableAuditResults([
+  { operation: "ativ_pos_fat" },
+  { operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
+]).map(item => item.operation), ["venda_aparelho"]);
+
 assert.equal(isPlanSaleOperation({ operation: "ativ_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_pos_fat" }), true);
@@ -200,7 +230,7 @@ assert.equal(requiresCbcfForSale({
   operation: "ativ_pos_fat",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), true, "A plan activation with a device still requires plan fidelity.");
+}), false, "A device sold with a plan activation is audited as a device, not as a plan sale.");
 assert.equal(isPortabilityOperation({ modality: "Portabilidade Controle" }), true);
 assert.equal(isPortabilityOperation({ orderType: "Portabilidade Pós" }), true);
 assert.equal(isPortabilityOperation({ operation: "ativ_cont_fat" }), false);
