@@ -1,9 +1,9 @@
-"""Testes básicos da interface e do fluxo de importação dos relatórios."""
-"""Synthetic browser smoke test for local report import (CBCF is deliberately mocked)."""
+"""Smoke test da interface: importação local de relatórios sintéticos (CBCF simulado, nunca real)."""
 from __future__ import annotations
 
 import asyncio
 import csv
+import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
@@ -50,22 +50,24 @@ async def run() -> None:
     with tempfile.TemporaryDirectory(prefix="telecel-ui-smoke-") as directory:
         test_data = Path(directory)
         _write_xlsx(test_data / "datasys.xlsx", [
-            ["GSM", "Nome Cliente", "Loja", "Vendedor", "Pedido", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação"],
-            ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "PV-9001", "09/12/2026", "", "Green", "Ativação"],
-            ["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "PV-9002", "09/12/2026", "", "Green", "Ativação"],
+            ["GSM", "Nome Cliente", "Loja", "Vendedor", "Pedido", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação", "Grupo Estoque", "Serial"],
+            ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "APARELHOS", "356938035643809"],
+            ["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "PV-9002", "09/12/2026", "TIM Black", "Green", "Ativação", "", ""],
         ], "RelTotalAtivacoesExport")
         with (test_data / "thalles.csv").open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação"])
-            writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Ativação"])
-            writer.writerow(["61999990003", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "", "Green", "Ativação"])
-            writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit"])
+            writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação", "IMEI"])
+            writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "356938035643809"])
+            writer.writerow(["61999990003", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Black", "Green", "Ativação", ""])
+            writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit", ""])
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *args, **kwargs: _QuietHandler(*args, directory=str(ROOT), **kwargs))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch(headless=True, channel="chromium")
+                # Em ambientes com navegador pré-instalado, aponte PLAYWRIGHT_CHROMIUM_EXECUTABLE.
+                executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None
+                browser = await playwright.chromium.launch(headless=True, executable_path=executable)
                 page = await browser.new_page()
                 page_errors: list[str] = []
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
@@ -91,7 +93,7 @@ async def run() -> None:
                     timeout=15000,
                 )
                 await page.wait_for_function(
-                    "() => (document.querySelector('#mapping-hint')?.textContent || '').includes('1 troca de chip foi excluída da auditoria')",
+                    "() => /1 troca.{0,20}titularidade/i.test(document.querySelector('#mapping-hint')?.textContent || '')",
                     timeout=15000,
                 )
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "3"
@@ -122,7 +124,7 @@ async def run() -> None:
                     all_xml = "".join(report.read(name).decode("utf-8", errors="ignore") for name in report.namelist() if name.endswith(".xml"))
                     assert "Troca de chip ignorada" not in all_xml and "troca_tit" not in all_xml, "Troca de chip vazou para o relatório"
                 assert not page_errors, page_errors
-                print("OK: Datasys e Thales importados; 3 resultados restaurados do histórico; 1 liberado e 2 pendentes; 1 troca_tit excluída; 7 abas de auditoria + instruções; CBCF mockado.")
+                print("OK: Datasys e Thales importados; 3 resultados restaurados do histórico; 1 aparelho aprovado e 2 pendentes; 1 troca de titularidade excluída; Resumo + 7 abas de auditoria + Instruções; CBCF simulado.")
                 await browser.close()
         finally:
             server.shutdown()
