@@ -211,6 +211,14 @@ assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
 ]).map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"]);
 
+const productInThallesSuppressesPlanInDatasys = filterNonAuditableOperations(
+  [{ transactionKey: "9030", operation: "ativ_pos_fat", plan: "TIM Black" }],
+  [{ transactionKey: "9030", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }]
+);
+assert.deepEqual(productInThallesSuppressesPlanInDatasys.datasys, [],
+  "A product on either source suppresses the associated plan row across the same transaction.");
+assert.equal(productInThallesSuppressesPlanInDatasys.thalles.length, 1);
+
 assert.equal(isPlanSaleOperation({ operation: "ativ_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_pos_fat" }), true);
