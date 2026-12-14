@@ -77,11 +77,11 @@ assert.equal(isNonAuditableOperation({ operation: "troca de titularidade" }), tr
 const trocaTitWithMigration = { transactionKey: "9011", operation: "troca_tit" };
 const migrationWithTrocaTit = { transactionKey: "9011", operation: "migr_pre_pos_fat", plan: "TIM Black" };
 const excludedTrocaTit = filterNonAuditableOperations([trocaTitWithMigration, migrationWithTrocaTit], []);
-assert.deepEqual(excludedTrocaTit.datasys, [],
-  "Both an ownership transfer and a plan-only migration must be excluded, even when they share a transaction.");
-assert.equal(excludedTrocaTit.ignoredCount, 2);
+assert.deepEqual(excludedTrocaTit.datasys, [migrationWithTrocaTit],
+  "The ownership transfer must be excluded, but the normal plan-only migration remains auditable.");
+assert.equal(excludedTrocaTit.ignoredCount, 1);
 assert.equal(excludedTrocaTit.ignoredOwnershipTransfers, 1);
-assert.equal(excludedTrocaTit.ignoredPlanOperations, 1);
+assert.equal(excludedTrocaTit.ignoredPlanOperations, 0);
 assert.equal(excludedTrocaTit.ignoredChipSwaps, 0);
 
 const excludedThallesTrocaTit = filterNonAuditableOperations([], [
