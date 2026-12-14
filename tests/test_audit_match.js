@@ -223,6 +223,16 @@ assert.equal(requiresCbcfForSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }
 assert.equal(isExpressOrFitPlan({ plan: "TIM CONTROLE FIT MENSAL 1.0" }), true);
 assert.equal(isExpressOrFitPlan({ plan: "TIM Black A Express 9 1" }), true);
 assert.equal(isDeviceOrAccessorySale({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), true);
+const activatedTimAccessory = {
+  operation: "ativ_pos_fat",
+  raw: { "Grupo Estoque": "Acessório", "Tipo Produto": "AC", "Cod Produto": "4017240" }
+};
+assert.equal(isPlanOnlyOperation(activatedTimAccessory), false,
+  "A TIM accessory row remains in scope even when its operation contains a plan activation.");
+assert.equal(requiresCbcfForSale(activatedTimAccessory), true,
+  "A TIM accessory keeps its own CBCF validation, not the associated plan validation.");
+assert.equal(requiredThallesDocumentType(activatedTimAccessory), "Acessório TIM");
+
 assert.equal(requiresCbcfForSale({
   operation: "fid_base",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
