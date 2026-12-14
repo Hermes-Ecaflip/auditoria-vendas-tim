@@ -1,6 +1,5 @@
 # BUILD WINDOWS: prepara dependências, empacota o aplicativo e gera o instalador.
 # 1. Caminhos e dependências do ambiente de compilação
-# 1. Caminhos e dependências do ambiente de compilação
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $python = Join-Path $repo "both-local/.venv/Scripts/python.exe"
@@ -14,7 +13,6 @@ if (-not (Test-Path -LiteralPath $python)) {
   throw "Ambiente Python de build ausente. Crie both-local/.venv antes de compilar."
 }
 
-# 2. Instalação das dependências de build
 # 2. Instalação das dependências de build
 & $python -m pip install -r (Join-Path $repo "both-local/requirements.txt") -r (Join-Path $PSScriptRoot "requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "Falha instalando dependências de empacotamento." }
@@ -96,9 +94,8 @@ Get-ChildItem -LiteralPath $browserRoot -Directory -Filter "chromium_headless_sh
 if ($LASTEXITCODE -ne 0) { throw "Falha preparando Chromium local do agente CBCF." }
 
 $dist = Join-Path $repo "dist"
-$work = Join-Path $buildRoot "# 4. Empacotamento do serviço e da interface desktop
-# 3. Empacotamento do serviço e da interface desktop
-pyinstaller"
+# 4. Empacotamento do serviço e da interface desktop
+$work = Join-Path $buildRoot "pyinstaller"
 $dataFiles = @()
 foreach ($file in @(
   "index.html", "script.js", "audit-products.js", "audit-match.js", "audit-thales.js", "audit-store.js", "styles.css", "SHEETJS-LICENSE.txt", "XLSX-JS-STYLE-LICENSE.txt",
