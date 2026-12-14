@@ -1,7 +1,8 @@
 name: Build Telecel Both Windows installer
 
-# Build: em push na main e manualmente (somente artefato, nunca publica).
-# Release: em tag vX.Y.Z; também permite reparar v1.1.0 quando a Release já existe.
+# Build: em push na main e manualmente.
+# Release: automaticamente após testes e build aprovados na main,
+# ou manualmente quando uma tag vX.Y.Z for enviada.
 on:
   workflow_dispatch:
   push:
@@ -76,8 +77,8 @@ jobs:
   release:
     needs: build-installer
     if: |
-      (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
-      (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[repair-release-v1.1.0]'))
+      (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+      (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,7 +86,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Resolve and validate release target
+      - name: Resolve release version and avoid duplicate publication
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,47 +94,40 @@ jobs:
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             tag="$GITHUB_REF_NAME"
-            expected_commit="$GITHUB_SHA"
+            if [[ "$tag" != "v${{ needs.build-installer.outputs.version }}" ]]; then
+              echo "A tag $tag não corresponde à versão do projeto."
+              exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             tag="v${{ needs.build-installer.outputs.version }}"
-            expected_commit="3278a7cb4bb66be6c2f34cbb4c7f3af74a2781e0"
-            changed_files="$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)"
-            if [[ "$changed_files" != ".github/workflows/windows-installer.yml" ]]; then
-              echo "Reparo permitido somente quando este commit alterar apenas o workflow do instalador."
-              exit 1
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null 2>&1; then
+              echo "A Release $tag já existe; nenhuma publicação duplicada será feita."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
             fi
-            if [[ "$tag" != "v1.1.0" ]]; then
-              echo "Este reparo está limitado à versão v1.1.0."
-              exit 1
-            fi
-          fi
-
-          if [[ "$tag" != "v${{ needs.build-installer.outputs.version }}" ]]; then
-            echo "A tag $tag não corresponde à versão do projeto."
-            exit 1
-          fi
-
-          actual_tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')"
-          if [[ "$actual_tag_commit" != "$expected_commit" ]]; then
-            echo "A tag $tag aponta para $actual_tag_commit, esperado $expected_commit."
-            exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Download tested installer (same workflow run)
+        if: steps.target.outputs.publish == 'true'
         uses: actions/download-artifact@v4
         with:
           name: TelecelBothSetup-${{ needs.build-installer.outputs.version }}-${{ github.sha }}
           path: dist/installer
       - name: Verify artifact hash
+        if: steps.target.outputs.publish == 'true'
         shell: bash
         run: |
           cd dist/installer
           sha256sum -c TelecelBothSetup.exe.sha256
           test "$(cut -d' ' -f1 TelecelBothSetup.exe.sha256)" = "${{ needs.build-installer.outputs.sha256 }}"
-      - name: Publish or update GitHub Release
+      - name: Publish GitHub Release
+        if: steps.target.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.target.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Telecel Both ${{ steps.target.outputs.tag }}
           body: |
             Instalador do Telecel Both gerado após aprovação dos testes automatizados.
