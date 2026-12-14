@@ -1,3 +1,5 @@
+// REGRAS DE NEGÓCIO: escopo (entra/ignorado), classificação de produto, vínculo alternativo,
+// documentação exigida e exigência de CBCF. Sem DOM; usado pelo navegador e pelos testes.
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;

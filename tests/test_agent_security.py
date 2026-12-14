@@ -39,6 +39,11 @@ class AgentSecurityTests(unittest.TestCase):
         response = self.client.post("/api/cbcf/batch-fidelities", json={"gsms": ["123"]})
         self.assertEqual(response.status_code, 422)
 
+    def test_browser_does_not_hide_automation_from_portal(self):
+        source = Path(agent.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("AutomationControlled", source)
+        self.assertNotIn("navigator.webdriver", source)
+
 
 if __name__ == "__main__":
     unittest.main()

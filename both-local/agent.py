@@ -88,7 +88,8 @@ async def _launch_browser(headless: bool) -> None:
     _context = await _playwright.chromium.launch_persistent_context(
         user_data_dir=str(PROFILE_DIR), headless=headless,
         viewport={"width": 1440, "height": 950},
-        args=["--disable-blink-features=AutomationControlled"],
+        # Sem flags que escondam a automação do portal: o CBCF deve ver o navegador
+        # como ele é (não contornar mecanismos de segurança/detecção da operadora).
         **({"executable_path": executable_path} if executable_path else {}),
     )
     _page = _context.pages[0] if _context.pages else await _context.new_page()

@@ -1,4 +1,5 @@
-// CONTROLADOR PRINCIPAL: importação, auditoria, CBCF, painel e exportação.
+// CONTROLADOR DA INTERFACE: arquivos, painel, filtros, detalhes, lote CBCF, histórico e sincronização.
+// As regras ficam em audit-match.js / audit-engine.js e o Excel em audit-report.js.
 (() => {
   // ============================================================
   // 1. UTILITÁRIOS, BIBLIOTECA EXCEL E PREFERÊNCIAS VISUAIS

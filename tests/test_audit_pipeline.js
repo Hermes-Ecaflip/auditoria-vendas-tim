@@ -308,6 +308,31 @@ test("R1", "Operação não classificada nunca é aprovada automaticamente", () 
   const audit = run([s]);
   assert.equal(category(audit, only(audit, s)), "pending");
 });
+test("R7", "Data da venda vem do Datasys quando o Thalles registra outra data", () => {
+  const s = sale({ date: "10/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-14" }] });
+  const audit = run([s]);
+  const row = only(audit, s);
+  assert.equal(row.saleDate, "2026-11-10");
+  assert.notEqual(row.saleDateAmbiguous, true, "data do Thalles não torna a data da venda ambígua");
+});
+test("R8", "Troca de plano e portabilidade para Express/Fit entram, sem CBCF (decisão D02)", () => {
+  const trc = sale({ datasys: [{ operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Controle Express" }], thalles: [{ operation: "Troca de plano", plan: "TIM Controle Express" }] });
+  const port = sale({ datasys: [{ operation: "PORT_POS", modality: "Portabilidade", plan: "TIM Pós Fit" }], thalles: [{ operation: "Portabilidade", plan: "TIM Pós Fit" }] });
+  const audit = run([trc, port]);
+  for (const item of [trc, port]) {
+    const row = only(audit, item);
+    assert.equal(row.cbcfRequired, false, item.name);
+    assert.equal(category(audit, row), "released", item.name);
+  }
+  assert.equal(require("../audit-match.js").filterEligibleCbcfSales(audit.results).length, 0);
+});
+test("R9", "Registro só no Thalles com falha comprovada é erro (decisão D04)", () => {
+  const s = sale({ datasys: [], thalles: [{ ...TH_ATIV, status: "Red" }] });
+  const audit = run([s]);
+  const rows = audit.results.filter(row => row.protocol === s.protocol);
+  assert.equal(rows.length, 1);
+  assert.equal(category(audit, rows[0]), "error");
+});
 test("R2", "Linha sem GSM entra no grupo do protocolo (sem venda duplicada)", () => {
   const s = sale({ datasys: [{ ...DEVICE, gsm: "" }], thalles: [TH_DEVICE] });
   const audit = run([s]);

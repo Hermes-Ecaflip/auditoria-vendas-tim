@@ -139,6 +139,11 @@ class SaleCheckTests(unittest.TestCase):
         contract["fidelities"]["terminated"] = [{"rows": [{"Data Início": "2025-01-01", "Data Fim": "2026-12-31"}]}]
         self.assertEqual(self.check(_sale(), {"status": "completed", "contracts": [contract]}), "fidelity_active_on_sale_date")
 
+    def test_one_active_period_wins_over_incomplete_row(self):
+        # Decisão D07 (docs/HOMOLOGACAO.md): uma fidelização vigente basta, mesmo com outra linha sem data.
+        rows = [{"Criação": "01/11/2026", "Expiração": "01/11/2027"}, {"Criação": "", "Expiração": ""}]
+        self.assertEqual(self.check(_sale(), {"status": "completed", "contracts": [_contract(rows)]}), "fidelity_active_on_sale_date")
+
     def test_empty_tabs_need_explicit_confirmation(self):
         self.assertEqual(self.check(_sale(), {"status": "completed", "contracts": [_contract([])]}), "fidelity_read_incomplete")
         confirmed = _contract([], empty={"current": True, "terminated": True})

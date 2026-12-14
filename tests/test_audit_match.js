@@ -461,4 +461,20 @@ for (const status of ["fidelity_read_incomplete", "period_indeterminate", "sale_
   assert.equal(isFidelityNotCreatedStatus(status), false);
 }
 
+// eSIM só por token: "Controle Simples" não é eSIM; "Troca de SIM" é troca de chip.
+const matchApi = require("../audit-match.js");
+assert.equal(matchApi.isEsimOperation({ operation: "Ativação eSIM", modality: "Ativação" }), true);
+assert.equal(matchApi.isEsimOperation({ operation: "Troca de tecnologia e-SIM" }), true);
+assert.equal(matchApi.isEsimOperation({ operation: "ATIV_POS_FAT", modality: "Ativação TIM Controle Simples" }), false);
+assert.equal(matchApi.scopeExclusionReason({ operation: "ATIV_POS_FAT", modality: "Ativação TIM Controle Simples", plan: "TIM Controle Simples" }), "");
+assert.equal(matchApi.isChipSwapOperation({ operation: "Troca de SIM" }), true);
+assert.equal(matchApi.isChipSwapOperation({ operation: "Ativação", modality: "TIM Controle Simples" }), false);
+
+// Fallback remove pontuação de CPF/GSM antes de comparar.
+const punctuated = buildFallbackMatches(
+  [{ gsmKey: "(55) 11 99000-0001", cpfCnpjKey: "123.456.789-01", transactionKey: "" }],
+  [{ gsmKey: "5511990000001", cpfCnpjKey: "12345678901", transactionKey: "98765" }]
+);
+assert.equal(punctuated.size, 1, "pontuação não pode impedir o fallback");
+
 console.log("Audit matching and diagnostic tests passed.");
