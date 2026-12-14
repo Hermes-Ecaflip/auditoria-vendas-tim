@@ -205,11 +205,11 @@ São reconhecidos, entre outros, os termos/códigos:
 
 Essas linhas também são removidas antes do cruzamento e não geram pendência nem consulta CBCF.
 
-**Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma operação ainda elegível, somente a linha fora do escopo é retirada. Uma venda de aparelho ou acessório TIM continua sendo auditada como produto; uma ativação/migração apenas de plano ou alteração de plano dependente continua excluída.
+**Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma operação ainda elegível, somente a linha fora do escopo é retirada. Uma venda de aparelho ou acessório TIM continua sendo auditada como produto; uma ativação/migração somente de plano Dependente, Express ou Fit, ou alteração de plano dependente continua excluída.
 
 ### 6.3 Ativação, migração e alteração de plano dependente
 
-As operações de ativação e migração que representem somente a contratação/alteração de plano não entram no volume auditável. Também são excluídas as alterações de plano de linha dependente, incluindo descrições como “Dependente Família” e “Portabilidade Dependente Família”.
+As operações de ativação e migração que representem somente a contratação/alteração de plano entram no volume auditável por padrão. São excluídas quando se referem a plano dependente, Express ou Fit. Também são excluídas as alterações de plano de linha dependente, incluindo descrições como “Dependente Família” e “Portabilidade Dependente Família”.
 
 A regra é aplicada antes do vínculo por protocolo/Siebel, no Datasys e no Thalles. As linhas excluídas não geram resultado, pendência, documentação de plano nem consulta CBCF.
 
@@ -300,7 +300,7 @@ No grupo:
 - evidências de GSM e serial são avaliadas por tipo;
 - o resultado mantém a lista de linhas de origem.
 
-No mesmo protocolo, linhas de ativação/migração apenas de plano e alterações de plano dependente são removidas. Linhas de aparelho ou acessório TIM permanecem como produto e não herdam a classificação nem a exigência de fidelidade do plano associado.
+No mesmo protocolo, linhas de ativação/migração somente de plano Dependente, Express ou Fit e alterações de plano dependente são removidas. Linhas de aparelho ou acessório TIM permanecem como produto e não herdam a classificação nem a exigência de fidelidade do plano associado.
 
 ### 8.3 Vínculos alternativos
 
@@ -467,7 +467,7 @@ O tipo documental é determinado pela operação, descrição e classificação 
 | Fibra | Grupo/descrição/plano/operação contém Fibra ou Ultrafibra. |
 | Aparelho | Grupo de estoque indica aparelho, tipo de produto `AP`, ou existe IMEI reconhecido. |
 | Acessório TIM | Produto pertence ao catálogo oficial de acessórios TIM. |
-| Plano faturado | Operação de plano faturado ainda elegível (por exemplo, mudança de plano comum não dependente), fora de pré-pago puro, Fit e Express. Ativações/migrações apenas de plano e alterações de plano dependente são excluídas. |
+| Plano faturado | Operação de plano faturado ainda elegível (por exemplo, mudança de plano comum não dependente), fora de pré-pago puro, Fit e Express. Ativações/migrações somente de plano comum são auditáveis; apenas Dependente, Express e Fit, além de alterações de plano dependente, são excluídos. |
 
 A regra compara o número completo do contrato encontrado nas linhas Datasys com os contratos das linhas Thalles.
 
@@ -489,7 +489,7 @@ Planos Fit e Express e pré-pago puro não entram nessa exigência de documenta�
 Uma venda só pode ser enviada para consulta em lote quando satisfaz todos os critérios:
 
 - GSM normalizado com 10 a 13 dígitos;
-- não é troca de chip, troca de titularidade, ativação/migração apenas de plano ou alteração de plano dependente;
+- não é troca de chip, troca de titularidade, ativação/migração somente de plano Dependente, Express ou Fit, ou alteração de plano dependente;
 - vínculo Datasys/Thalles confirmado;
 - status Green confirmado no Thalles;
 - operação exige consulta CBCF;
@@ -689,7 +689,7 @@ A classificação de erro por fidelidade também é condicionada a `cbcfRequired
 
 A regra atual de `requiresCbcfForSale` é:
 
-1. pré-pago puro e operação apenas de ativação/migração de plano: não entram na auditoria e não exigem CBCF;
+1. pré-pago puro e ativação/migração somente de plano Dependente, Express ou Fit: não entram na auditoria e não exigem CBCF;
 2. alteração de plano dependente: não entra na auditoria e não exige CBCF;
 3. aparelho: é contado como produto e não herda a exigência de fidelidade do plano associado;
 4. acessório TIM do catálogo: é contado como produto e mantém sua validação CBCF própria;
@@ -975,7 +975,7 @@ Toda mudança em regra de negócio deve atualizar este documento e adicionar/aju
 
 1. Siebel/Protocolo é a chave transacional prioritária; GSM sozinho nunca aprova vínculo.
 2. Fallback só é aceito com combinações únicas e sem conflitos conhecidos.
-3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, ativação/migração apenas de plano, alteração de plano dependente e acessórios de terceiros ficam fora do escopo conforme os filtros implementados.
+3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, ativação/migração somente de plano Dependente, Express ou Fit, alteração de plano dependente e acessórios de terceiros ficam fora do escopo conforme os filtros implementados.
 4. Uma linha fora do escopo não elimina uma linha de aparelho/acessório TIM elegível que compartilhe o protocolo; nesse caso, somente o produto é contado.
 5. Duplicidades e ambiguidades são preservadas para revisão; não são resolvidas por escolha arbitrária.
 6. Green no Thalles e fidelização no CBCF são evidências separadas.
