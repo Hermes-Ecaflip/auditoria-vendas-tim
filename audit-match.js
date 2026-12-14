@@ -405,10 +405,11 @@
 
   // Esta consulta automatizada valida fidelidade de plano, não fidelidade de aparelho isolado.
   function requiresCbcfForSale(row) {
-    if (isPrepaidPlanSale(row) || isPlanOnlyOperation(row)) return false;
-    // Acessório TIM mantém sua validação própria; aparelho não herda fidelidade do plano.
+    // O produto tem prioridade sobre o código de plano associado à mesma operação.
+    // Acessório TIM mantém a validação própria; aparelho não herda fidelidade de plano.
     if (isTimAccessorySale(row)) return true;
     if (isDeviceOrAccessorySale(row)) return false;
+    if (isPrepaidPlanSale(row) || isPlanOnlyOperation(row)) return false;
     if (!isPlanSaleOperation(row)) return false;
     return !isExpressOrFitPlan(row);
   }
@@ -439,7 +440,7 @@
       .filter(Boolean))];
     const datasysContracts = contractNumbers(dsRows);
     const thallesContracts = new Set(contractNumbers(thRows));
-    const contract = datasysContracts.length === 1 ? datasysContracts[0] : "";
+    const contract = types.length > 0 && datasysContracts.length === 1 ? datasysContracts[0] : "";
     const found = Boolean(contract && thallesContracts.has(contract));
     const missing = types.length > 0 && Boolean(contract) && !found;
     return {
@@ -448,7 +449,7 @@
       contract,
       found,
       missing,
-      ambiguous: datasysContracts.length > 1,
+      ambiguous: types.length > 0 && datasysContracts.length > 1,
       contractMissingInDatasys: types.length > 0 && datasysContracts.length === 0
     };
   }
