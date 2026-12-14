@@ -1,7 +1,7 @@
 // TESTES DO THALLES: garantem deduplicação e preservação de linhas distintas.
 // TESTES DO THALLES: garantem a deduplicação e a preservação de linhas distintas.
 const assert = require("node:assert/strict");
-const { deduplicateThallesRows, valueByHeader } = require("../audit-thales.js");
+const { deduplicateThallesRows, valueByHeader } = require("../src/audit-thales.js");
 
 const thallesRows = [
   { saleId: "PKG-1", sourceSheet: "Ativ_Migr", sourceRow: 1000002, sheetRow: 2 },

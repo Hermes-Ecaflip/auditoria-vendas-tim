@@ -3,7 +3,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const XLSX = require("../xlsx-js-style.bundle.js");
+const XLSX = require("../vendor/xlsx-js-style.bundle.js");
 
 assert.equal(typeof XLSX.utils.json_to_sheet, "function", "XLSX style writer must expose JSON sheet generation.");
 

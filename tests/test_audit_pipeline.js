@@ -4,9 +4,9 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const XLSX = require("../xlsx-js-style.bundle.js");
-const Engine = require("../audit-engine.js");
-const Report = require("../audit-report.js");
+const XLSX = require("../vendor/xlsx-js-style.bundle.js");
+const Engine = require("../src/audit-engine.js");
+const Report = require("../src/audit-report.js");
 
 const DS_HEADERS = ["Pedido", "Número da Ordem Siebel", "Data Pedido", "GSM", "Nome Cliente", "CPF Cliente", "Loja", "Nome Vendedor",
   "Operação", "Modalidade de Venda", "Plano Habilitação", "Grupo Estoque", "Tipo Produto", "Cod Produto", "Descrição", "Serial", "Número do Contrato"];
@@ -53,7 +53,7 @@ function run(sales, options = {}) {
 
 // CBCF SIMULADO: aplica o resultado da avaliação por venda como o agente faria. Não é homologação real.
 function applyCbcf(results, statusForSale) {
-  const Match = require("../audit-match.js");
+  const Match = require("../src/audit-match.js");
   Match.filterEligibleCbcfSales(results).forEach(row => {
     const status = typeof statusForSale === "function" ? statusForSale(row) : statusForSale;
     if (!status) return;
@@ -110,7 +110,7 @@ const dependentCase = (id, title, dsItem, thItem) => test(id, title, () => {
   const row = only(audit, s);
   assert.equal(row.transactionMatched, true, "cruzou Datasys × Thalles");
   assert.equal(row.cbcfRequired, false, "Dependente não exige CBCF");
-  assert.equal(require("../audit-match.js").filterEligibleCbcfSales(audit.results).length, 0, "não é enviado ao CBCF");
+  assert.equal(require("../src/audit-match.js").filterEligibleCbcfSales(audit.results).length, 0, "não é enviado ao CBCF");
   assert.equal(reasons(audit).plano_dependente, undefined, "não é ignorado");
   assert.equal(category(audit, row), "released");
 });
@@ -119,7 +119,7 @@ dependentCase(4, "Migração dependente entra, sem CBCF", { operation: "MIGR_PRE
 dependentCase(10, "Troca de plano dependente entra, sem CBCF", { operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Black Dep" }, { operation: "Troca de plano", plan: "TIM Black Dep" });
 dependentCase(19, "Portabilidade dependente entra, sem CBCF", { operation: "PORT_POS", modality: "Portabilidade Dependente Família", plan: "TIM Black Dependente" }, { operation: "Portabilidade", plan: "TIM Black Dependente" });
 test("R11", "Datasys real: Modalidade Venda é a operação e DEPENDENTE FAMILIA + CHIP entra sem CBCF", () => {
-  const Match = require("../audit-match.js");
+  const Match = require("../src/audit-match.js");
   const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Tipo Pedido", "Modalidade Venda", "Descrição Comercial", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Grupo Estoque", "Tipo Produto", "Serial"],
     ["61990000001", "2026900000001", "2026-12-02", "Venda", "DEPENDENTE FAMILIA + CHIP", "TIMCHIP PLANO POS TRIPLO 4G HLR 460", "TIM BLACK DEPENDENTE", "LOJA CENTRO", "52998224725", "Cliente R11", "", "CHIP", "CH", "'89550467000021852755"],
     ["61990000002", "2026900000002", "2026-12-02", "Serviço", "UPGRADE PÓS-PÓS", "", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "11444777000161", "Cliente R11b", "71000099", "Serviço", "SV", ""]];
@@ -139,7 +139,7 @@ test("R12", "Thalles 'Sem Venda de Aparelho/Acessório' não vira venda de apare
   const parsed = Engine.convertSheet(th, "Thalles", "pacotes");
   const row = parsed.rows[0];
   assert.notEqual(row.itemCategory, "aparelho");
-  assert.equal(require("../audit-match.js").isDeviceSale(row), false);
+  assert.equal(require("../src/audit-match.js").isDeviceSale(row), false);
 });
 test("R13", "Datasys real: 'Contrato' igual ao número da linha (ou protocolo) não é tratado como contrato", () => {
   const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Contrato"],
@@ -161,7 +161,7 @@ test("R13", "Datasys real: 'Contrato' igual ao número da linha (ou protocolo) n
   assert.ok(/número da linha/.test(result.matchType), "cruzamento registra o valor desconsiderado");
 });
 test("R14", "Thalles: tentativas sem pacote e alteração cadastral ficam fora das vendas, com motivo", () => {
-  const Match = require("../audit-match.js");
+  const Match = require("../src/audit-match.js");
   const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo"],
     ["", "52998224725", "91001", "", "", "AbandonedAPP", "LOJA CENTRO", ""],
     ["", "52998224725", "91002", "", "", "NOT_SAMEPERSON", "LOJA CENTRO", ""],
@@ -453,7 +453,7 @@ test("R8", "Troca de plano e portabilidade para Express/Fit entram, sem CBCF (de
     assert.equal(row.cbcfRequired, false, item.name);
     assert.equal(category(audit, row), "released", item.name);
   }
-  assert.equal(require("../audit-match.js").filterEligibleCbcfSales(audit.results).length, 0);
+  assert.equal(require("../src/audit-match.js").filterEligibleCbcfSales(audit.results).length, 0);
 });
 test("R9", "Registro só no Thalles com falha comprovada é erro (decisão D04)", () => {
   const s = sale({ datasys: [], thalles: [{ ...TH_ATIV, status: "Red" }] });

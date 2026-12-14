@@ -34,7 +34,7 @@ jobs:
         run: python -m py_compile both-local/agent.py both-local/audit_helpers.py desktop/launcher.py desktop/static_server.py server/app.py server/backup_postgres.py scripts/check_version.py tests/ui_import_smoke.py
       - name: Check JavaScript syntax
         run: |
-          for file in script.js audit-store.js audit-products.js audit-match.js audit-thales.js audit-engine.js audit-report.js tests/*.js; do
+          for file in src/*.js tests/*.js; do
             node --check "$file"
           done
       - name: Python tests (helpers CBCF, agente local, API central, servidor da interface)

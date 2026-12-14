@@ -7,6 +7,8 @@
 
 Este relatório lista os problemas encontrados, como foram corrigidos e o que ainda falta. O que depende da TIM, da gerência ou de um ambiente real está em [`HOMOLOGACAO.md`](HOMOLOGACAO.md). As regras de negócio estão em [`../DOCUMENTACAO_REGRAS_DO_SISTEMA.md`](../DOCUMENTACAO_REGRAS_DO_SISTEMA.md).
 
+> **Caminhos:** depois da reorganização do repositório, `audit-*.js`, `script.js` e `styles.css` ficam em `src/`; as imagens em `assets/`; a biblioteca Excel, `cpexcel.js` e as licenças em `vendor/`. Este relatório cita os arquivos pelo nome.
+
 ## 1. Inventário
 
 | Camada | Arquivos | Observação |
