@@ -1,0 +1,26 @@
+name: Export source bundle
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/export-source-bundle.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Create source archive
+        run: |
+          mkdir -p dist
+          zip -r dist/auditoria-vendas-tim-source.zip . -x '.git/*' 'dist/*'
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: auditoria-vendas-tim-source
+          path: dist/auditoria-vendas-tim-source.zip
+          if-no-files-found: error
+          retention-days: 7
