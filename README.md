@@ -39,9 +39,11 @@ A leitura e a escrita de Excel usam `xlsx-js-style` 1.2.0 sobre SheetJS Communit
 
 - **Validação** (`.github/workflows/validate.yml`): roda em todo push e pull request — versão, compilação Python, sintaxe JavaScript, testes Python, testes Node (regras, deduplicação, Excel, fluxo completo com os 36 casos obrigatórios e 20 mil vendas) e teste da interface no Chromium.
 - **Instalador** (`.github/workflows/windows-installer.yml`): só começa depois da validação. Gera o instalador e o SHA-256 como artefato do Actions (`TelecelBothSetup-<versão>-<commit>`).
-- **Release:** só é publicada quando se envia uma tag **nova** `v<VERSION>` (ex.: `v1.1.0`). A tag precisa bater com `VERSION`; uma Release existente nunca é substituída. O instalador publicado é o mesmo artefato testado, com hash conferido.
+- **Release:** publicada sozinha depois que a validação e o build passam na `main`, quando a `VERSION` ainda não tem Release (`v<VERSION>`). Uma Release existente nunca é substituída. O instalador publicado é o mesmo artefato testado, com SHA-256 conferido. Enviar uma tag `vX.Y.Z` também publica, desde que bata com `VERSION`.
+- **Merge automático** (`.github/workflows/automerge.yml`): PR de branch `claude/**` do próprio repositório é mesclado e a branch é apagada quando a validação passa. Fica manual se o PR estiver em rascunho, tiver o rótulo `no-automerge`, alterar `.github/workflows/**` ou `desktop/**`, ou se a validação for de um commit que não é mais o último. Depois do merge o instalador é disparado na `main`.
+- **Limpeza de branches** (`.github/workflows/limpar-branches.yml`): apaga a branch `claude/**` quando o PR é mesclado; em *Actions → Run workflow* limpa de uma vez as branches antigas já mescladas.
 
-Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.py`, corrija o que ele apontar, faça o merge em `main` e crie a tag (`git tag v1.1.0 && git push origin v1.1.0`).
+Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.py`, corrija o que ele apontar e abra o PR. Se a validação passar, o merge e a Release acontecem sozinhos.
 
 ## Uso
 

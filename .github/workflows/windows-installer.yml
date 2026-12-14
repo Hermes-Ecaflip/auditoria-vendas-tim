@@ -1,8 +1,8 @@
 name: Build Telecel Both Windows installer
 
 # Build: em push na main e manualmente.
-# Release: automaticamente após testes e build aprovados na main,
-# ou manualmente quando uma tag vX.Y.Z for enviada.
+# Release: automaticamente após testes e build aprovados na main (push ou disparo pelo merge automático),
+# ou quando uma tag vX.Y.Z for enviada. Uma Release que já existe nunca é substituída.
 on:
   workflow_dispatch:
   push:
@@ -77,7 +77,7 @@ jobs:
   release:
     needs: build-installer
     if: |
-      (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+      (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
       (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
     runs-on: ubuntu-latest
     permissions:
