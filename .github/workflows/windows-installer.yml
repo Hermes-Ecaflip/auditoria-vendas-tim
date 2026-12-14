@@ -1,7 +1,7 @@
 name: Build Telecel Both Windows installer
 
 # Build: em push na main e manualmente (somente artefato, nunca publica).
-# Release: somente em tag vX.Y.Z nova, igual ao arquivo VERSION, depois de todos os testes.
+# Release: em tag vX.Y.Z; também permite reparar v1.1.0 quando a Release já existe.
 on:
   workflow_dispatch:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-installer-${{ github.ref }}
+  group: windows-installer-\${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -24,8 +24,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      sha256: ${{ steps.hash.outputs.sha256 }}
+      version: \${{ steps.version.outputs.version }}
+      sha256: \${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          if ("${{ github.ref_type }}" -eq "tag") { python scripts/check_version.py --tag "${{ github.ref_name }}" }
+          if ("\${{ github.ref_type }}" -eq "tag") { python scripts/check_version.py --tag "\${{ github.ref_name }}" }
           else { python scripts/check_version.py }
           if ($LASTEXITCODE -ne 0) { exit 1 }
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -62,11 +62,11 @@ jobs:
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "$hash  TelecelBothSetup.exe" | Out-File -Encoding ascii "dist/installer/TelecelBothSetup.exe.sha256"
           "sha256=$hash" >> $env:GITHUB_OUTPUT
-          Write-Host "SHA-256: $hash (commit ${{ github.sha }})"
+          Write-Host "SHA-256: $hash (commit \${{ github.sha }})"
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TelecelBothSetup-${{ steps.version.outputs.version }}-${{ github.sha }}
+          name: TelecelBothSetup-\${{ steps.version.outputs.version }}-\${{ github.sha }}
           path: |
             dist/installer/TelecelBothSetup.exe
             dist/installer/TelecelBothSetup.exe.sha256
@@ -75,44 +75,77 @@ jobs:
 
   release:
     needs: build-installer
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    if: |
+      (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
+      (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[repair-release-v1.1.0]'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Refuse to reuse an existing release
+        with:
+          fetch-depth: 0
+      - name: Resolve and validate release target
+        id: target
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: \${{ github.token }}
+        shell: bash
         run: |
-          if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "A release ${{ github.ref_name }} já existe. Crie uma nova versão; tags não são reutilizadas."
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+            expected_commit="$GITHUB_SHA"
+          else
+            tag="v\${{ needs.build-installer.outputs.version }}"
+            expected_commit="3278a7cb4bb66be6c2f34cbb4c7f3af74a2781e0"
+            changed_files="$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)"
+            if [[ "$changed_files" != ".github/workflows/windows-installer.yml" ]]; then
+              echo "Reparo permitido somente quando este commit alterar apenas o workflow do instalador."
+              exit 1
+            fi
+            if [[ "$tag" != "v1.1.0" ]]; then
+              echo "Este reparo está limitado à versão v1.1.0."
+              exit 1
+            fi
+          fi
+
+          if [[ "$tag" != "v\${{ needs.build-installer.outputs.version }}" ]]; then
+            echo "A tag $tag não corresponde à versão do projeto."
             exit 1
           fi
-          test "${{ github.ref_name }}" = "v${{ needs.build-installer.outputs.version }}"
-      - name: Download tested installer (same commit)
+
+          actual_tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')"
+          if [[ "$actual_tag_commit" != "$expected_commit" ]]; then
+            echo "A tag $tag aponta para $actual_tag_commit, esperado $expected_commit."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Download tested installer (same workflow run)
         uses: actions/download-artifact@v4
         with:
-          name: TelecelBothSetup-${{ needs.build-installer.outputs.version }}-${{ github.sha }}
+          name: TelecelBothSetup-\${{ needs.build-installer.outputs.version }}-\${{ github.sha }}
           path: dist/installer
       - name: Verify artifact hash
+        shell: bash
         run: |
           cd dist/installer
           sha256sum -c TelecelBothSetup.exe.sha256
-          test "$(cut -d' ' -f1 TelecelBothSetup.exe.sha256)" = "${{ needs.build-installer.outputs.sha256 }}"
-      - name: Publish GitHub Release
+          test "$(cut -d' ' -f1 TelecelBothSetup.exe.sha256)" = "\${{ needs.build-installer.outputs.sha256 }}"
+      - name: Publish or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Telecel Both ${{ github.ref_name }}
+          tag_name: \${{ steps.target.outputs.tag }}
+          name: Telecel Both \${{ steps.target.outputs.tag }}
           body: |
-            Instalador gerado do commit ${{ github.sha }} após aprovação de todos os testes automatizados.
-            SHA-256 do TelecelBothSetup.exe: `${{ needs.build-installer.outputs.sha256 }}`
+            Instalador do Telecel Both gerado após aprovação dos testes automatizados.
+            Commit de build: \${{ github.sha }}
+            SHA-256 do TelecelBothSetup.exe: \`\${{ needs.build-installer.outputs.sha256 }}\`
             A consulta CBCF real depende de homologação com operador autenticado (ver docs/HOMOLOGACAO.md).
           generate_release_notes: true
           files: |
             dist/installer/TelecelBothSetup.exe
             dist/installer/TelecelBothSetup.exe.sha256
           fail_on_unmatched_files: true
+          overwrite_files: true
           draft: false
           prerelease: false
+          make_latest: true
