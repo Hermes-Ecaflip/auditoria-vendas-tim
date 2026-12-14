@@ -103,8 +103,26 @@ const ignoredCase = (id, title, dsItem, thItem, reason) => test(id, title, () =>
   assert.equal(byName(audit, s).length, 0, "não pode aparecer nos resultados");
   assert.ok(reasons(audit)[reason] >= 1, "motivo " + reason + " em " + JSON.stringify(reasons(audit)));
 });
-ignoredCase(3, "Ativação dependente ignorada", { operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }, { operation: "Ativação", plan: "TIM Black Dependente" }, "plano_dependente");
-ignoredCase(4, "Migração dependente ignorada", { operation: "MIGR_PRE_POS_FAT", modality: "Migração", plan: "TIM Black Família Dep." }, { operation: "Migração", plan: "TIM Black Família Dep." }, "plano_dependente");
+// Dependente: deve constar no Datasys e no Thalles (auditado e cruzado); não vai ao CBCF porque não gera fidelidade.
+const dependentCase = (id, title, dsItem, thItem) => test(id, title, () => {
+  const s = sale({ datasys: [dsItem], thalles: [thItem] });
+  const audit = run([s]);
+  const row = only(audit, s);
+  assert.equal(row.transactionMatched, true, "cruzou Datasys × Thalles");
+  assert.equal(row.cbcfRequired, false, "Dependente não exige CBCF");
+  assert.equal(require("../audit-match.js").filterEligibleCbcfSales(audit.results).length, 0, "não é enviado ao CBCF");
+  assert.equal(reasons(audit).plano_dependente, undefined, "não é ignorado");
+  assert.equal(category(audit, row), "released");
+});
+dependentCase(3, "Ativação dependente entra, sem CBCF", { operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }, { operation: "Ativação", plan: "TIM Black Dependente" });
+dependentCase(4, "Migração dependente entra, sem CBCF", { operation: "MIGR_PRE_POS_FAT", modality: "Migração", plan: "TIM Black Família Dep." }, { operation: "Migração", plan: "TIM Black Família Dep." });
+dependentCase(10, "Troca de plano dependente entra, sem CBCF", { operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Black Dep" }, { operation: "Troca de plano", plan: "TIM Black Dep" });
+dependentCase(19, "Portabilidade dependente entra, sem CBCF", { operation: "PORT_POS", modality: "Portabilidade Dependente Família", plan: "TIM Black Dependente" }, { operation: "Portabilidade", plan: "TIM Black Dependente" });
+test("R10", "Dependente só no Datasys (sem Thalles) fica pendente, não some", () => {
+  const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });
+  const audit = run([s]);
+  assert.equal(category(audit, only(audit, s)), "pending");
+});
 ignoredCase(5, "Ativação Express ignorada", { operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }, { operation: "Ativação", plan: "TIM Controle Express" }, "plano_express_fit");
 ignoredCase(6, "Migração Express ignorada", { operation: "MIGR_PRE_CONT_EXP", modality: "Migração", plan: "TIM Controle Express" }, { operation: "Migração", plan: "TIM Controle Express" }, "plano_express_fit");
 ignoredCase(7, "Ativação Fit ignorada", { operation: "ATIV_CONT_FAT", modality: "Ativação", plan: "TIMCONTROLEFIT" }, { operation: "Ativação", plan: "TIM Controle Fit" }, "plano_express_fit");
@@ -115,7 +133,6 @@ test(9, "Troca de plano comum entra", () => {
   assert.equal(only(audit, s).cbcfRequired, true);
   assert.equal(category(audit, only(audit, s)), "released");
 });
-ignoredCase(10, "Troca de plano dependente ignorada", { operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Black Dep" }, { operation: "Troca de plano", plan: "TIM Black Dep" }, "plano_dependente");
 const productCase = (id, title, product, thProduct, planItem, thPlan, expectedOperation) => test(id, title, () => {
   const s = sale({ datasys: [product, planItem], thalles: [thProduct, thPlan] });
   const audit = run([s]);
@@ -158,7 +175,6 @@ test(18, "Portabilidade comum entra", () => {
   assert.equal(row.primaryOperation, "Portabilidade");
   assert.equal(row.cbcfRequired, true);
 });
-ignoredCase(19, "Portabilidade dependente ignorada", { operation: "PORT_POS", modality: "Portabilidade Dependente Família", plan: "TIM Black Dependente" }, { operation: "Portabilidade", plan: "TIM Black Dependente" }, "plano_dependente");
 ignoredCase(20, "Pré-pago puro ignorado", { operation: "ATIV_PRE", modality: "Ativação Pré-pago", plan: "TIM Pré Top" }, { operation: "Ativação pré", plan: "TIM Pré Top" }, "pre_pago");
 test(21, "Migração de pré-pago para pós-pago comum entra", () => {
   const s = sale({ datasys: [{ operation: "MIGR_PRE_POS_FAT", modality: "Migração Pré-Pago para Pós-Pago", plan: "TIM Pós 50GB" }], thalles: [{ operation: "Migração", plan: "TIM Pós 50GB" }] });

@@ -1,6 +1,6 @@
 # Relatório de auditoria técnica — Auditoria de Vendas TIM · Grupo Telecel
 
-**Versão entregue:** 1.1.0 (regras `2026.12.14-r2`, esquema de histórico 3)
+**Versão entregue:** 1.1.0 (regras `2026.12.14-r3`, esquema de histórico 3)
 **Base auditada:** `main` @ `538fb454df2079b8eb866714c26eb12aeb8efb75`
 **Branch de trabalho:** `claude/auditoria-completa-telecel`
 **Data:** 14/12/2026
@@ -57,7 +57,7 @@ A coluna "Teste" aponta o teste automatizado que reproduz o caso e hoje passa.
 
 | # | Arquivo / função | Causa | Efeito | Reprodução | Correção | Teste |
 |---|---|---|---|---|---|---|
-| A1 | `audit-match.js` exclusão Dependente | Dependente só era reconhecido pelo código da operação | Ativação/migração/troca de plano Dependente indicada na modalidade ou no nome do plano entrava na auditoria e no CBCF | Operação "ATIVACAO" com plano "TIM Black Dependente" | Detecção por tokens em operação, modalidade e plano | Casos 3–8, `test_audit_match.js` |
+| A1 | `audit-match.js` Dependente / Express / Fit | Dependente só era reconhecido pelo código da operação, então plano Dependente indicado na modalidade ou no nome do plano era consultado no CBCF; e a regra inicial desta entrega o excluía da auditoria, quando o correto é auditar e não consultar no CBCF | Dependente indevidamente enviado ao CBCF (falso erro de fidelidade) | Operação "ATIVACAO" com plano "TIM Black Dependente" | Detecção por tokens em operação, modalidade e plano; Dependente entra na auditoria e não exige CBCF; só Express/Fit (ativação/migração) são excluídos | Casos 3, 4, 10, 19, 5–8, R10 |
 | A2 | `audit-match.js` pré-pago | Migração pré→pós era tratada como pré-pago puro | Vendas elegíveis excluídas | "Migração Pré para Pós" com plano TIM Black | Pré-pago puro só quando o **destino** é pré-pago | Caso 21 |
 | A3 | `audit-match.js` `requiresCbcfForSale` | Ativação genérica de plano comum não exigia CBCF nem documento de plano faturado | Aprovação sem fidelização | "Ativação TIM Black sem aparelho" | Ativação/migração para plano comum faturado exige CBCF e documento | Casos 1, 2 |
 | A4 | `audit-match.js` eSIM | eSIM detectado por substring ("Controle **Sim**ples") | Vendas legítimas excluídas como eSIM | Plano "TIM Controle Simples" | eSIM por token; "troca de SIM" reconhecida como troca de chip | `test_audit_match.js` (eSIM/Controle Simples) |
