@@ -213,9 +213,9 @@ assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_cont_fat" }), true);
 
-assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black Família" }), true);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black Família" }), false);
 assert.equal(requiresCbcfForSale({ operation: "trc_plano", plan: "TIM Controle Smart" }), true);
-assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), true);
+assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), false);
 assert.equal(requiresCbcfForSale({ operation: "migr_pre_cont_exp", plan: "TIM CONTROLE PRO EXPRESS" }), false);
 assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_exp", plan: "TIM Black A Express 9 1" }), false);
 assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM CONTROLE FIT MENSAL 1.0" }), false);
@@ -242,10 +242,12 @@ assert.equal(isPortabilityOperation({ modality: "Portabilidade Controle" }), tru
 assert.equal(isPortabilityOperation({ orderType: "Portabilidade Pós" }), true);
 assert.equal(isPortabilityOperation({ operation: "ativ_cont_fat" }), false);
 
-assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "Plano faturado");
-assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), "Plano faturado");
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "");
+assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: "TIM Black Express" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
+assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Controle Smart" }), "Plano faturado");
+assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), "");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Fibra" }, operation: "Venda Fibra" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ operation: "venda_servico", plan: "TIM Fibra 600M" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), "Aparelho");
