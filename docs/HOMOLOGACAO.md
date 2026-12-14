@@ -58,6 +58,7 @@ Todas estão implementadas do jeito mais conservador (na dúvida, pendência em 
 | D08 | Data da venda: Datasys ou Thalles? | Datasys; Thalles só quando o Datasys não tem data | R7 | Pendente — confirmar |
 | D09 | Padrões de "loja não identificada" (códigos de PDV como `CS60_..._A007`) | Ignorados e contados no Resumo | Caso 31 | Pendente — confirmar |
 | D10 | Auditorias salvas com regras antigas | Restauradas com aviso "regras desatualizadas"; recomenda-se reprocessar | H1 | Pendente — confirmar |
+| D11 | Plano Dependente deve exigir o documento de "Plano faturado" no Thalles? | Não exige (só cruza, valida Green e campos). Se a gerência quiser a exigência, mudar `requiredThallesDocumentType` e o teste de `test_audit_match.js` | `test_audit_match.js` | Pendente — decisão |
 
 ## 4. Itens de segurança e repositório
 

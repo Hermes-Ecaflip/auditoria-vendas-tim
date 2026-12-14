@@ -418,14 +418,13 @@
     return /(^|[^a-z0-9])e-?sim([^a-z0-9]|$)/.test(text) || normalizeHeader(text).includes("tecnologiaesim");
   }
 
-  // Operação de plano Dependente, Express ou Fit, fora do escopo quando não há produto.
-  // - Dependente: qualquer ativação, migração, troca/alteração ou portabilidade.
-  // - Express/Fit: ativação ou migração somente de plano.
+  // Operação de plano Express ou Fit, fora do escopo quando não há produto:
+  // ativação ou migração somente de plano.
+  // Dependente NÃO é excluído: deve constar no Datasys e no Thalles (cruzamento, documentação
+  // e totais); só não é consultado no CBCF, porque não gera fidelidade (ver requiresCbcfForSale).
   function isPlanOnlyOperation(row) {
     if (isDeviceOrAccessorySale(row)) return false;
     const kinds = operationKinds(row);
-    if (isDependentText(operationFields(row))) return true;
-    if (isDependentText(targetPlanRaw(row)) && (kinds.any || !operationFields(row))) return true;
     return (kinds.activation || kinds.migration) && isExpressOrFitPlan(row);
   }
 
@@ -436,13 +435,13 @@
     if (isThirdPartyAccessorySale(row)) return "acessorio_terceiro";
     if (isDeviceOrAccessorySale(row)) return "";
     if (isEsimOperation(row)) return "esim";
-    if (isPlanOnlyOperation(row)) return isDependentPlan(row) ? "plano_dependente" : "plano_express_fit";
+    if (isPlanOnlyOperation(row)) return "plano_express_fit";
     if (isPrepaidPlanSale(row)) return "pre_pago";
     return "";
   }
 
   // Centraliza as operações que não pertencem ao escopo da auditoria (troca de chip,
-  // titularidade e plano Dependente/Express/Fit sem produto).
+  // titularidade e ativação/migração Express/Fit sem produto).
   function isNonAuditableOperation(row) {
     return isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isPlanOnlyOperation(row);
   }
@@ -550,7 +549,7 @@
   // Regra de exigência de fidelização CBCF:
   // - acessório TIM: validação CBCF própria;
   // - aparelho: não herda fidelidade do plano associado;
-  // - fora do escopo, pré-pago, Express/Fit: não consulta;
+  // - fora do escopo, pré-pago, Express/Fit e Dependente (não gera fidelidade): não consulta;
   // - Fibra: sem regra CBCF confirmada (pendente de homologação com a gerência) -> não exige;
   // - ativação, migração, troca/upgrade e portabilidade de plano comum: exige.
   function requiresCbcfForSale(row) {
@@ -558,6 +557,7 @@
     if (isTimAccessorySale(row)) return true;
     if (isDeviceSale(row)) return false;
     if (isEsimOperation(row) || isPlanOnlyOperation(row) || isPrepaidPlanSale(row)) return false;
+    if (isDependentPlan(row)) return false; // Dependente não gera fidelidade: audita, mas não vai ao CBCF.
     if (isFiberSale(row)) return false;
     if (!isPlanSaleOperation(row)) return false;
     return !isExpressOrFitPlan(row);
@@ -577,7 +577,7 @@
     if (stock.includes("fibra") || isFiberSale(row)) return "Fibra";
     if (isDeviceSale(row)) return "Aparelho";
     if (isTimAccessorySale(row)) return "Acessório TIM";
-    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row)) return "Plano faturado";
+    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row) && !isDependentPlan(row)) return "Plano faturado";
     return "";
   }
 

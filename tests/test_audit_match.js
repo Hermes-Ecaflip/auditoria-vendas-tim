@@ -182,7 +182,12 @@ assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black" 
   "A normal plan-only activation is auditable and requires CBCF.");
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "Plano faturado",
   "A normal plan-only activation requires plan documentation.");
-assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), true);
+// Dependente deve constar no Datasys e no Thalles (auditado); só não vai ao CBCF, pois não gera fidelidade.
+assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), false);
+assert.equal(isPlanOnlyOperation({ operation: "ativ_pos_fat", plan: "TIM Black Dependente" }), false);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black Dependente" }), false);
+assert.equal(requiresCbcfForSale({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), false);
+assert.equal(requiresCbcfForSale({ operation: "port_pos", modality: "Portabilidade Dependente Família" }), false);
 assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Controle" }), false,
   "A normal plan change is not treated as a dependent-plan operation.");
 assert.equal(isPlanOnlyOperation({
@@ -202,14 +207,14 @@ const planOnlyFilter = filterNonAuditableOperations([
   { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
   { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
 ]);
-assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho", "migr_pre_pos_fat"]);
+assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho", "migr_pre_pos_fat", "trc_plano"]);
 assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"],
   "Thalles plan rows in a product protocol stay only as evidence of the product sale.");
 assert.equal(planOnlyFilter.thalles[0].productEvidenceOnly, true);
 assert.equal(planOnlyFilter.thalles[1].productEvidenceOnly, undefined);
 assert.equal(planOnlyFilter.ignoredReasons.associado_a_produto, 1, "The Datasys plan row is superseded by the device.");
-assert.equal(planOnlyFilter.ignoredPlanOperations, 4,
-  "Normal plan-only activation and migration remain auditable; dependent, Express and Fit rows are excluded.");
+assert.equal(planOnlyFilter.ignoredPlanOperations, 3,
+  "Normal and dependent plan operations remain auditable; Express, Fit and the plan row superseded by a device are not counted.");
 assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "ativ_pos_fat" },
   { operation: "ativ_pos_exp", plan: "TIM Black Express" },
@@ -273,7 +278,8 @@ assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: 
 assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: "TIM Black Express" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Controle Smart" }), "Plano faturado");
-assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), "");
+assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), "",
+  "Dependente é auditado, mas não exige documento de plano faturado (decisão D11 em docs/HOMOLOGACAO.md).");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Fibra" }, operation: "Venda Fibra" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ operation: "venda_servico", plan: "TIM Fibra 600M" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), "Aparelho");

@@ -48,7 +48,7 @@ Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.
 1. Abra **Auditoria de Vendas TIM** pelo menu Iniciar (há também o atalho **Telecel Both (Aceleração gráfica)**).
 2. (Opcional) Faça login no servidor central e escolha a loja.
 3. Em **Conferência de Vendas**, selecione os relatórios Datasys e Thalles (`.xlsx`, `.xls` ou `.csv`, até 60 MB).
-4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (troca de chip, titularidade, Dependente/Express/Fit, eSIM, pré-pago puro, acessório de terceiro, loja não identificada).
+4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (troca de chip, titularidade, Express/Fit, eSIM, pré-pago puro, acessório de terceiro, loja não identificada).
 5. Clique em **Conectar Both ao CBCF** e faça o login no navegador que abrir. A consulta começa após a conferência (ou por **Consultar fidelizações em lote** / **Retomar consultas pendentes**) e envia ao CBCF somente as vendas que exigem fidelização. O progresso mostra separadamente a conciliação e as vendas com CBCF avaliado.
 6. Veja os detalhes de cada venda (motivo, ação recomendada, linhas de origem) e exporte o Excel.
 
@@ -60,7 +60,8 @@ Sem login central, histórico e arquivos ficam só neste computador. Com login e
 
 - **Vínculo:** Siebel ↔ Protocolo. GSM sozinho nunca confirma uma venda. Na falta do protocolo, só combinações únicas: GSM + CPF/CNPJ + plano + data; CPF/CNPJ + plano + data (quando falta GSM); GSM + CPF/CNPJ sem conflito. Uma linha Thalles nunca é usada por duas vendas.
 - **Entram:** ativação e migração para plano comum faturado (inclusive pré → pós e TIM Black sem aparelho), troca de plano comum, portabilidade comum, venda de aparelho, acessório TIM do catálogo oficial (119 códigos) e Fibra.
-- **Ficam fora:** Dependente (qualquer operação), ativação/migração Express ou Fit, troca de chip, troca/transferência de titularidade, eSIM, pré-pago puro, chip pré-pago sem IMEI, acessório de terceiro e loja não identificada.
+- **Dependente:** entra na auditoria (deve constar no Datasys e no Thalles), mas **não vai ao CBCF**, porque não gera fidelidade.
+- **Ficam fora:** ativação/migração Express ou Fit, troca de chip, troca/transferência de titularidade, eSIM, pré-pago puro, chip pré-pago sem IMEI, acessório de terceiro e loja não identificada.
 - **Produto prevalece:** com aparelho ou acessório TIM no protocolo, só o produto é contado; o plano não é comparado nem exige fidelidade por causa dele. Acessório TIM mantém a validação CBCF própria; aparelho não exige fidelidade.
 - **Thalles:** aprovado só com todas as linhas Green; falha comprovada é erro; outros status ficam pendentes. Duplicidade com dados diferentes (GSM, protocolo, IMEI, ICCID, serial, plano, operação, modalidade, contrato, CPF/CNPJ, data) fica pendente para revisão, sem apagar linhas.
 - **Documentação:** contrato do Datasys ausente no Thalles → erro "Documentação não enviada"; mais de um contrato → pendente.

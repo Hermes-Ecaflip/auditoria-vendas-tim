@@ -4,7 +4,7 @@
 
 Auditoria técnica completa. Detalhes em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que ainda depende de homologação está em `docs/HOMOLOGACAO.md`.
 
-- **Regras:** Dependente/Express/Fit reconhecidos também na modalidade e no nome do plano; migração pré→pós e ativação/migração para plano comum faturado entram e exigem CBCF; eSIM só por token; produto (aparelho/acessório TIM) prevalece sobre o plano do mesmo protocolo; serial de acessório comparado com Serial Acessório do Thalles; operação não classificada fica pendente; categoria IGNORADO com motivos no Resumo.
+- **Regras:** Dependente/Express/Fit reconhecidos também na modalidade e no nome do plano; **Dependente é auditado (cruza Datasys × Thalles) e não é enviado ao CBCF**, só Express/Fit (ativação/migração) ficam fora; migração pré→pós e ativação/migração para plano comum faturado entram e exigem CBCF; eSIM só por token; produto (aparelho/acessório TIM) prevalece sobre o plano do mesmo protocolo; serial de acessório comparado com Serial Acessório do Thalles; operação não classificada fica pendente; categoria IGNORADO com motivos no Resumo.
 - **Motor testável:** `audit-engine.js` e `audit-report.js` (sem DOM). Painel, Excel e servidor usam a mesma classificação e os mesmos totais.
 - **Importação:** cabeçalho nas 12 primeiras linhas não vazias, linha de origem real, datas do Excel sem inversão dia/mês, CSV com vários separadores e codificações, validação de tipo, tamanho e conteúdo.
 - **CBCF:** GSM não consultado, falha técnica e tela não reconhecida ficam pendentes (antes podiam virar "Fidelidade não criada"); "sem contrato" só com mensagem explícita do portal; só controles de consulta são clicados; o navegador não esconde mais do portal que é automatizado.
