@@ -258,9 +258,11 @@ const missingPlanDoc = evaluateThallesDocumentation(
   [{ operation: "ativ_pos_fat", plan: "TIM Black", contract: "123456" }],
   [{ contract: "998877" }]
 );
-assert.equal(missingPlanDoc.missing, true);
-assert.equal(missingPlanDoc.contract, "123456");
-assert.deepEqual(missingPlanDoc.types, ["Plano faturado"]);
+assert.equal(missingPlanDoc.missing, false,
+  "An excluded plan-only activation must not create a missing-document error.");
+assert.equal(missingPlanDoc.required, false);
+assert.equal(missingPlanDoc.contract, "");
+assert.deepEqual(missingPlanDoc.types, []);
 
 const sentFiberDoc = evaluateThallesDocumentation(
   [{ raw: { "Grupo Estoque": "Fibra" }, contract: "222333" }],
