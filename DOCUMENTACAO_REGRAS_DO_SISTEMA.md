@@ -205,21 +205,31 @@ São reconhecidos, entre outros, os termos/códigos:
 
 Essas linhas também são removidas antes do cruzamento e não geram pendência nem consulta CBCF.
 
-**Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma migração, troca de plano, venda de aparelho ou outra operação legítima, somente a linha fora do escopo é retirada. A outra operação continua sendo auditada.
+**Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma operação ainda elegível, somente a linha fora do escopo é retirada. Uma venda de aparelho ou acessório TIM continua sendo auditada como produto; uma ativação/migração apenas de plano ou alteração de plano dependente continua excluída.
 
-### 6.3 eSIM
+### 6.3 Ativação, migração e alteração de plano dependente
+
+As operações de ativação e migração que representem somente a contratação/alteração de plano não entram no volume auditável. Também são excluídas as alterações de plano de linha dependente, incluindo descrições como “Dependente Família” e “Portabilidade Dependente Família”.
+
+A regra é aplicada antes do vínculo por protocolo/Siebel, no Datasys e no Thalles. As linhas excluídas não geram resultado, pendência, documentação de plano nem consulta CBCF.
+
+**Produto prevalece sobre plano:** quando a linha representa aparelho ou acessório TIM reconhecido pelo catálogo, ela é mantida e contabilizada como produto, mesmo que a operação associada tenha código/descrição de ativação ou migração. Nesse caso, não se conta a operação de plano nem se exige validação/fidelidade de plano por causa dela. Acessório TIM continua sujeito apenas à validação própria já definida para esse produto.
+
+Uma troca de plano comum, sem indicação de dependente, não é excluída por esta regra e permanece sujeita às demais validações de plano.
+
+### 6.4 eSIM
 
 Linhas cuja operação/modo contenha eSIM ou troca de tecnologia eSIM são ignoradas pelo filtro de importação.
 
-### 6.4 Pré-pago puro
+### 6.5 Pré-pago puro
 
 Uma operação é reconhecida como pré-pago quando a descrição/código da operação indica ativação pré-paga ou quando o plano de destino identifica pré-pago (por exemplo, TIM Pré, pré-pago ou prepaid). Essas linhas não entram na exigência de fidelização de plano faturado.
 
 O sistema também exclui chips de ativação pré-paga isolados sem IMEI.
 
-Migração de pré-pago para plano faturado não é pré-pago puro: continua elegível para a validação do plano de destino.
+Embora não seja classificada como pré-pago puro, uma migração sem produto físico continua fora do escopo por ser uma operação de migração. Se houver aparelho ou acessório TIM na linha, somente o produto permanece na auditoria.
 
-### 6.5 Acessório de terceiros
+### 6.6 Acessório de terceiros
 
 Um produto marcado como acessório, mas que não consta no catálogo TIM, é excluído dos registros de auditoria em ambas as fontes. Isso impede que o mesmo item excluído no Datasys reapareça como exclusivo do Thalles.
 
@@ -290,7 +300,7 @@ No grupo:
 - evidências de GSM e serial são avaliadas por tipo;
 - o resultado mantém a lista de linhas de origem.
 
-Uma migração, plano, aparelho ou acessório que compartilhe um protocolo não é descartado só porque outra linha do mesmo grupo foi excluída como troca de chip/titularidade.
+No mesmo protocolo, linhas de ativação/migração apenas de plano e alterações de plano dependente são removidas. Linhas de aparelho ou acessório TIM permanecem como produto e não herdam a classificação nem a exigência de fidelidade do plano associado.
 
 ### 8.3 Vínculos alternativos
 
@@ -405,7 +415,7 @@ A regra protege o caso em que o Datasys registra o número provisório e o contr
 
 ### 10.3 Plano
 
-Para operações de ativação, migração, portabilidade, upgrade ou troca de plano, compara os planos de destino identificados nas fontes.
+A comparação de plano é executada somente quando a própria linha é uma operação de plano ainda elegível. Linhas de aparelho/acessório são avaliadas como produto e não têm o plano associado comparado como se fosse o item vendido.
 
 - Todos os planos distintos aplicáveis precisam coincidir.
 - Ausência de plano em uma fonte resulta em “sem dados”.
@@ -457,7 +467,7 @@ O tipo documental é determinado pela operação, descrição e classificação 
 | Fibra | Grupo/descrição/plano/operação contém Fibra ou Ultrafibra. |
 | Aparelho | Grupo de estoque indica aparelho, tipo de produto `AP`, ou existe IMEI reconhecido. |
 | Acessório TIM | Produto pertence ao catálogo oficial de acessórios TIM. |
-| Plano faturado | Operação reconhecida como venda/ativação/migração/alteração de plano faturado, fora de pré-pago puro, Fit e Express. |
+| Plano faturado | Operação de plano faturado ainda elegível (por exemplo, mudança de plano comum não dependente), fora de pré-pago puro, Fit e Express. Ativações/migrações apenas de plano e alterações de plano dependente são excluídas. |
 
 A regra compara o número completo do contrato encontrado nas linhas Datasys com os contratos das linhas Thalles.
 
@@ -479,7 +489,7 @@ Planos Fit e Express e pré-pago puro não entram nessa exigência de documenta�
 Uma venda só pode ser enviada para consulta em lote quando satisfaz todos os critérios:
 
 - GSM normalizado com 10 a 13 dígitos;
-- não é troca de chip nem troca de titularidade;
+- não é troca de chip, troca de titularidade, ativação/migração apenas de plano ou alteração de plano dependente;
 - vínculo Datasys/Thalles confirmado;
 - status Green confirmado no Thalles;
 - operação exige consulta CBCF;
@@ -679,14 +689,13 @@ A classificação de erro por fidelidade também é condicionada a `cbcfRequired
 
 A regra atual de `requiresCbcfForSale` é:
 
-1. pré-pago puro: não exige CBCF;
-2. acessório TIM do catálogo: mantém a exigência própria de CBCF;
-3. operação que não é reconhecida como venda/ativação/alteração de plano: não exige CBCF;
-4. ativação, migração, troca de plano, upgrade ou portabilidade reconhecida: exige CBCF, exceto Fit/Express.
+1. pré-pago puro e operação apenas de ativação/migração de plano: não entram na auditoria e não exigem CBCF;
+2. alteração de plano dependente: não entra na auditoria e não exige CBCF;
+3. aparelho: é contado como produto e não herda a exigência de fidelidade do plano associado;
+4. acessório TIM do catálogo: é contado como produto e mantém sua validação CBCF própria;
+5. operação de plano ainda elegível, como troca de plano comum não dependente ou portabilidade: exige CBCF, exceto Fit/Express.
 
-Uma venda de aparelho isolado, sem operação de plano reconhecida, não exige consulta de fidelização de plano. Uma ativação/venda de plano faturado junto com aparelho continua exigindo CBCF.
-
-A operação `fid_base`, quando representa apenas a venda de aparelho e não contém operação de plano reconhecida, não deve gerar erro de fidelidade por si só.
+Quando aparelho/acessório e código de ativação/migração aparecem associados, a linha do produto permanece e a operação de plano não é contada. A comparação de plano e a fidelidade do plano não devem reprovar o produto por causa dessa operação.
 
 ---
 
@@ -966,13 +975,13 @@ Toda mudança em regra de negócio deve atualizar este documento e adicionar/aju
 
 1. Siebel/Protocolo é a chave transacional prioritária; GSM sozinho nunca aprova vínculo.
 2. Fallback só é aceito com combinações únicas e sem conflitos conhecidos.
-3. Troca de chip, troca de titularidade, eSIM, pré-pago puro e acessórios de terceiros ficam fora do escopo conforme os filtros implementados.
-4. Uma linha fora do escopo não elimina outra venda legítima que compartilhe o protocolo.
+3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, ativação/migração apenas de plano, alteração de plano dependente e acessórios de terceiros ficam fora do escopo conforme os filtros implementados.
+4. Uma linha fora do escopo não elimina uma linha de aparelho/acessório TIM elegível que compartilhe o protocolo; nesse caso, somente o produto é contado.
 5. Duplicidades e ambiguidades são preservadas para revisão; não são resolvidas por escolha arbitrária.
 6. Green no Thalles e fidelização no CBCF são evidências separadas.
 7. CBCF só recebe vendas elegíveis e vinculadas; contrato precisa ser exato ou inferido por regra única conservadora.
 8. A fidelização é avaliada pela vigência na data da venda, usando as abas correntes e terminadas.
 9. Falha de leitura ou período inconclusivo é pendência; contrato/fidelização ausente em venda elegível é erro de fidelidade.
-10. Aparelho vendido sozinho não exige fidelização de plano; operação de plano junto com aparelho continua exigindo a validação aplicável.
+10. Aparelho é contado como produto e não exige fidelização do plano associado, mesmo quando a linha contém código de ativação/migração. Acessório TIM é contado como produto e mantém sua validação própria; alterações de plano dependente são excluídas.
 11. Relatórios permitem filtros e anotações em cópia Excel, sem alterar fontes nem histórico.
 12. A sincronização central é opcional e separada da sessão CBCF local.
