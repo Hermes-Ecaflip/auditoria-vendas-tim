@@ -617,19 +617,17 @@
   // ------------------------------------------------------------
   // CBCF e documentação.
   // ------------------------------------------------------------
-  // Regra de exigência de fidelização CBCF:
-  // - acessório TIM: validação CBCF própria;
-  // - aparelho: não herda fidelidade do plano associado;
+  // Regra de exigência de fidelização CBCF (definida pelo responsável em 14/12/2026):
+  // - acessório TIM, aparelho e Fibra: exigem fidelização própria no CBCF;
+  // - aparelho e acessório não herdam a fidelidade nem a classificação do plano associado;
   // - fora do escopo, pré-pago, Express/Fit e Dependente (não gera fidelidade): não consulta;
-  // - Fibra: sem regra CBCF confirmada (pendente de homologação com a gerência) -> não exige;
   // - ativação, migração, troca/upgrade e portabilidade de plano comum: exige.
   function requiresCbcfForSale(row) {
     if (isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isThirdPartyAccessorySale(row)) return false;
-    if (isTimAccessorySale(row)) return true;
-    if (isDeviceSale(row)) return false;
+    if (isTimAccessorySale(row) || isDeviceSale(row)) return true;
     if (isEsimOperation(row) || isPlanOnlyOperation(row) || isPrepaidPlanSale(row)) return false;
     if (isDependentPlan(row)) return false; // Dependente não gera fidelidade: audita, mas não vai ao CBCF.
-    if (isFiberSale(row)) return false;
+    if (isFiberSale(row)) return true;
     if (!isPlanSaleOperation(row)) return false;
     return !isExpressOrFitPlan(row);
   }
@@ -750,15 +748,22 @@
         && row.saleDateAmbiguous !== true
         && Boolean(parseDateOnly(row.saleDate));
     });
+    // Venda com contrato sempre vai (correspondência exata). Sem contrato, o GSM precisa ter uma só venda sem
+    // contrato, ou só vendas móveis sem contrato (plano, aparelho, acessório TIM):
+    // a linha pertence a um único contrato, que o agente confirma no CBCF (unique_line_contract).
+    const MOBILE_KINDS = ["plano", "aparelho", "acessorio_tim"];
     const perGsm = new Map();
-    candidates.forEach(row => {
+    candidates.filter(row => !String(row.contract ?? "").replace(/\D/g, "")).forEach(row => {
       const gsm = String(row.gsm).replace(/\D/g, "");
-      perGsm.set(gsm, (perGsm.get(gsm) || 0) + 1);
+      const entry = perGsm.get(gsm) || { count: 0, allMobile: true };
+      entry.count += 1;
+      entry.allMobile = entry.allMobile && MOBILE_KINDS.includes(row.eligibleKind);
+      perGsm.set(gsm, entry);
     });
     return candidates.filter(row => {
       if (String(row.contract ?? "").replace(/\D/g, "")) return true;
-      const gsm = String(row.gsm).replace(/\D/g, "");
-      return perGsm.get(gsm) === 1;
+      const entry = perGsm.get(String(row.gsm).replace(/\D/g, ""));
+      return entry.count === 1 || entry.allMobile;
     });
   }
 
@@ -860,6 +865,7 @@
         sale_contract_missing: "Obter o número do contrato e conferir se ele pertence ao GSM e à venda.",
         contract_not_matched: "Consultar o CBCF com o GSM e o número exato do contrato; confirmar a correspondência.",
         ambiguous_contract_match: "Revisar os contratos encontrados e identificar o contrato exato da venda.",
+        contract_type_mismatch: "Conferir no CBCF o contrato do tipo da venda (Fibra ou linha móvel) e informar o número exato do contrato.",
         sale_document_ambiguous: "Corrigir/confirmar o CPF ou CNPJ do cliente na origem antes da consulta.",
         sale_transaction_unmatched: "Resolver o vínculo Datasys/Thalles antes de avaliar a fidelização.",
         sale_date_missing: "Completar a data da venda no relatório de origem.",
@@ -873,6 +879,7 @@
         sale_contract_missing: "Número do contrato ausente nos relatórios.",
         contract_not_matched: "Contrato da venda não localizado no CBCF.",
         ambiguous_contract_match: "Mais de um contrato compatível; associação ambígua.",
+        contract_type_mismatch: "O contrato associado é de outro tipo (Fibra × linha móvel).",
         sale_document_ambiguous: "CPF/CNPJ ambíguo nos dados da venda.",
         sale_transaction_unmatched: "Venda sem vínculo confirmado entre as fontes.",
         sale_date_missing: "Data da venda ausente.",

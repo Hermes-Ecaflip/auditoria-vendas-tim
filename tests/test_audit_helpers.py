@@ -7,7 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, contract_number_matches, evaluate_sale_checks, fidelity_period, phone_contract_row,
+    can_infer_unique_gsm_contract, contract_number_matches, contract_type_mismatch, evaluate_sale_checks, fiber_contract_row,
+    fidelity_period, is_fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -194,6 +195,65 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(self.check(_sale(contract=""), result), "fidelity_active_on_sale_date")
         result["contracts"][0]["associationMethod"] = "algum_outro"
         self.assertEqual(self.check(_sale(contract=""), result), "sale_contract_missing")
+
+    def test_fiber_row_is_the_only_fiber_line_of_the_list(self):
+        rows = [
+            ["(61) 98123-6836", "538850001", "Ativo"],
+            ["(00) 00000-0000", "Fiber", "Ativo"],
+            ["(61) 99681-0102", "538850002", "Ativo"],
+        ]
+        self.assertEqual(fiber_contract_row(rows), 2)
+        self.assertTrue(is_fiber_contract_row(["(00) 00000-0000", "TIM Ultrafibra", "Ativo"]))
+        self.assertFalse(is_fiber_contract_row(["(61) 99681-0102", "538850002", "Ativo"]))
+        self.assertIsNone(fiber_contract_row(rows + [["(00) 00000-0000", "Fiber", "Cancelado"]]), "duas Fibras: ambíguo")
+        self.assertIsNone(fiber_contract_row(rows[:1]), "sem Fibra: sem vínculo")
+
+    def test_sale_kind_never_links_fiber_and_mobile_contracts(self):
+        fiber = ["(00) 00000-0000", "Fiber", "Ativo"]
+        mobile = ["(61) 99681-0102", "538850002", "Ativo"]
+        self.assertTrue(row_kind_compatible("fibra", fiber))
+        self.assertFalse(row_kind_compatible("fibra", mobile))
+        for kind in ("plano", "aparelho", "acessorio_tim"):
+            self.assertTrue(row_kind_compatible(kind, mobile), kind)
+            self.assertFalse(row_kind_compatible(kind, fiber), kind)
+        self.assertTrue(row_kind_compatible("", fiber), "tipo desconhecido mantém a regra anterior")
+        self.assertTrue(contract_type_mismatch("fibra", "mobile"))
+        self.assertTrue(contract_type_mismatch("aparelho", "fiber"))
+        self.assertFalse(contract_type_mismatch("fibra", "fiber"))
+        self.assertFalse(contract_type_mismatch("fibra", "unknown"))
+
+    def test_fiber_row_association_and_type_check(self):
+        rows = [{"Criação": "01/01/2026", "Expiração": "01/01/2028", "Motivo": "Multa Desc Aparelho Fibra"}]
+        result = {"status": "completed", "contracts": [_contract(rows)]}
+        result["contracts"][0]["associationMethod"] = "unique_fiber_row"
+        result["contracts"][0]["contractType"] = "fiber"
+        checks = evaluate_sale_checks({"61999990001": [_sale(contract="", saleKind="fibra")]}, {"61999990001": result})
+        self.assertEqual(checks[0]["status"], "fidelity_active_on_sale_date")
+        self.assertIn("Multa Desc Aparelho Fibra", checks[0]["label"], "o motivo da fidelização aparece para o auditor")
+        result["contracts"][0]["contractType"] = "mobile"
+        self.assertEqual(self.check(_sale(contract="", saleKind="fibra"), result), "contract_type_mismatch")
+        result["contracts"][0]["contractType"] = "fiber"
+        self.assertEqual(self.check(_sale(saleKind="aparelho"), result), "contract_type_mismatch")
+
+    def test_line_contract_links_several_mobile_sales_of_the_same_gsm(self):
+        device = _sale(saleId="d1", contract="", saleKind="aparelho")
+        upgrade = _sale(saleId="d2", contract="", saleKind="plano", saleDate="2026-11-12")
+        mobile = ["(61) 99681-0102", "538850002", "Ativo"]
+        fiber = ["(00) 00000-0000", "Fiber", "Ativo"]
+        self.assertEqual(line_contract_row([mobile], [device, upgrade], "61996810102"), 1)
+        self.assertEqual(line_contract_row([fiber, mobile], [device, upgrade], "61996810102"), 2, "pelo telefone")
+        self.assertIsNone(line_contract_row([fiber], [device, upgrade], "61996810102"), "contrato único de Fibra não serve")
+        self.assertIsNone(line_contract_row([mobile, ["(61) 99681-0102", "538850009", "Cancelado"]], [device, upgrade], "61996810102"),
+                          "dois contratos do mesmo telefone: ambíguo")
+        self.assertIsNone(line_contract_row([mobile], [device], "61996810102"), "uma venda só usa as regras anteriores")
+        self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="fibra")], "61996810102"))
+        self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="plano", transactionMatched=False)], "61996810102"))
+        rows = [{"Criação": "11/11/2026", "Expiração": "11/11/2027"}]
+        contract = _contract(rows)
+        contract.update(associationMethod="unique_line_contract", matchedSaleIds=["d1", "d2"], contractType="mobile")
+        checks = evaluate_sale_checks({"61999990001": [device, upgrade]}, {"61999990001": {"status": "completed", "contracts": [contract]}})
+        self.assertEqual([check["status"] for check in checks], ["no_fidelity_on_sale_date", "fidelity_active_on_sale_date"],
+                         "cada venda é conferida na sua própria data")
 
 
 if __name__ == "__main__":

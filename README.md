@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.1.2.**
+**Versão do instalador: 1.1.3.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -64,7 +64,7 @@ Sem login central, histórico e arquivos ficam só neste computador. Com login e
 - **Entram:** ativação e migração para plano comum faturado (inclusive pré → pós e TIM Black sem aparelho), troca de plano comum, portabilidade comum, venda de aparelho, acessório TIM do catálogo oficial (119 códigos) e Fibra.
 - **Dependente:** entra na auditoria (deve constar no Datasys e no Thalles), mas **não vai ao CBCF**, porque não gera fidelidade.
 - **Ficam fora:** ativação/migração Express ou Fit, troca de chip, troca/transferência de titularidade, eSIM, pré-pago puro, chip pré-pago sem IMEI, acessório de terceiro e loja não identificada.
-- **Produto prevalece:** com aparelho ou acessório TIM no protocolo, só o produto é contado; o plano não é comparado nem exige fidelidade por causa dele. Acessório TIM mantém a validação CBCF própria; aparelho não exige fidelidade.
+- **Produto prevalece:** com aparelho ou acessório TIM no protocolo, só o produto é contado; o plano não é comparado nem exige fidelidade por causa dele. Aparelho, acessório TIM e Fibra exigem fidelização própria no CBCF (decisão de 14/12/2026).
 - **Thalles:** aprovado só com todas as linhas Green; falha comprovada é erro; outros status ficam pendentes. Duplicidade com dados diferentes (GSM, protocolo, IMEI, ICCID, serial, plano, operação, modalidade, contrato, CPF/CNPJ, data) fica pendente para revisão, sem apagar linhas.
 - **Documentação:** contrato do Datasys ausente no Thalles → erro "Documentação não enviada"; mais de um contrato → pendente.
 - **CBCF:** busca por GSM e, se preciso, por CPF/CNPJ; contrato exato ou inferência única segura; lê Fidelizações Correntes e Terminadas; vigência inclusiva na data da venda. Falha de leitura, período indeterminado ou GSM não consultado → pendente. Sem contrato/fidelização comprovados → erro de fidelidade.

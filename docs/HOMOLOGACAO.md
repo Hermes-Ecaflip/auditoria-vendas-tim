@@ -41,6 +41,7 @@ Legenda de situação: **Automatizado OK** (coberto por teste na CI e passando) 
 | H13 | Backup e restauração | `python server/backup_postgres.py`, restaurar em banco isolado e conferir auditorias e arquivos (volume `both-files` tem backup próprio) | TI | Pendente — manual |
 | H14 | Uso sem servidor central | Auditoria completa sem login; fechar e reabrir; restaurar do histórico local | Auditoria Telecel | Pendente — manual (coberto em parte por T10) |
 | H15 | Interface servida de outra origem (ex.: GitHub Pages) | Só se for usado: definir `BOTH_EXTRA_ORIGINS` no agente e `BOTH_CORS_ORIGINS` na API; por padrão essas origens são recusadas | TI | Pendente — manual |
+| H17 | Fidelização de aparelho e de Fibra (desde 1.1.3) | Consultar no CBCF uma venda de aparelho e uma de Fibra reais: conferir que a Fibra é associada à linha "Fiber" da lista ("Associação pelo tipo"), que o aparelho não é associado à Fibra e qual "Motivo" a fidelização do aparelho e da Fibra mostra. Hoje basta uma fidelização vigente no contrato na data da venda; se a gerência quiser exigir o motivo do produto (ex.: "Desc Aparelho"), a regra precisa dos motivos reais | Pendente |
 | H16 | Cadastro com vários contratos e venda sem número de contrato | Pesquisar no CBCF um GSM cujo cadastro tenha mais de um contrato (ex.: móvel + Fibra + outra linha); conferir que o Both escolhe o contrato da linha cujo telefone é o GSM da venda e que a tela mostra "Associação pelo telefone". A estrutura da lista (Telefone · Código do Contrato · Status) foi vista nos logs de 9/12, ainda sem teste ponta a ponta | Pendente |
 
 ## 3. Regras que dependem da gerência ou da TIM
@@ -49,7 +50,7 @@ Todas estão implementadas do jeito mais conservador (na dúvida, pendência em 
 
 | # | Pergunta | Comportamento atual | Teste | Situação |
 |---|---|---|---|---|
-| D01 | Fibra exige fidelização no CBCF? | Exige documento Fibra no Thalles; **não** consulta CBCF | Caso 36 | Pendente — decisão |
+| D01 | Fibra exige fidelização no CBCF? | Sim, desde 1.1.3 (decisão do responsável, 14/12/2026): documento Fibra no Thalles e fidelização própria no CBCF | Caso 36 | Decidido |
 | D02 | Troca de plano e portabilidade **para** Express/Fit entram? | Entram (só ativação/migração Express/Fit são excluídas), sem CBCF | R8 | Pendente — decisão |
 | D03 | Qual é a "validação CBCF própria" do acessório TIM? | Exige fidelização vigente na data da venda, como plano | Casos 13, 14 | Pendente — decisão |
 | D04 | Registro só no Thalles com falha comprovada (Red etc.) é erro? | Erro | R9 | Pendente — decisão |
@@ -63,7 +64,7 @@ Todas estão implementadas do jeito mais conservador (na dúvida, pendência em 
 | D14 | Upgrade/troca de plano registrado no Datasys 1–2 dias depois do pacote no Thalles (mesmo GSM e plano, sem protocolo comum) deve ser vinculado? | Desde a 1.1.2 vincula: GSM + tipo de operação + plano iguais, até 3 dias, únicos nas duas fontes | `test_audit_pipeline.js` R15 | Implementado — confirmar |
 | D16 | Registro sem par deve ter conclusão definitiva? | Desde a 1.1.2 (pedido do responsável): sem nenhum candidato do mesmo GSM/CPF do outro lado vira erro ("Não lançada no Datasys" / "Sem pacote no Thalles"); pacote abandonado ou de outro período sai do escopo; com candidato não vinculável continua pendente | `test_audit_pipeline.js` R10, R16 | Implementado — confirmar |
 | D15 | A coluna "Contrato" do Datasys traz o número da linha ou o protocolo, não o contrato CBCF | Valor desconsiderado como contrato (fica no Cruzamento); a documentação de plano faturado é comprovada pelo pacote Green vinculado, e o CBCF usa o contrato único do GSM | `test_audit_pipeline.js` R13 | Implementado — confirmar |
-| D13 | "Troca de aparelho" e "Troca de acessório" (modalidades reais do Datasys) contam como venda de aparelho/acessório TIM? | Contam como produto (aparelho sem CBCF; acessório TIM com CBCF) | — | Pendente — decisão |
+| D13 | "Troca de aparelho" e "Troca de acessório" (modalidades reais do Datasys) contam como venda de aparelho/acessório TIM? | Contam como produto (aparelho e acessório TIM com fidelização própria no CBCF desde 1.1.3) | — | Pendente — decisão |
 | D11 | Plano Dependente deve exigir o documento de "Plano faturado" no Thalles? | Não exige (só cruza, valida Green e campos). Se a gerência quiser a exigência, mudar `requiredThallesDocumentType` e o teste de `test_audit_match.js` | `test_audit_match.js` | Pendente — decisão |
 
 ## 4. Itens de segurança e repositório

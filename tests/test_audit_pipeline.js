@@ -252,7 +252,7 @@ const productCase = (id, title, product, thProduct, planItem, thPlan, expectedOp
   const row = only(audit, s);
   assert.equal(row.primaryOperation, expectedOperation);
   assert.equal(row.productSale, true);
-  assert.equal(row.cbcfRequired, expectedOperation === "Venda de acessório TIM", "CBCF só para acessório TIM");
+  assert.equal(row.cbcfRequired, true, "aparelho e acessório TIM exigem fidelização própria no CBCF");
   assert.equal(row.fieldChecks.planStatus, "não aplicável", "plano associado ao produto não é comparado");
   assert.equal(row.sourceRows.datasys.length, 1, "somente o produto é contado");
   assert.equal(row.sourceRows.datasysAssociated.length, 1, "linha do plano preservada como associada");
@@ -267,7 +267,7 @@ ignoredCase(15, "Acessório de terceiro ignorado",
   { operation: "Venda de acessório", accessorySerial: "X1" }, "acessorio_terceiro");
 test(16, "Troca de chip + produto no mesmo protocolo: produto preservado", () => {
   const s = sale({ datasys: [DEVICE, { operation: "TRC_CHIP", modality: "Troca de chip" }], thalles: [TH_DEVICE, { operation: "Troca de chip" }] });
-  const audit = run([s]);
+  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
   const row = only(audit, s);
   assert.equal(row.primaryOperation, "Venda de aparelho");
   assert.ok(reasons(audit).troca_chip >= 1);
@@ -370,11 +370,21 @@ test(29, "Fidelização fora da data é erro quando CBCF é obrigatório", () =>
   }
 });
 test(30, "Venda sem necessidade de CBCF não exige fidelidade nem é enviada ao CBCF", () => {
-  const s = sale({ datasys: [DEVICE], thalles: [TH_DEVICE] });
-  const audit = run([s], { cbcf: () => { throw new Error("aparelho não pode ir ao CBCF"); } });
+  const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [{ operation: "Ativação", plan: "TIM Black Dependente" }] });
+  const audit = run([s], { cbcf: () => { throw new Error("Dependente não pode ir ao CBCF"); } });
   const row = only(audit, s);
   assert.equal(row.cbcfRequired, false);
   assert.equal(category(audit, row), "released");
+});
+test("30b", "Aparelho exige fidelização própria no CBCF (decisão de 14/12/2026)", () => {
+  const s = sale({ datasys: [DEVICE], thalles: [TH_DEVICE] });
+  const waiting = run([s]);
+  assert.equal(only(waiting, s).cbcfRequired, true);
+  assert.equal(only(waiting, s).cbcfSaleCheck.status, "pending");
+  assert.equal(category(waiting, only(waiting, s)), "pending", "sem consulta CBCF não é liberado");
+  assert.equal(category(run([s], { cbcf: "fidelity_active_on_sale_date" }), only(run([s], { cbcf: "fidelity_active_on_sale_date" }), s)), "released");
+  const missing = run([s], { cbcf: "no_fidelity_on_sale_date" });
+  assert.equal(category(missing, only(missing, s)), "error");
 });
 test(31, "Loja não identificada fica fora dos totais", () => {
   const s = sale({ store: "", datasys: [ATIV], thalles: [TH_ATIV] });
@@ -420,13 +430,17 @@ test(35, "Status Thalles diferente de Green não aprova; falha comprovada é err
   assert.equal(category(audit, only(audit, red)), "error");
   assert.equal(category(audit, only(audit, partial)), "pending", "Green só quando todas as linhas são Green");
 });
-test(36, "Fibra: documentação Fibra, sem consulta CBCF (regra pendente de homologação)", () => {
+test(36, "Fibra: documentação Fibra e fidelização própria no CBCF (decisão de 14/12/2026)", () => {
   const s = sale({ datasys: [{ operation: "VENDA_FIBRA", modality: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }], thalles: [{ operation: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }] });
-  const audit = run([s], { cbcf: () => { throw new Error("Fibra não pode ir ao CBCF sem regra homologada"); } });
+  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
   const row = only(audit, s);
   assert.deepEqual(row.documentationTypes, ["Fibra"]);
-  assert.equal(row.cbcfRequired, false);
+  assert.equal(row.cbcfRequired, true);
+  assert.equal(row.eligibleKind, "fibra", "o tipo segue para o agente CBCF escolher o contrato de Fibra");
   assert.equal(row.primaryOperation, "Venda de Fibra");
+  assert.equal(category(audit, row), "released");
+  const missing = run([s], { cbcf: "no_fidelity_on_sale_date" });
+  assert.equal(category(missing, only(missing, s)), "error");
 });
 
 // ---------------------------------------------------------------------------

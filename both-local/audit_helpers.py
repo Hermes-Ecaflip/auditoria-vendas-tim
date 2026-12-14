@@ -94,6 +94,14 @@ def fidelity_period(row: dict[str, Any]) -> tuple[date | None, date | None]:
     return parse_audit_date(start_value), parse_audit_date(end_value)
 
 
+# Motivo da fidelização (ex.: "Multa TIM Controle", "Multa Desc Aparelho Fibra"), mostrado ao auditor.
+def fidelity_reason(row: dict[str, Any]) -> str:
+    for key, value in row.items():
+        if normalized_header(key) == "motivo":
+            return re.sub(r"\s+", " ", str(value or "")).strip()[:80]
+    return ""
+
+
 # Compara o número completo do contrato, inclusive quando a célula traz rótulos e outros campos.
 def contract_number_matches(expected_contract: Any, cells: list[Any]) -> bool:
     """Match a full contract token; never accept a substring of a different identifier."""
@@ -160,6 +168,58 @@ def phone_contract_row(rows: list[list[Any]], gsm: Any) -> int | None:
         if any(_PHONE_CELL.match(str(cell or "").strip()) and _national_gsm(cell) == target for cell in (cells or []))
     ]
     return hits[0] if len(hits) == 1 else None
+
+
+# Linha de contrato de Fibra na lista do CBCF: o telefone vem zerado e o status/tipo traz "Fiber"
+# (ex.: "(00) 00000-0000 | Fiber | Ativo"). Usado para não trocar contrato móvel por Fibra.
+_FIBER_WORD = re.compile(r"\b(?:fiber|fibra|ultrafibra)\b")
+FIBER_SALE_KINDS = {"fibra"}
+MOBILE_SALE_KINDS = {"plano", "aparelho", "acessorio_tim"}
+
+
+def is_fiber_contract_row(cells: list[Any]) -> bool:
+    """True quando alguma célula da linha identifica o contrato como Fibra."""
+    return any(_FIBER_WORD.search(_plain(cell)) for cell in (cells or []))
+
+
+def fiber_contract_row(rows: list[list[Any]]) -> int | None:
+    """Número (1-based) da única linha de Fibra na lista de contratos; nenhuma ou várias: None."""
+    hits = [index for index, cells in enumerate(rows or [], start=1) if is_fiber_contract_row(cells)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def row_kind_compatible(sale_kind: Any, cells: list[Any]) -> bool:
+    """Venda de Fibra só se associa a contrato de Fibra; plano, aparelho e acessório, a contrato móvel."""
+    if sale_kind in FIBER_SALE_KINDS:
+        return is_fiber_contract_row(cells)
+    if sale_kind in MOBILE_SALE_KINDS:
+        return not is_fiber_contract_row(cells)
+    return True
+
+
+def contract_type_mismatch(sale_kind: Any, contract_type: Any) -> bool:
+    """Contrato aberto de tipo incompatível com a venda (tipo desconhecido não conta como divergência)."""
+    return (sale_kind in FIBER_SALE_KINDS and contract_type == "mobile") or (
+        sale_kind in MOBILE_SALE_KINDS and contract_type == "fiber"
+    )
+
+
+def line_contract_row(rows: list[list[Any]], sales: list[dict[str, Any]], gsm: Any) -> int | None:
+    """Várias vendas móveis do mesmo GSM sem número de contrato (ex.: aparelho + troca de plano).
+
+    A linha móvel pertence a um único contrato: o único contrato móvel da lista, ou a única linha
+    cujo telefone é o GSM. Só vale se todas as vendas forem de plano/aparelho/acessório TIM e cada
+    uma estiver vinculada, sem contrato e com data. Nada disso: None (fica pendente).
+    """
+    sales = sales or []
+    if len(sales) < 2 or any(sale.get("saleKind") not in MOBILE_SALE_KINDS for sale in sales):
+        return None
+    if not all(can_infer_unique_gsm_contract(1, 1, sale) for sale in sales):
+        return None
+    rows = rows or []
+    if len(rows) == 1:
+        return 1 if not is_fiber_contract_row(rows[0]) else None
+    return phone_contract_row(rows, gsm)
 
 
 # Controles que nunca podem ser acionados no CBCF (somente leitura é permitida).
@@ -252,7 +312,7 @@ def evaluate_sale_checks(
             matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
             if not expected_contract:
                 if not (len(matches) == 1 and matches[0].get("associationMethod") in {
-                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row"
+                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row", "unique_fiber_row", "unique_line_contract"
                 }):
                     sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda"))
                     continue
@@ -266,6 +326,9 @@ def evaluate_sale_checks(
                 sale_checks.append(_check(sale, "ambiguous_contract_match", "Mais de um contrato CBCF corresponde ao número informado"))
                 continue
             contract = matches[0]
+            if contract_type_mismatch(sale.get("saleKind"), contract.get("contractType")):
+                sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); conferir o contrato da venda"))
+                continue
             if contract.get("status") != "completed":
                 sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta"))
                 continue
@@ -288,8 +351,13 @@ def evaluate_sale_checks(
                     sale_checks.append(_check(sale, "fidelity_read_incomplete", "Abas de fidelização sem linhas e sem mensagem explícita de vazio"))
                 continue
             periods = [fidelity_period(row) for row in fidelity_rows]
-            if any(start <= sale_date <= end for start, end in periods if start and end):
-                sale_checks.append(_check(sale, "fidelity_active_on_sale_date", "Há fidelização cuja vigência inclui a data da venda"))
+            active_rows = [row for row, (start, end) in zip(fidelity_rows, periods) if start and end and start <= sale_date <= end]
+            if active_rows:
+                reasons = list(dict.fromkeys(filter(None, (fidelity_reason(row) for row in active_rows))))
+                label = "Há fidelização cuja vigência inclui a data da venda"
+                if reasons:
+                    label += " (motivo: " + "; ".join(reasons[:3]) + ")"
+                sale_checks.append(_check(sale, "fidelity_active_on_sale_date", label))
             elif any(start is None or end is None for start, end in periods):
                 sale_checks.append(_check(sale, "period_indeterminate", "Contrato identificado; datas de vigência incompletas ou não reconhecidas"))
             else:

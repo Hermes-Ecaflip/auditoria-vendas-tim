@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.14-r6";
+  const RULES_VERSION = "2026.12.14-r7";
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
@@ -606,6 +606,7 @@
     sale_contract_ambiguous: "Contrato ambíguo",
     contract_not_matched: "Contrato não localizado no CBCF",
     ambiguous_contract_match: "Vínculo de contrato ambíguo",
+    contract_type_mismatch: "Contrato de outro tipo (Fibra × móvel)",
     sale_document_ambiguous: "CPF/CNPJ ambíguo",
     sale_transaction_unmatched: "Venda sem vínculo entre relatórios",
     sale_date_missing: "Data da venda ausente",

@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.2";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.3";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -605,10 +605,16 @@
       }).join("");
       const inferred = contract.associationMethod === "unique_gsm_single_sale";
       const byPhone = contract.associationMethod === "unique_phone_row";
+      const byFiber = contract.associationMethod === "unique_fiber_row";
+      const byLine = contract.associationMethod === "unique_line_contract";
       const linkMessage = linked && inferred
         ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
         : linked && byPhone
         ? "Associação pelo telefone: o cadastro tem vários contratos e somente esta linha da lista do CBCF tem o telefone igual ao GSM da venda. O número do contrato não constava nos relatórios."
+        : linked && byLine
+        ? "Associação pela linha: o GSM tem mais de uma venda (ex.: aparelho e plano) e um único contrato móvel no CBCF. Cada venda é conferida na sua própria data."
+        : linked && byFiber
+        ? "Associação pelo tipo: venda de Fibra e somente esta linha da lista do CBCF é um contrato de Fibra. O número do contrato não constava nos relatórios."
         : linked ? "Número do contrato correspondente à venda identificado com correspondência exata."
           : "Contrato encontrado na busca por GSM; vínculo com esta venda não confirmado.";
       return '<details class="contract-detail"><summary>'+escapeHtml(contract.heading||contract.contractType||"Contrato sem tipo identificado")+' · '+escapeHtml(contract.status||"coleta parcial")+'</summary><p class="contract-link-note '+(linked?"linked":"")+'">'+escapeHtml(linkMessage)+'</p>'+tabs+'</details>';
@@ -772,7 +778,7 @@
         " linhas auditáveis · Thales " + summary.thallesEligible + " registros elegíveis em " + thallesFile.sheets.length + " aba(s) · " +
         state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão" +
         (ignoredText ? ". Fora do escopo (não contam): " + ignoredText : "") + ".";
-      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, ativação/migração Express/Fit, acessórios de terceiros, alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales). Plano Dependente é auditado (deve constar no Datasys e no Thales), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, ativação/migração Express/Fit, acessórios de terceiros, alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales). Plano Dependente é auditado (deve constar no Datasys e no Thales), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. Aparelho, acessório TIM e Fibra exigem fidelização própria no CBCF. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
@@ -1011,7 +1017,8 @@
         transactionMatched: row.transactionMatched === true,
         greenConfirmed: row.greenConfirmed === true,
         saleDate: String(row.saleDate || ""),
-        saleDateAmbiguous: row.saleDateAmbiguous === true
+        saleDateAmbiguous: row.saleDateAmbiguous === true,
+        saleKind: String(row.eligibleKind || "")
       }));
     const completedGsms = new Set(Object.entries(state.cbcfByGsm).filter(([,value]) => ["completed","no_contract_found"].includes(value.status)).map(([gsm]) => gsm));
     const gsms = [...new Set(sales.map(sale => sale.gsm))].filter(gsm => !completedGsms.has(gsm));

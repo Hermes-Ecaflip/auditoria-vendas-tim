@@ -1,6 +1,12 @@
 # Histórico de versões
 
-## Não lançado
+## 1.1.3 — 14/12/2026
+
+- **Aparelho e Fibra exigem fidelização própria no CBCF** (decisão do responsável). Antes só acessório TIM e planos iam ao CBCF. Sem consulta CBCF, a venda fica pendente; sem fidelização vigente na data, vira erro de fidelidade.
+- **Contrato certo por tipo:** venda de Fibra sem número de contrato usa a única linha "Fiber" da lista do cadastro; plano, aparelho e acessório nunca são associados ao contrato de Fibra. Contrato de outro tipo deixa a venda pendente.
+- **Mesmo GSM com mais de uma venda** (ex.: aparelho + troca de plano) sem número de contrato: agora vai ao CBCF e usa o único contrato móvel da linha; antes ficava para sempre em "Aguardando consulta CBCF". Venda com contrato no mesmo GSM não impede mais a consulta das outras.
+- O resultado CBCF mostra o motivo da fidelização vigente (ex.: "Multa TIM Controle").
+- Versão das regras `2026.12.14-r7`.
 
 - CBCF: venda sem número de contrato num cadastro com vários contratos passa a ser associada à única linha da lista do CBCF cujo telefone é o GSM da venda (antes ficava "Contrato ausente no relatório"). Telefone repetido ou ausente continua pendente.
 

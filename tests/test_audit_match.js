@@ -53,6 +53,19 @@ assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, transactionMatched: fal
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, greenConfirmed: false }]).length, 0);
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, saleDate: "" }]).length, 0);
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, contract: "" }, { ...eligibleSale, contract: "", saleDate: "08122026" }]).length, 0);
+// Mesmo GSM com aparelho e troca de plano, sem contrato: vão ao CBCF (o agente confirma o contrato único da linha).
+assert.equal(filterEligibleCbcfSales([
+  { ...eligibleSale, id: "a", contract: "", eligibleKind: "aparelho" },
+  { ...eligibleSale, id: "b", contract: "", eligibleKind: "plano" }
+]).length, 2);
+assert.equal(filterEligibleCbcfSales([
+  { ...eligibleSale, id: "a", contract: "", eligibleKind: "fibra" },
+  { ...eligibleSale, id: "b", contract: "", eligibleKind: "plano" }
+]).length, 0, "Fibra e plano no mesmo GSM sem contrato continuam fora (contratos diferentes)");
+assert.equal(filterEligibleCbcfSales([
+  { ...eligibleSale, id: "a", contract: "777001", eligibleKind: "fibra" },
+  { ...eligibleSale, id: "b", contract: "", eligibleKind: "plano" }
+]).length, 2, "Fibra com contrato não impede a consulta do plano do mesmo GSM");
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, operation: "troca_tit" }]).length, 0,
   "An ownership transfer must never be submitted to CBCF.");
 assert.equal(filterEligibleCbcfSales([{ ...eligibleSale, operation: "troca titularidade" }]).length, 0,
@@ -258,17 +271,21 @@ assert.equal(requiresCbcfForSale({
   operation: "fid_base",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), false, "fid_base must not require a plan-fidelity check for a standalone device sale.");
+}), true, "A device sale requires its own CBCF fidelity (decision of 14/12/2026).");
 assert.equal(requiresCbcfForSale({
   operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), false, "An apparatus-only sale must not require plan fidelity.");
+}), true, "An apparatus-only sale requires its own CBCF fidelity.");
 assert.equal(requiresCbcfForSale({
   operation: "ativ_pos_fat",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), false, "A device sold with a plan activation is audited as a device, not as a plan sale.");
+}), true, "A device sold with a plan activation is audited as a device and requires the device's own CBCF fidelity.");
+assert.equal(requiresCbcfForSale({ operation: "VENDA_FIBRA", modality: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }), true,
+  "Fibra requires its own CBCF fidelity (decision of 14/12/2026).");
+assert.equal(requiresCbcfForSale({ operation: "ATIV_PRE", raw: { "Grupo Estoque": "Fibra" }, plan: "TIM Pré Top" }), false,
+  "Prepaid stays out of CBCF even when the text mentions Fibra.");
 assert.equal(isPortabilityOperation({ modality: "Portabilidade Controle" }), true);
 assert.equal(isPortabilityOperation({ orderType: "Portabilidade Pós" }), true);
 assert.equal(isPortabilityOperation({ operation: "ativ_cont_fat" }), false);
