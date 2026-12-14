@@ -174,6 +174,10 @@ assert.equal(filterChipSwapRows([], [{ transactionKey: "9013", operation: "trc_p
 
 assert.equal(isPlanOnlyOperation({ operation: "ativ_pos_fat", plan: "TIM Black" }), true);
 assert.equal(isPlanOnlyOperation({ operation: "migr_pre_pos_fat", plan: "TIM Black" }), true);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black" }), false,
+  "A plan-only activation is outside the audit scope and must not enter CBCF.");
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "",
+  "An excluded plan-only activation must not create a plan-document requirement.");
 assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), true);
 assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Controle" }), false,
   "A normal plan change is not treated as a dependent-plan operation.");
