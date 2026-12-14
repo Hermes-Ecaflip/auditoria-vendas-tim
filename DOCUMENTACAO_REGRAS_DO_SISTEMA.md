@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r5`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r6`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -219,6 +219,23 @@ Essas linhas também são removidas antes do cruzamento e não geram pendência 
 - Linha do **Thalles** sem operação, sem plano, sem GSM, sem protocolo e sem IMEI/serial é uma tentativa de validação que não virou pacote (AbandonedAPP, AbandonedTIM, Pending etc.). Motivo `tentativa_sem_pacote`. Se o status indicar falha de identidade (NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND, NOT_FACEMATCH, NOT_CPFFACE), o motivo é `tentativa_identidade_reprovada`. As duas aparecem no resumo "Fora do escopo", com contagem.
 - Pacote com operação, GSM ou plano continua auditado, mesmo abandonado.
 - `alt_cadastro`, `alt_pfl_fatura` e "alteração cadastral" (motivo `alteracao_cadastral`) não são venda e saem do cruzamento.
+
+### 6.2.3 Vínculos alternativos e conclusão de registros sem par (desde 1.1.2)
+
+Além do protocolo/Siebel e dos vínculos alternativos anteriores, o motor tenta, nesta ordem e sempre com combinação única nas duas fontes e sem GSM/CPF/plano divergentes: **mesmo IMEI** (até 3 dias); **mesmo número de contrato** (≥ 6 dígitos, data livre); **GSM + tipo de operação (aparelho, acessório, fibra, plano) + plano**, com até 3 dias de diferença.
+
+Depois dos vínculos, cada registro sem par recebe uma conclusão:
+
+| Situação | Resultado |
+|---|---|
+| Pacote do Thalles cujo lançamento no Datasys está fora do escopo (mesmo protocolo, ou mesmo GSM e data) | Fora do escopo, mesmo motivo do Datasys |
+| Pacote do Thalles abandonado (AbandonedAPP/AbandonedTIM) sem venda no Datasys | Fora do escopo — `pacote_abandonado` |
+| Pacote do Thalles com data fora do período do Datasys e sem venda do mesmo GSM/CPF | Fora do escopo — `fora_do_periodo` |
+| Pacote do Thalles sem nenhuma venda livre do mesmo GSM ou CPF/CNPJ | Erro — **Não lançada no Datasys** |
+| Venda do Datasys sem nenhum pacote livre do mesmo GSM ou CPF/CNPJ | Erro — **Sem pacote no Thalles** |
+| Existe candidato do mesmo GSM/CPF do outro lado, mas sem vínculo seguro | Pendente de vínculo (revisão manual) |
+
+O Thalles não tem nome do cliente: registros só do Thalles usam o nome do Datasys com o mesmo CPF/CNPJ ou GSM.
 
 ### 6.2.2 Coluna "Contrato" do Datasys com número da linha ou protocolo (desde 1.1.2)
 

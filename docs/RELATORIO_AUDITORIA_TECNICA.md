@@ -1,6 +1,6 @@
 # Relatório de auditoria técnica — Auditoria de Vendas TIM · Grupo Telecel
 
-**Versão entregue:** 1.1.0 (regras `2026.12.14-r5`, esquema de histórico 3)
+**Versão entregue:** 1.1.0 (regras `2026.12.14-r6`, esquema de histórico 3)
 **Base auditada:** `main` @ `538fb454df2079b8eb866714c26eb12aeb8efb75`
 **Branch de trabalho:** `claude/auditoria-completa-telecel`
 **Data:** 14/12/2026
@@ -75,6 +75,7 @@ A coluna "Teste" aponta o teste automatizado que reproduz o caso e hoje passa.
 | A17 | `audit-match.js` `operationKinds` | `DEPENDENTE FAMILIA + CHIP` (ativação de dependente) não tem palavra de ativação | Dependente ativado ficava pendente "não classificada" mesmo sendo auditável | Linha real com essa modalidade | Dependente + chip, sem troca, conta como ativação | R11 |
 | A18 | `audit-engine.js` `convertSheet` | A coluna "Contrato" do Datasys real traz o número da linha sem DDD ou o protocolo (21 de 24 contratos num arquivo real) | Vendas Green viravam "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e o CBCF reportava "Contrato exato não localizado" | Auditoria real com 13 erros de documentação | Valor igual à linha/protocolo é desconsiderado como contrato e registrado no Cruzamento | R13 |
 | A19 | `audit-match.js` `scopeExclusionReason` | Tentativas do Thalles sem pacote (sem operação/GSM/plano) e alterações cadastrais eram tratadas como vendas | ~41 de 96 registros reais inflavam "Pendentes" e "Com erro" | Mesma auditoria real | Saem das vendas com motivo próprio no resumo (D12) | R14 |
+| A20 | `audit-match.js` `buildFallbackMatches`, `audit-engine.js` `concludeUnmatched` | Registros sem protocolo comum (IMEI igual, contrato igual, upgrade com 1–3 dias de diferença) não eram vinculados, e todo registro sem par ficava pendente | Relatório real com 19 pendentes de vínculo sem conclusão | Mesma auditoria real | Novos vínculos alternativos e conclusão definitiva (erro ou fora do escopo) quando não há candidato | R15, R16 |
 | A15 | `server/backup_postgres.py` | Duas docstrings antes de `from __future__` (SyntaxError) | Script de backup não executava | `python server/backup_postgres.py` | Docstring única; arquivo incluído na compilação da CI | CI (`py_compile`) |
 
 ### MÉDIO

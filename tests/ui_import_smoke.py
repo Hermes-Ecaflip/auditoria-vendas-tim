@@ -57,7 +57,7 @@ async def run() -> None:
             ["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "PV-9002", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", ""],
             ["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", "123456"],
         ] + [
-            # Volume para testar a rolagem da lista: vendas sem par no Thalles (pendentes).
+            # Volume para testar a rolagem da lista: vendas sem nenhum pacote no Thalles (erro "Sem pacote no Thalles").
             [f"6198888{index:04d}", f"Cliente Volume {index:02d}", "Loja Teste", "Ana Teste", f"PV-8{index:03d}", f"PV-8{index:03d}",
              "09/12/2026", "TIM Black", "", "Ativação", "", "", ""]
             for index in range(40)
@@ -66,7 +66,8 @@ async def run() -> None:
             writer = csv.writer(stream)
             writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação", "IMEI", "Número do Contrato"])
             writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "356938035643809", ""])
-            writer.writerow(["61999990003", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Black", "Green", "Ativação", "", ""])
+            # Mesmo GSM da venda "Cliente Pendente", mas outro plano: há candidato sem vínculo seguro → pendente.
+            writer.writerow(["61999990002", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Controle", "Green", "Ativação", "", ""])
             writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit", "", ""])
             writer.writerow(["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "123456"])
 
@@ -121,8 +122,8 @@ async def run() -> None:
                 )
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "44"
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
-                assert (await page.locator("#category-pending-count").inner_text()).strip() == "42"
-                assert (await page.locator("#category-error-count").inner_text()).strip() == "0"
+                assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
+                assert (await page.locator("#category-error-count").inner_text()).strip() == "40"
                 # Somente a ativação vinculada, Green e com contrato foi enviada ao CBCF (simulado);
                 # aparelho não exige CBCF e vendas sem vínculo não são consultadas.
                 assert [sale["gsm"] for sale in sent_sales] == ["61999990005"], sent_sales
@@ -187,7 +188,7 @@ async def run() -> None:
                     assert "autoFilter" in all_xml, "Filtro automático ausente"
                 assert not page_errors, page_errors
                 print("OK: 44 vendas importadas e restauradas do histórico; aparelho aprovado sem CBCF; ativação aprovada com CBCF SIMULADO; "
-                      "42 pendentes; troca de titularidade excluída; seleção preserva rolagem; celular sem rolagem horizontal; "
+                      "2 pendentes com candidato; 40 sem par concluídas como erro; troca de titularidade excluída; seleção preserva rolagem; celular sem rolagem horizontal; "
                       "Resumo + 7 abas + Instruções com cores e filtros.")
                 await browser.close()
         finally:

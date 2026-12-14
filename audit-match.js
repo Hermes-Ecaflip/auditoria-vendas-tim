@@ -66,7 +66,23 @@
     const reservedDatasys = row => { const key = transactionOf(row); return Boolean(key && thallesTransactions.has(key)); };
     const reservedThalles = row => { const key = transactionOf(row); return Boolean(key && datasysTransactions.has(key)); };
 
-    const addTier = (keyOf, method, allowDifferentTransactions, requireMissingGsm = false) => {
+    // Família da operação: impede vincular venda de aparelho a pacote de plano do mesmo cliente.
+    const familyOf = row => {
+      if (isFiberSale(row)) return "fibra";
+      if (isTimAccessorySale(row)) return "acessorio";
+      if (isDeviceSale(row) || onlyDigits(row?.imeiKey || row?.imei).length >= 14 ||
+        /trocadeaparelho|fidbase|vendadeaparelho/.test(normalizeHeader(row?.operation || row?.modality || ""))) return "aparelho";
+      return "plano";
+    };
+    const dayNumber = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "")); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : NaN; };
+    const datesCompatible = (a, b, window) => {
+      if (!a || !b) return true;
+      if (window === Infinity) return true;
+      if (!window) return a === b;
+      const diff = Math.abs(dayNumber(a) - dayNumber(b));
+      return Number.isFinite(diff) && diff <= window;
+    };
+    const addTier = (keyOf, method, allowDifferentTransactions, requireMissingGsm = false, dateWindow = 0) => {
       const leftIndex = indexRows(datasys, keyOf, reservedDatasys);
       const rightIndex = indexRows(thalles, keyOf, reservedThalles);
       for (const [key, leftRows] of leftIndex) {
@@ -83,7 +99,7 @@
         if (leftGsm && rightGsm && leftGsm !== rightGsm) continue;
         if (leftDoc && rightDoc && leftDoc !== rightDoc) continue;
         if (leftPlan && rightPlan && leftPlan !== rightPlan) continue;
-        if (leftDate && rightDate && leftDate !== rightDate) continue;
+        if (!datesCompatible(leftDate, rightDate, dateWindow)) continue;
         if (requireMissingGsm && leftGsm && rightGsm) continue;
         const leftTransaction = transactionOf(left.row);
         const rightTransaction = transactionOf(right.row);
@@ -97,6 +113,13 @@
         usedThalles.add(right.index);
       }
     };
+
+    // Prioridade 0: mesmo IMEI (aparelho) e mesmo GSM/CPF quando informados, único nas duas fontes.
+    // O IMEI identifica o aparelho vendido; protocolos diferentes ficam registrados no cruzamento.
+    addTier(row => {
+      const imei = onlyDigits(row?.imeiKey || row?.imei);
+      return imei.length >= 14 && imei.length <= 16 ? imei : "";
+    }, "imei_unique", true, false, 3);
 
     // Prioridade 1: GSM + CPF/CNPJ + plano de destino + data, todos únicos.
     // Essa combinação pode conciliar IDs transacionais divergentes sem usar GSM isoladamente.
@@ -118,6 +141,21 @@
       const gsm = gsmOf(row), doc = docOf(row);
       return gsm && doc ? [gsm, doc].join("|") : "";
     }, "customer_gsm_unique", false);
+
+    // Prioridade 4: mesmo número de contrato (≥ 6 dígitos), único nas duas fontes.
+    // O pacote de documentação do Thalles (ex.: Contrato de Permanência da Fibra) pode
+    // ter data diferente da venda; plano, GSM e CPF/CNPJ não podem divergir.
+    addTier(row => {
+      const contract = onlyDigits(row?.contractKey || row?.contract);
+      return contract.length >= 6 ? contract : "";
+    }, "contract_unique", true, false, Infinity);
+
+    // Prioridade 5: GSM + família da operação + plano, com até 3 dias de diferença.
+    // Cobre upgrade lançado no Datasys dias depois do pacote no Thalles, sem protocolo comum.
+    addTier(row => {
+      const gsm = gsmOf(row), plan = planOf(row);
+      return gsm && plan ? [gsm, familyOf(row), plan].join("|") : "";
+    }, "gsm_operation_plan_window", false, false, 3);
     return matches;
   }
 
@@ -479,6 +517,8 @@
     tentativa_sem_pacote: "Tentativa no Thalles sem pacote de venda (sem operação, GSM e plano)",
     tentativa_identidade_reprovada: "Tentativa no Thalles com identidade reprovada, sem pacote (NOT_SAMEPERSON, LIVENESS_ERROR…)",
     alteracao_cadastral: "Alteração cadastral / perfil de fatura (não é venda)",
+    pacote_abandonado: "Pacote abandonado no Thalles sem venda no Datasys",
+    fora_do_periodo: "Pacote do Thalles com data fora do período do Datasys",
     esim: "eSIM / troca de tecnologia eSIM",
     plano_dependente: "Plano dependente",
     plano_express_fit: "Plano Express ou Fit (ativação/migração somente de plano)",
@@ -755,7 +795,11 @@
       const documentationMissing = errors.some(error => normalizeHeader(error).includes("documentacaonaoenviada"));
       return {
         reason: appendLineInfo(errors.join("; ") + duplicateNote),
-        action: documentationMissing
+        action: item.unmatchedConclusion === "sem_pacote_thalles"
+          ? "Solicitar à loja o envio do pacote/documentação da venda no Thalles; se a venda não ocorreu, corrigir o lançamento no Datasys."
+          : item.unmatchedConclusion === "nao_lancada_datasys"
+          ? "Solicitar à loja o lançamento da venda no Datasys (ou justificar o pacote do Thalles sem venda) e reprocessar."
+          : documentationMissing
           ? "Solicitar à loja o envio da documentação do contrato no Thalles. Após a inclusão, reprocessar a venda e conferir novamente o número do contrato."
           : "Corrigir a divergência indicada e conferir novamente os campos correspondentes nos relatórios de origem."
       };

@@ -179,15 +179,62 @@ test("R14", "Thalles: tentativas sem pacote e alteração cadastral ficam fora d
   assert.equal(r.tentativa_sem_pacote, 1);
   assert.equal(r.tentativa_identidade_reprovada, 2);
   assert.equal(r.alteracao_cadastral, 2);
-  // Venda Datasys + pacote real abandonado continuam no fluxo (o pacote sem nome de loja cai no filtro de loja).
-  assert.equal(audit.results.length + (r.loja_nao_identificada || 0), 2, "pacote real abandonado não é tratado como tentativa");
+  // Pacote real abandonado não é "tentativa": sem venda no Datasys, sai como pacote abandonado.
+  assert.equal(r.pacote_abandonado, 1, "pacote real abandonado sem venda no Datasys");
   // Linha Datasys sem operação nunca é tratada como tentativa do Thalles.
   assert.equal(Match.scopeExclusionReason({ source: "Datasys", operation: "", plan: "" }), "");
 });
-test("R10", "Dependente só no Datasys (sem Thalles) fica pendente, não some", () => {
+test("R15", "Vínculos alternativos: mesmo IMEI, mesmo contrato e upgrade com até 3 dias de diferença", () => {
+  const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Serial", "Tipo Produto", "Grupo Estoque"],
+    ["61990000011", "2026900000011", "2026-12-05", "TROCA DE APARELHO", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "357571853165255", "AP", "APARELHOS"],
+    ["61990000011", "2026900000012", "2026-12-05", "ATIVAÇÃO CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "", "SV", "Serviço"],
+    ["", "", "2026-12-07", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 600M GP 25", "LOJA CENTRO", "11144477735", "Cliente Fibra", "96810102", "", "SV", "Serviço"],
+    ["61990000013", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA PLUS 2.0", "LOJA CENTRO", "12345678909", "Cliente Upgrade", "90000013", "", "SV", "Serviço"]];
+  const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "IMEI", "Status detalhado", "Código da Loja", "Protocolo", "Número do Contrato", "Data da Transação"],
+    ["61990000011", "52998224725", "92001", "fid_base", "TIM Controle Smart 9 0", "357571853165255", "green", "C1", "2026900000099", "", "05122026"],
+    ["61990000011", "52998224725", "92002", "ativ_cont_fat", "TIM Controle Smart 9 0", "", "green", "C1", "2026900000012", "", "05122026"],
+    ["61990000012", "11144477735", "92003", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM FIBRA 600M GP 25", "", "green", "C1", "2026900000098", "96810102", "03/12/2026"],
+    ["61990000013", "12345678909", "92004", "migr_pre_pos_fat", "TIM Black Família Plus 2 0", "", "green", "C1", "2026900000097", "", "08122026"],
+    ["61990000013", "12345678909", "92005", "fid_base", "TIM Controle Plus 2 0", "353510849723706", "green", "C1", "2026900000096", "", "08122026"]];
+  const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
+  const byMethod = method => audit.results.filter(row => row.mergeMethod === method);
+  assert.equal(byMethod("imei_unique").length, 1, "troca de aparelho vinculada ao fid_base pelo IMEI");
+  assert.equal(byMethod("transaction").length, 1, "ativação vinculada pelo protocolo");
+  const fiber = byMethod("contract_unique");
+  assert.equal(fiber.length, 1, "Fibra vinculada pelo contrato");
+  assert.equal(fiber[0].gsm, "61990000012", "GSM vem do pacote Thalles quando o Datasys não tem");
+  const upgrade = byMethod("gsm_operation_plan_window");
+  assert.equal(upgrade.length, 1, "upgrade com 2 dias de diferença vinculado ao pacote do mesmo plano");
+  assert.ok(/Família Plus/i.test(upgrade[0].plan) || /familia plus/i.test(upgrade[0].plan.normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
+  const notLaunched = audit.results.filter(row => row.unmatchedConclusion === "nao_lancada_datasys");
+  assert.equal(notLaunched.length, 1, "fid_base com aparelho sem venda no Datasys");
+  assert.equal(Engine.resultState(notLaunched[0], {}).label, "Não lançada no Datasys");
+  assert.equal(notLaunched[0].customer, "Cliente Upgrade", "nome buscado no Datasys pelo CPF");
+  assert.equal(audit.results.filter(row => Engine.categoryOf(row, {}) === "pending" && !row.cbcfRequired).length, 0, "nenhuma pendência sem CBCF");
+});
+test("R16", "Sem par: fora do período, sem pacote no Thalles e candidato ambíguo continua pendente", () => {
+  const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente"],
+    ["61990000021", "2026900000021", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Com par"],
+    ["61990000022", "", "2026-12-03", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "11144477735", "Sem pacote"],
+    ["61990000023", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "12345678909", "Ambíguo"]];
+  const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo", "Data da Transação"],
+    ["61990000021", "52998224725", "93001", "trc_plano", "TIM Controle Smart 9 0", "green", "C1", "2026900000021", "02122026"],
+    ["61990000024", "98765432100", "93002", "PF N/A Troca de Aparelho Reembolso", "TIM BLACK A 9 0", "green", "C1", "2026900000094", "18/11/2026"],
+    ["61990000023", "12345678909", "93003", "trc_plano", "TIM Controle Smart 9 0", "green", "C1", "2026900000093", "01122026"]];
+  const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
+  assert.equal(reasons(audit).fora_do_periodo, 1, "pacote de 18/11 fora do período 02–10/12");
+  const noPackage = audit.results.find(row => row.customer === "Sem pacote");
+  assert.equal(Engine.resultState(noPackage, {}).label, "Sem pacote no Thalles");
+  // Mesmo GSM/CPF dos dois lados, mas plano e data diferentes: não há vínculo seguro.
+  const ambiguous = audit.results.filter(row => row.customer === "Ambíguo");
+  assert.equal(ambiguous.length, 2);
+  ambiguous.forEach(row => assert.equal(Engine.categoryOf(row, {}), "pending"));
+});
+test("R10", "Dependente só no Datasys (sem nenhum pacote no Thalles) é erro 'Sem pacote no Thalles'", () => {
   const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });
   const audit = run([s]);
-  assert.equal(category(audit, only(audit, s)), "pending");
+  assert.equal(category(audit, only(audit, s)), "error");
+  assert.equal(Engine.resultState(only(audit, s), {}).label, "Sem pacote no Thalles");
 });
 ignoredCase(5, "Ativação Express ignorada", { operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }, { operation: "Ativação", plan: "TIM Controle Express" }, "plano_express_fit");
 ignoredCase(6, "Migração Express ignorada", { operation: "MIGR_PRE_CONT_EXP", modality: "Migração", plan: "TIM Controle Express" }, { operation: "Migração", plan: "TIM Controle Express" }, "plano_express_fit");

@@ -7,7 +7,11 @@ Correções a partir de uma auditoria real (96 registros, 22 com erro e 52 pende
 - **Contrato do Datasys:** quando a coluna "Contrato" traz o número da linha sem DDD (ex.: GSM 61998072597 → 98072597) ou o protocolo, o valor não é mais usado como contrato. Antes isso gerava "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e "Contrato exato não localizado no CBCF". O valor original aparece no campo Cruzamento.
 - **Tentativas do Thalles sem pacote** (sem operação, GSM e plano: AbandonedAPP, Pending, NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND…) saem das vendas e aparecem no resumo "Fora do escopo", separadas entre abandonadas e com identidade reprovada.
 - **Alteração cadastral / perfil de fatura** (`alt_cadastro`, `alt_pfl_fatura`) sai das vendas.
-- Versão das regras `2026.12.14-r5`.
+- **Vínculos alternativos novos:** mesmo IMEI (troca de aparelho × `fid_base` com protocolos diferentes), mesmo número de contrato (Fibra × pacote "Contrato de Permanência") e GSM + tipo de operação + plano com até 3 dias de diferença (upgrade lançado no Datasys depois do pacote).
+- **Conclusão para registros sem par:** pacote abandonado sem venda e pacote de outro período saem do escopo; pacote do Thalles sem nenhuma venda do mesmo GSM/CPF vira erro **"Não lançada no Datasys"**; venda do Datasys sem nenhum pacote do mesmo GSM/CPF vira erro **"Sem pacote no Thalles"**. Só fica pendente o que tem candidato do outro lado sem vínculo seguro.
+- **Nome do cliente:** registros só do Thalles buscam o nome no Datasys pelo CPF/CNPJ ou GSM (antes: "Cliente não identificado").
+- Fibra sem GSM no Datasys usa o GSM do pacote Thalles vinculado.
+- Versão das regras `2026.12.14-r6`.
 
 ## 1.1.1 — 14/12/2026
 
