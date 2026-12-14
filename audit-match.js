@@ -321,21 +321,22 @@
       .filter(isDeviceOrAccessorySale)
       .map(transactionOf)
       .filter(Boolean));
-    const datasysProductTransactions = productTransactions(datasys);
-    const thallesProductTransactions = productTransactions(thalles);
-    const isPlanSupersededByProduct = (row, productKeys) => {
+    const productTransactionsAcrossSources = new Set([
+      ...productTransactions(datasys),
+      ...productTransactions(thalles)
+    ]);
+    const isPlanSupersededByProduct = row => {
       const key = transactionOf(row);
-      return Boolean(key && productKeys.has(key) && isPlanSaleOperation(row) && !isDeviceOrAccessorySale(row));
+      return Boolean(key && productTransactionsAcrossSources.has(key) && isPlanSaleOperation(row) && !isDeviceOrAccessorySale(row));
     };
-    const shouldIgnoreDatasys = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row, datasysProductTransactions);
-    const shouldIgnoreThalles = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row, thallesProductTransactions);
+    const shouldIgnoreDatasys = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row);
+    const shouldIgnoreThalles = row => isNonAuditableOperation(row) || isPlanSupersededByProduct(row);
     const ignoredDatasys = datasys.filter(shouldIgnoreDatasys);
     const ignoredThalles = thalles.filter(shouldIgnoreThalles);
     const ignoredChipSwaps = [...ignoredDatasys, ...ignoredThalles].filter(isChipSwapOperation).length;
     const ignoredOwnershipTransfers = [...ignoredDatasys, ...ignoredThalles].filter(isOwnershipTransferOperation).length;
     const ignoredPlanRows = [...ignoredDatasys, ...ignoredThalles].filter(row =>
-      isPlanOnlyOperation(row) || isPlanSupersededByProduct(row, datasysProductTransactions) ||
-      isPlanSupersededByProduct(row, thallesProductTransactions));
+      isPlanOnlyOperation(row) || isPlanSupersededByProduct(row));
     return {
       datasys: datasys.filter(row => !shouldIgnoreDatasys(row)),
       thalles: thalles.filter(row => !shouldIgnoreThalles(row)),
