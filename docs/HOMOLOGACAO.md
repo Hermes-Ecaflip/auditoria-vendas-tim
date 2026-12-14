@@ -58,6 +58,8 @@ Todas estão implementadas do jeito mais conservador (na dúvida, pendência em 
 | D08 | Data da venda: Datasys ou Thalles? | Datasys; Thalles só quando o Datasys não tem data | R7 | Pendente — confirmar |
 | D09 | Padrões de "loja não identificada" (códigos de PDV como `CS60_..._A007`) | Ignorados e contados no Resumo | Caso 31 | Pendente — confirmar |
 | D10 | Auditorias salvas com regras antigas | Restauradas com aviso "regras desatualizadas"; recomenda-se reprocessar | H1 | Pendente — confirmar |
+| D12 | Pacotes só do Thalles **sem operação, sem GSM e sem plano** (status AbandonedAPP/AbandonedTIM, Pending, NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND, NOT_FACEMATCH…) são vendas? Num arquivo real de 14 dias foram ~37 de 96 registros | Entram como "Sem vínculo e sem GSM" (pendente) ou erro, se o status for de falha. Não foram descartados porque a regra não diz que são ignorados | — | Pendente — decisão |
+| D13 | "Troca de aparelho" e "Troca de acessório" (modalidades reais do Datasys) contam como venda de aparelho/acessório TIM? | Contam como produto (aparelho sem CBCF; acessório TIM com CBCF) | — | Pendente — decisão |
 | D11 | Plano Dependente deve exigir o documento de "Plano faturado" no Thalles? | Não exige (só cruza, valida Green e campos). Se a gerência quiser a exigência, mudar `requiredThallesDocumentType` e o teste de `test_audit_match.js` | `test_audit_match.js` | Pendente — decisão |
 
 ## 4. Itens de segurança e repositório

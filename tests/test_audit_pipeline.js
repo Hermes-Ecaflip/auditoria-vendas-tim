@@ -118,6 +118,29 @@ dependentCase(3, "Ativação dependente entra, sem CBCF", { operation: "ATIV_POS
 dependentCase(4, "Migração dependente entra, sem CBCF", { operation: "MIGR_PRE_POS_FAT", modality: "Migração", plan: "TIM Black Família Dep." }, { operation: "Migração", plan: "TIM Black Família Dep." });
 dependentCase(10, "Troca de plano dependente entra, sem CBCF", { operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Black Dep" }, { operation: "Troca de plano", plan: "TIM Black Dep" });
 dependentCase(19, "Portabilidade dependente entra, sem CBCF", { operation: "PORT_POS", modality: "Portabilidade Dependente Família", plan: "TIM Black Dependente" }, { operation: "Portabilidade", plan: "TIM Black Dependente" });
+test("R11", "Datasys real: Modalidade Venda é a operação e DEPENDENTE FAMILIA + CHIP entra sem CBCF", () => {
+  const Match = require("../audit-match.js");
+  const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Tipo Pedido", "Modalidade Venda", "Descrição Comercial", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Grupo Estoque", "Tipo Produto", "Serial"],
+    ["61990000001", "2026900000001", "2026-12-02", "Venda", "DEPENDENTE FAMILIA + CHIP", "TIMCHIP PLANO POS TRIPLO 4G HLR 460", "TIM BLACK DEPENDENTE", "LOJA CENTRO", "52998224725", "Cliente R11", "", "CHIP", "CH", "'89550467000021852755"],
+    ["61990000002", "2026900000002", "2026-12-02", "Serviço", "UPGRADE PÓS-PÓS", "", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "11444777000161", "Cliente R11b", "71000099", "Serviço", "SV", ""]];
+  const parsed = Engine.convertSheet(matrix, "Datasys", "relPlanilhaVendasTimExport");
+  const [dependent, upgrade] = parsed.rows;
+  assert.equal(dependent.modality, "DEPENDENTE FAMILIA + CHIP", "Modalidade Venda lida como modalidade, não a descrição do chip");
+  assert.equal(upgrade.modality, "UPGRADE PÓS-PÓS");
+  assert.equal(Match.scopeExclusionReason(dependent), "");
+  assert.equal(Match.operationKinds(dependent).activation, true);
+  assert.equal(Match.requiresCbcfForSale(dependent), false);
+  assert.equal(Match.requiresCbcfForSale(upgrade), true);
+  assert.equal(Match.operationKinds(upgrade).planChange, true);
+});
+test("R12", "Thalles 'Sem Venda de Aparelho/Acessório' não vira venda de aparelho", () => {
+  const th = [["MSISDN", "CPF|CNPJ", "ID do pacote", "Operação", "Nome do Plano", "IMEI", "Status detalhado", "Código da Loja", "Protocolo", "Número do Contrato"],
+    ["61990000003", "52998224725", "90001", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM CONTROLE SMART 9.0", "", "green", "LOJA CENTRO", "2026900000003", "81000003"]];
+  const parsed = Engine.convertSheet(th, "Thalles", "pacotes");
+  const row = parsed.rows[0];
+  assert.notEqual(row.itemCategory, "aparelho");
+  assert.equal(require("../audit-match.js").isDeviceSale(row), false);
+});
 test("R10", "Dependente só no Datasys (sem Thalles) fica pendente, não some", () => {
   const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });
   const audit = run([s]);

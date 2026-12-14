@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r3`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r4`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 

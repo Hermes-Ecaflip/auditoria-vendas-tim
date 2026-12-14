@@ -1,6 +1,6 @@
 # Relatório de auditoria técnica — Auditoria de Vendas TIM · Grupo Telecel
 
-**Versão entregue:** 1.1.0 (regras `2026.12.14-r3`, esquema de histórico 3)
+**Versão entregue:** 1.1.0 (regras `2026.12.14-r4`, esquema de histórico 3)
 **Base auditada:** `main` @ `538fb454df2079b8eb866714c26eb12aeb8efb75`
 **Branch de trabalho:** `claude/auditoria-completa-telecel`
 **Data:** 14/12/2026
@@ -71,6 +71,8 @@ A coluna "Teste" aponta o teste automatizado que reproduz o caso e hoje passa.
 | A12 | `server/app.py` | Sem limite de tentativas de login; id de auditoria livre; tipo de arquivo vindo do cliente; lojas inativas visíveis | Força bruta, ids previsíveis, upload de conteúdo arbitrário, acesso a loja desativada | Ver testes | Limite 5/e-mail e 20/IP em 15 min (429); UUID; assinatura binária, tipo definido pelo servidor, nome saneado, `nosniff`; lojas inativas ocultas; senha inicial ≥ 12 | `test_central_api.py` |
 | A13 | `server/app.py` + `script.js` sincronização | Cada checkpoint reenviava tudo e dois envios simultâneos podiam sobrescrever um ao outro | Atualização perdida; tráfego alto em auditorias grandes | Dois checkpoints concorrentes | `PATCH /api/audits/{id}/results` só com alterações, mesclado por id, concorrência otimista (`revision`) | `test_central_api.py` (concorrência) |
 | A14 | `audit-thales.js` duplicidade | Conflito não considerava serial de acessório, contrato, CPF/CNPJ e data; operação comparada sem normalizar | Duplicidade com contrato/cliente diferentes aprovada automaticamente; falso conflito por acento | Mesmo ID de pacote com contratos diferentes | Campos acrescentados; operação/modalidade normalizadas | Caso 25, `test_audit_thales.js` |
+| A16 | `audit-engine.js` `aliases.modality` | O cabeçalho real do Datasys é **`Modalidade Venda`**, que não estava na lista de apelidos (só `modalidade de venda`); o motor usava a descrição do chip (`TIMCHIP PLANO POS TRIPLO…`) como operação | Em arquivo real, 146 de 167 registros ficavam "não classificados" e as operações de plano (upgrade, ativação, portabilidade, migração) não eram reconhecidas | Importar o Datasys real (`relPlanilhaVendasTimExport`) | Apelido `modalidadevenda` acrescentado | R11 |
+| A17 | `audit-match.js` `operationKinds` | `DEPENDENTE FAMILIA + CHIP` (ativação de dependente) não tem palavra de ativação | Dependente ativado ficava pendente "não classificada" mesmo sendo auditável | Linha real com essa modalidade | Dependente + chip, sem troca, conta como ativação | R11 |
 | A15 | `server/backup_postgres.py` | Duas docstrings antes de `from __future__` (SyntaxError) | Script de backup não executava | `python server/backup_postgres.py` | Docstring única; arquivo incluído na compilação da CI | CI (`py_compile`) |
 
 ### MÉDIO
@@ -94,6 +96,7 @@ A coluna "Teste" aponta o teste automatizado que reproduz o caso e hoje passa.
 | M15 | `script.js` id de auditoria | Fallback sem `crypto.randomUUID` não gerava UUID v4 | Id recusado pela API | UUID v4 por `getRandomValues` | `ui_import_smoke.py` |
 | M16 | `agent.py` `--disable-blink-features=AutomationControlled` | Flag escondia do portal que o navegador é automatizado | Contraria a regra de não contornar mecanismos de segurança | Flag removida (ver H06 em `HOMOLOGACAO.md`) | `test_agent_security.py` |
 | M17 | CI / versão | README com notas 1.0.9–1.0.11, instalador com versão fixa, cache sem versão; release podia sair sem testes e reaproveitar tag | Versão publicada ≠ código; instalador não testado | `VERSION` + `check_version.py`; release só em tag `v<VERSION>` nova depois da CI, com SHA-256 conferido | `test_version.py`, CI |
+| M19 | `audit-engine.js` `classifyItemSerial` (Thalles) | A palavra "aparelho" em "PF N/A Ativação **Sem Venda de** Aparelho/Acessório…" ativava a classificação de aparelho | Pacote de documentação de plano/Fibra classificado como venda de aparelho | Linha real do Thalles com essa operação | A expressão "sem venda de aparelho/acessório" é removida antes do teste | R12 |
 | M18 | `tests/ui_import_smoke.py` | SyntaxError (duas docstrings) | O smoke de interface nunca rodava | Corrigido, alinhado às regras e incluído na CI | CI |
 
 ### BAIXO
