@@ -254,9 +254,22 @@
       operation.includes("mudancadetitularidade"));
   }
 
+  // Identifica ativações, migrações e alterações de plano dependente que não representam
+  // um produto físico vendido. Um aparelho ou acessório TIM na própria linha prevalece:
+  // nesse caso a auditoria considera o produto, não a operação de plano associada.
+  function isPlanOnlyOperation(row) {
+    const operation = operationText(row);
+    const plan = targetPlanText(row);
+    const hasActivation = /ativacao|ativpos|ativcont|ativpre/.test(operation);
+    const hasMigration = /migracao|migr(?:tt)?pre/.test(operation);
+    const isPlanChange = /trcplano|trocadeplano|mudancadeplano|upgrade/.test(operation);
+    const isDependent = /dependente/.test(operation) || (isPlanChange && /dependente/.test(plan));
+    return (hasActivation || hasMigration || isDependent) && !isDeviceOrAccessorySale(row);
+  }
+
   // Centraliza as operações que não pertencem ao escopo da auditoria.
   function isNonAuditableOperation(row) {
-    return isChipSwapOperation(row) || isOwnershipTransferOperation(row);
+    return isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isPlanOnlyOperation(row);
   }
 
   // Consulta o catálogo oficial de acessórios TIM.
@@ -314,6 +327,7 @@
       ignoredThalles,
       ignoredChipSwaps,
       ignoredOwnershipTransfers,
+      ignoredPlanOperations: [...ignoredDatasys, ...ignoredThalles].filter(isPlanOnlyOperation).length,
       ignoredCount: ignoredDatasys.length + ignoredThalles.length
     };
   }
@@ -392,8 +406,9 @@
   // Esta consulta automatizada valida fidelidade de plano, não fidelidade de aparelho isolado.
   function requiresCbcfForSale(row) {
     if (isPrepaidPlanSale(row)) return false;
-    // Acessório TIM mantém a regra própria; aparelho isolado não exige fidelidade de plano.
+    // Acessório TIM mantém sua validação própria; aparelho não herda fidelidade do plano.
     if (isTimAccessorySale(row)) return true;
+    if (isDeviceOrAccessorySale(row)) return false;
     if (!isPlanSaleOperation(row)) return false;
     return !isExpressOrFitPlan(row);
   }
@@ -581,5 +596,5 @@
     return !/^[A-Z]{2}[0-9]{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isPortabilityOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isPortabilityOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
 });
