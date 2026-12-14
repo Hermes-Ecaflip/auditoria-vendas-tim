@@ -254,9 +254,9 @@
       operation.includes("mudancadetitularidade"));
   }
 
-  // Identifica ativações, migrações e alterações de plano dependente que não representam
-  // um produto físico vendido. Um aparelho ou acessório TIM na própria linha prevalece:
-  // nesse caso a auditoria considera o produto, não a operação de plano associada.
+  // Ativações e migrações somente de plano são auditáveis por padrão.
+  // São excluídas quando o plano/operação é Dependente, Express ou Fit.
+  // Se houver aparelho ou acessório TIM, prevalece a auditoria do produto.
   function isPlanOnlyOperation(row) {
     const operation = operationText(row);
     const plan = targetPlanText(row);
@@ -264,7 +264,8 @@
     const hasMigration = /migracao|migr(?:tt)?pre/.test(operation);
     const isPlanChange = /trcplano|trocadeplano|mudancadeplano|upgrade/.test(operation);
     const isDependent = /dependente/.test(operation) || (isPlanChange && /dependente/.test(plan));
-    return (hasActivation || hasMigration || isDependent) && !isDeviceOrAccessorySale(row);
+    const isExcludedOffer = (hasActivation || hasMigration) && isExpressOrFitPlan(row);
+    return (isDependent || isExcludedOffer) && !isDeviceOrAccessorySale(row);
   }
 
   // Centraliza as operações que não pertencem ao escopo da auditoria.
