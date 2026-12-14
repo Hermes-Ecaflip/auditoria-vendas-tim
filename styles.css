@@ -455,3 +455,18 @@ html.theme-animating body *::after{
 .audit-history-select option{font:500 10px var(--font)}
 :root[data-theme="dark"] .audit-history-select{background:#2d323d;border-color:#383e4a;color:#e4e8ee}
 @media(max-width:650px){.audit-history-controls{width:100%;justify-content:space-between}.audit-history-select{min-width:0;flex:1}}
+/* Celular: rolagem natural da página (sem rolagem presa dentro da lista), textos completos e áreas de toque maiores. */
+.source-evidence{display:grid;gap:5px;margin-top:14px}.source-evidence b{font-size:9px;color:#59616e}.source-evidence small{font-size:8px;line-height:1.5;color:#79818d;overflow-wrap:anywhere}
+.sales-list{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@media(max-width:560px){
+  .sales-list{max-height:none;overflow:visible}
+  .sale-item{padding:14px 12px;min-height:56px}
+  .sale-item-copy b,.sale-item-copy small{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+  .sale-item-copy b{font-size:12px}.sale-item-copy small{font-size:10px}
+  .sale-item-status{max-width:96px;font-size:9px}
+  .sales-category{font-size:12px;padding:11px 12px}
+  .detail-fields small{font-size:9px}.detail-fields b{font-size:12px}
+  .source-evidence small{font-size:10px}
+  .progress-stats{font-size:10px}.progress-heading strong{font-size:15px}
+  .sales-search input{font-size:16px}
+}

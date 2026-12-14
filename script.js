@@ -332,7 +332,29 @@
     const released = state.results.filter(row => categoryOf(row) === "released").length;
     const cbcfPending = state.results.filter(row => row.cbcfRequired &&
       !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
-    return { total: state.results.length, pending, rejected, released, cbcfPending };
+    const cbcfRequired = state.results.filter(row => row.cbcfRequired).length;
+    return { total: state.results.length, pending, rejected, released, cbcfPending, cbcfRequired };
+  }
+  // Progresso exibido: conciliação (vendas auditadas) separada das consultas CBCF.
+  // Nunca mostra 100% como se o CBCF estivesse concluído quando ainda há vendas sem vigência avaliada.
+  function renderProgress(agentProgress) {
+    const counts = auditProgressCounts();
+    const required = counts.cbcfRequired, evaluated = required - counts.cbcfPending;
+    const run = state.cbcfRun || null;
+    const running = Boolean(agentProgress?.running || run?.running);
+    const pct = required ? Math.round(evaluated / required * 100) : 100;
+    const set = (selector, text) => { const node = $(selector); if (node) node.textContent = text; };
+    if ($("#audit-progress")) $("#audit-progress").hidden = !counts.total;
+    set("#audit-percent", !counts.total ? "0%" : required
+      ? pct + "% das vendas que exigem CBCF com vigência avaliada"
+      : "Conciliação concluída · nenhuma venda exige CBCF");
+    if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = (counts.total ? pct : 0) + "%";
+    set("#progress-processed", counts.total + " vendas auditadas · CBCF: " + evaluated + " de " + required + " vendas avaliadas" +
+      (run && run.totalGsms ? " · " + run.doneGsms + " de " + run.totalGsms + " GSMs consultados" : ""));
+    set("#progress-pending", counts.pending + " pendentes para revisão");
+    set("#progress-errors", counts.rejected + " com erro");
+    set("#progress-stage", running ? (agentProgress?.stage || "Consultas CBCF em andamento.") : finalAuditStage(counts.pending, counts.cbcfPending));
+    return counts;
   }
   // Define o status final com base nas pendências.
   function finalAuditStatus(pendingReview) {
@@ -436,15 +458,7 @@
       $("#import-status").textContent = (record ? "Auditoria local restaurada" : "Auditoria central restaurada") +
         (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico." +
         (audit.rulesOutdated ? " Atenção: auditoria gerada com regras anteriores (" + audit.rulesVersion + "); reimporte os relatórios para reprocessar com as regras atuais." : "");
-      $("#audit-progress").hidden = false;
-      const counts = auditProgressCounts();
-      const total = counts.total;
-      $("#audit-percent").textContent = total ? "100% dos registros analisados" : "0%";
-      $("#audit-progress-bar").style.width = total ? "100%" : "0%";
-      $("#progress-processed").textContent = total + " / " + total + " registros analisados";
-      $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      $("#progress-errors").textContent = counts.rejected + " reprovados";
-      $("#progress-stage").textContent = finalAuditStage(counts.pending, counts.cbcfPending);
+      renderProgress();
       updateDashboard(); await persistAudit(); await refreshAuditHistory();
     } catch (error) { console.warn("Não foi possível restaurar a auditoria local.", error); }
   }
@@ -597,6 +611,14 @@
     }).join("")+'</section>';
   }
   // Renderiza as linhas da tabela de resultados.
+  // Linhas visíveis conforme categoria, filtros e pesquisa.
+  function visibleRows() {
+    const query = normalize(state.search);
+    return filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) &&
+      (!query || normalize([row.id,row.customer,row.gsm,row.cpfCnpj,row.contract,row.store,row.seller,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
+  }
+  const serialLabel = row => row.serialType === "imei" ? "IMEI" : row.serialType === "accessory_serial" ? "Serial do acessório" : row.serialType === "iccid" ? "ICCID" : "Identificador";
+  // Renderiza a lista. A seleção de uma venda NÃO recria a lista (preserva a rolagem).
   function renderRows() {
     const list = $("#sales-rows");
     const all = state.results;
@@ -604,31 +626,69 @@
     all.forEach(row => counts[categoryOf(row)]++);
     Object.entries(counts).forEach(([key, value]) => { const node = $("#category-"+key+"-count"); if (node) node.textContent = value; });
     document.querySelectorAll(".sales-category").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
-    const query = normalize(state.search);
-    const rows = filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) && (!query || normalize([row.id,row.customer,row.gsm,row.store,row.seller,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
+    const rows = visibleRows();
     $("#sales-visible-count").textContent = rows.length + (rows.length === 1 ? " venda" : " vendas");
+    const scrollTop = list.scrollTop;
     if (!all.length) list.innerHTML = '<div class="sales-empty">Importe os relatórios para visualizar as vendas.</div>';
     else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda nesta categoria corresponde à pesquisa.</div>';
     else list.innerHTML = rows.slice(0,state.visibleLimit).map(row => {
       const status = resultState(row), id = String(row.id);
-      return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(row.gsm)+' · '+escapeHtml(row.store)+'</small><small>'+escapeHtml(row.seller)+' · '+escapeHtml(row.matchType || "Sem cruzamento")+'</small></span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
+      const line1 = row.gsm + ' · ' + row.store, line2 = row.seller + ' · ' + (row.primaryOperation || row.operation || "Operação não informada");
+      return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small></span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
     }).join("")+(rows.length>state.visibleLimit?'<button type="button" class="sales-load-more" id="sales-load-more">Carregar mais ('+(rows.length-state.visibleLimit)+')</button>':'');
+    list.scrollTop = scrollTop;
     const selected = rows.find(row => String(row.id) === state.selectedSale) || rows[0] || null;
     state.selectedSale = selected ? String(selected.id) : null;
     if (selected) {
-      const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
-      const check = selected.provisional ? selected.matchType : selected.errors.length ? selected.errors.join(" · ") : (selected.greenConfirmed ? "Liberado · " : "Status diferente de Liberado · ") + selected.matchType;
-      const cbcfText = !selected.cbcfRequired ? "Não aplicável" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
-      const evidence = selected.sourceEvidence || {};
-      const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
-        .filter(([,items]) => Array.isArray(items) && items.length)
-        .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,4).map(item =>
-          '<small>Linha '+escapeHtml(item.row || "—")+' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado")+
-          ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Plano '+escapeHtml(item.plan || "não informado")+
-          ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
-          ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+'</small>').join("")+'</div>').join("");
-      $("#sale-detail").innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields"><div><small>LOJA</small><b>'+escapeHtml(selected.store)+'</b></div><div><small>VENDEDOR</small><b>'+escapeHtml(selected.seller)+'</b></div><div><small>PROTOCOLO / PACOTE</small><b>'+escapeHtml(selected.protocol || selected.groupTransaction || "Não identificado")+'</b></div><div><small>TIPO DE OPERAÇÃO</small><b>'+escapeHtml(selected.operation || "Não informado")+'</b></div><div><small>OPERAÇÃO / CRUZAMENTO</small><b>'+escapeHtml(check || "Conferido")+'</b></div><div><small>PLANO</small><b>'+escapeHtml(selected.plan || "Não informado")+'</b></div><div><small>IMEI / ICCID</small><b>'+escapeHtml(selected.imei || "Não informado")+'</b></div><div><small>CONSULTA CBCF</small><b>'+escapeHtml(selected.cbcfSaleCheck?.label||cbcfText)+'</b></div>'+(selected.errors.length ? '<div class="detail-errors"><small>PENDÊNCIAS IDENTIFICADAS</small><b>'+selected.errors.map(escapeHtml).join(" · ")+'</b></div>' : '')+'</div>'+sourceDetails+renderContractDetails(batch,selected);
-    } else $("#sale-detail").innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
+      const node = list.querySelector('[data-sale-id="'+CSS.escape(state.selectedSale)+'"]');
+      if (node) { node.classList.add("selected"); node.setAttribute("aria-selected", "true"); }
+    }
+    renderDetail(selected);
+  }
+  // Seleciona uma venda alterando apenas as classes da lista e o painel de detalhes.
+  function selectSale(id) {
+    state.selectedSale = String(id);
+    document.querySelectorAll("#sales-rows .sale-item").forEach(node => {
+      const active = node.dataset.saleId === state.selectedSale;
+      node.classList.toggle("selected", active);
+      node.setAttribute("aria-selected", String(active));
+    });
+    renderDetail(state.results.find(row => String(row.id) === state.selectedSale) || null);
+  }
+  function renderDetail(selected) {
+    const detail = $("#sale-detail");
+    if (!selected) {
+      detail.innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
+      return;
+    }
+    const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
+    const diagnostic = window.TelecelAuditMatch.describeAuditResult(selected);
+    const errors = selected.errors || [];
+    const cbcfText = !selected.cbcfRequired ? "Não exigido para esta venda" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
+    const evidence = selected.sourceEvidence || {};
+    const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
+      .filter(([,items]) => Array.isArray(items) && items.length)
+      .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,6).map(item =>
+        '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado")+
+        ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Operação '+escapeHtml(item.operation || "—")+' · Plano '+escapeHtml(item.plan || "não informado")+
+        ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
+        ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+(item.status ? ' · Status '+escapeHtml(item.status) : '')+'</small>').join("")+
+        (items.length > 6 ? '<small>… e mais '+(items.length - 6)+' linha(s); veja o Excel.</small>' : '')+'</div>').join("");
+    const field = (label, value, extraClass) => '<div'+(extraClass ? ' class="'+extraClass+'"' : '')+'><small>'+label+'</small><b>'+escapeHtml(value)+'</b></div>';
+    detail.innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields">'+
+      field("MOTIVO / EVIDÊNCIA", diagnostic.reason)+field("AÇÃO RECOMENDADA", diagnostic.action)+
+      field("LOJA", selected.store)+field("VENDEDOR", selected.seller)+
+      field("CPF/CNPJ", selected.cpfCnpj || (selected.cpfCnpjAmbiguous ? "Ambíguo" : "Não informado"))+
+      field("CONTRATO", selected.contract || (selected.contractAmbiguous ? "Ambíguo" : "Não informado"))+
+      field("DATA DA VENDA", selected.saleDate || (selected.saleDateAmbiguous ? "Ambígua" : "Não identificada"))+
+      field("PROTOCOLO / PACOTE", selected.protocol || selected.groupTransaction || "Não identificado")+
+      field("TIPO DE OPERAÇÃO", (selected.primaryOperation ? selected.primaryOperation + " · " : "") + (selected.operation || "Não informado"))+
+      field("CRUZAMENTO", selected.matchType || "Sem cruzamento")+
+      field("PLANO", selected.plan || "Não informado")+
+      field(serialLabel(selected).toUpperCase(), selected.imei || "Não informado")+
+      field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText)+
+      (errors.length ? field("DIVERGÊNCIAS IDENTIFICADAS", errors.join(" · "), "detail-errors") : '')+
+      '</div>'+sourceDetails+renderContractDetails(batch,selected);
   }
   // Atualiza indicadores, gráficos e contadores do painel.
   function updateDashboard() {
@@ -637,10 +697,10 @@
     const released = state.results.filter(row => resultState(row).released).length;
     const pending = total - errors - released;
     const percent = value => total ? Math.round(value / total * 100) : 0;
-    setMetric("#metric-total", String(total), state.analyzed ? "Registros após exclusões" : "Aguardando relatórios");
-    setMetric("#metric-release", percent(released) + "%", released + " vendas liberadas");
+    setMetric("#metric-total", String(total), state.analyzed ? "Vendas auditadas (exclusões não contam)" : "Aguardando relatórios");
+    setMetric("#metric-release", percent(released) + "%", released + " vendas aprovadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
-    setMetric("#metric-pending", String(pending), "Aguardando liberação ou consulta do Both");
+    setMetric("#metric-pending", String(pending), "Pendentes: faltam dados, liberação Thalles ou consulta CBCF");
     const heroRate = $("#hero-release-rate");
     if (heroRate) heroRate.innerHTML = percent(released) + "<small>%</small>";
     const heroBar = $("#hero-release-bar");
@@ -651,7 +711,7 @@
     if (kpis) {
       const cards = kpis.querySelectorAll("article");
       const values = [total, released, errors, pending];
-      const captions = ["registros importados", "liberadas após CBCF", "com divergência ou não fidelizadas", "aguardando conferência"];
+      const captions = ["vendas auditadas", "aprovadas na auditoria", "com erro comprovado", "pendentes (não é reprovação)"];
       cards.forEach((card,index) => {
         const value = card.querySelector("b");
         const note = card.querySelector("span");
@@ -822,7 +882,7 @@
   $("#filter-gsm")?.addEventListener("input", event => { state.filters.gsm = event.target.value; renderRows(); updateChart(filteredResults()); });
   document.querySelectorAll(".sales-category").forEach(button => button.addEventListener("click", () => { state.category=button.dataset.category; state.visibleLimit=100; renderRows(); }));
   $("#sales-search")?.addEventListener("input", event => { state.search=event.target.value; state.visibleLimit=100; renderRows(); });
-  $("#sales-rows")?.addEventListener("click", event => { if(event.target.closest("#sales-load-more")){state.visibleLimit+=100;renderRows();return;} const item=event.target.closest("[data-sale-id]"); if(item){state.selectedSale=item.dataset.saleId;renderRows();} });
+  $("#sales-rows")?.addEventListener("click", event => { if(event.target.closest("#sales-load-more")){state.visibleLimit+=100;renderRows();return;} const item=event.target.closest("[data-sale-id]"); if(item) selectSale(item.dataset.saleId); });
   $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:"",gsm:"",protocol:"",operation:"",origin:""};["store","seller","status","protocol","operation","origin"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});$("#filter-gsm").value="";renderRows();updateChart(filteredResults());});
 
 
@@ -859,22 +919,7 @@
     bothAuthenticated = authenticated;
     const progress = data && data.progress;
     if (progress && state.results.length) {
-      const counts = auditProgressCounts();
-      const total = counts.total;
-      const backendTotal = Number(progress.total || 0);
-      const done = backendTotal === total
-        ? Math.min(total, Math.max(0, Number(progress.processed || 0)))
-        : (progress.running ? Math.min(total, Math.max(0, Number(progress.processed || 0))) : total);
-      const pct = total ? Math.round(done / total * 100) : 0;
-      if ($("#audit-progress")) $("#audit-progress").hidden = false;
-      if ($("#audit-percent")) $("#audit-percent").textContent = pct >= 100 ? "100% dos registros analisados" : pct + "% analisados";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = pct + "%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = done + " / " + total + " registros analisados";
-      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
-      if ($("#progress-stage")) $("#progress-stage").textContent = progress.running
-        ? (progress.stage || "Consultas CBCF em andamento.")
-        : finalAuditStage(counts.pending, counts.cbcfPending);
+      const counts = renderProgress(progress);
       if ($("#bot-activity")) $("#bot-activity").textContent = progress.running
         ? "BOT EM ATIVIDADE"
         : (counts.pending > 0 ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO");
@@ -974,14 +1019,7 @@
       if (bothBatchResult) bothBatchResult.textContent = message;
       if ($("#import-status")) $("#import-status").textContent = message;
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
-      const total = counts.total;
-      if ($("#audit-progress")) $("#audit-progress").hidden = false;
-      if ($("#audit-percent")) $("#audit-percent").textContent = total ? "100% dos registros analisados" : "0%";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = total ? "100%" : "0%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = total + " / " + total + " registros analisados";
-      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
-      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(counts.pending, counts.cbcfPending);
+      renderProgress();
       if ($("#bot-activity")) $("#bot-activity").textContent = counts.pending ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO";
       return;
     }
@@ -990,6 +1028,7 @@
     bothBatchButton.textContent = "Consultando...";
     renderRows();
     updateMascot(true, "CONSULTANDO FIDELIZAÇÕES...");
+    state.cbcfRun = { running: true, totalGsms: gsms.length, doneGsms: 0 };
     let totals = { requested: gsms.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
     try {
       const chunks = [];
@@ -1014,6 +1053,7 @@
           });
         });
         processedOffset += chunkSales.filter(sale => attemptedGsms.has(sale.gsm)).length;
+        state.cbcfRun.doneGsms += attemptedGsms.size;
         const part = response.summary || {};
         ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));
         (Array.isArray(response.results) ? response.results : []).forEach(item => {
@@ -1098,14 +1138,11 @@
       updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
       updateDashboard();
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
-      if ($("#progress-stage")) $("#progress-stage").textContent = finalAuditStage(counts.pending, pendingSaleChecks);
-      if ($("#audit-percent")) $("#audit-percent").textContent = counts.total ? "100% dos registros analisados" : "0%";
-      if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = counts.total ? "100%" : "0%";
-      if ($("#progress-processed")) $("#progress-processed").textContent = counts.total + " / " + counts.total + " registros analisados";
-      if ($("#progress-pending")) $("#progress-pending").textContent = counts.pending + " pendentes para revisão";
-      if ($("#progress-errors")) $("#progress-errors").textContent = counts.rejected + " reprovados";
+      state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
+      renderProgress();
     } catch (error) {
-      state.auditStatus = "paused"; await persistAudit(); updateResumeButton();
+      state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
+      state.auditStatus = "paused"; await persistAudit(); updateResumeButton(); renderProgress();
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
       updateMascot(false, "CONSULTA CBCF INTERROMPIDA");
     } finally {

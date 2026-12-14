@@ -12,7 +12,14 @@ ALLOWED_FILES = frozenset({
     "xlsx-js-style.bundle.js", "telecel-logo.jpg", "telecel-logo.png", "telecel-logo.svg", "both.svg",
     "SHEETJS-LICENSE.txt", "XLSX-JS-STYLE-LICENSE.txt", "favicon.ico",
 })
-ALLOWED_HOSTS = frozenset({"127.0.0.1:8000", "localhost:8000", "127.0.0.1", "localhost"})
+ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
+
+def is_local_host(header: str | None) -> bool:
+    """Proteção contra DNS rebinding: o Host precisa ser 127.0.0.1 ou localhost (qualquer porta)."""
+    host = (header or "").strip().lower()
+    name, _, port = host.rpartition(":") if host.count(":") == 1 else (host, "", "")
+    return (name or host) in ALLOWED_HOSTS and (not port or port.isdigit())
 
 
 def is_allowed_path(raw_path: str) -> bool:
@@ -30,7 +37,7 @@ class LocalUiHandler(SimpleHTTPRequestHandler):
         self.send_error(status)
 
     def do_GET(self):  # noqa: N802 - API do http.server
-        if (self.headers.get("Host") or "").lower() not in ALLOWED_HOSTS:
+        if not is_local_host(self.headers.get("Host")):
             return self._reject(403)
         if not is_allowed_path(self.path):
             return self._reject(404)
@@ -39,7 +46,7 @@ class LocalUiHandler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_HEAD(self):  # noqa: N802
-        if (self.headers.get("Host") or "").lower() not in ALLOWED_HOSTS or not is_allowed_path(self.path):
+        if not is_local_host(self.headers.get("Host")) or not is_allowed_path(self.path):
             return self._reject(404)
         return super().do_HEAD()
 
