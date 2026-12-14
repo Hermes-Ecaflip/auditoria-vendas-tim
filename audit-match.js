@@ -392,6 +392,8 @@
   // Esta consulta automatizada valida fidelidade de plano, não fidelidade de aparelho isolado.
   function requiresCbcfForSale(row) {
     if (isPrepaidPlanSale(row)) return false;
+    // Acessório TIM mantém a regra própria; aparelho isolado não exige fidelidade de plano.
+    if (isTimAccessorySale(row)) return true;
     if (!isPlanSaleOperation(row)) return false;
     return !isExpressOrFitPlan(row);
   }
