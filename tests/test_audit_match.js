@@ -187,6 +187,11 @@ assert.equal(isExpressOrFitPlan({ plan: "TIM CONTROLE FIT MENSAL 1.0" }), true);
 assert.equal(isExpressOrFitPlan({ plan: "TIM Black A Express 9 1" }), true);
 assert.equal(isDeviceOrAccessorySale({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), true);
 assert.equal(requiresCbcfForSale({
+  operation: "fid_base",
+  raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
+  imeiKey: "357066766589337"
+}), false, "fid_base must not require a plan-fidelity check for a standalone device sale.");
+assert.equal(requiresCbcfForSale({
   operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
