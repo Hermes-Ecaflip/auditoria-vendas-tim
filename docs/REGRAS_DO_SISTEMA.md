@@ -701,7 +701,7 @@ O resultado permanece **pendente/revisão** quando, entre outras situações:
 - o status Green não foi confirmado;
 - há chave de pacote duplicada com dados conflitantes;
 - contrato, CPF/CNPJ ou data estão ambíguos;
-- não há contrato único comprovado;
+- não há contrato único comprovado (sem número de contrato no relatório, o vínculo só é aceito com um único contrato no GSM ou, com vários contratos no cadastro, com uma única linha da lista do CBCF cujo telefone é o GSM da venda — `unique_phone_row`);
 - consulta CBCF falhou ou ficou parcial;
 - leitura de uma aba não foi concluída;
 - período de fidelização não pode ser calculado por falta de datas;

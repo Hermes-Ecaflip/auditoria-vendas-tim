@@ -134,6 +134,34 @@ def can_infer_unique_gsm_contract(sales_count: int, contracts_count: int, sale: 
     )
 
 
+# A lista de contratos do CBCF traz uma linha por contrato: Telefone | Código do Contrato | Status
+# (ex.: "(61) 99662-7347 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
+# Quando o relatório não traz o número do contrato e o cadastro tem vários contratos, o contrato da
+# venda é a ÚNICA linha cujo telefone é exatamente o GSM da venda. Nenhuma ou mais de uma: sem vínculo.
+# Só aceita a célula formatada como telefone, com DDD entre parênteses; um número de contrato
+# (só dígitos) nunca é lido como telefone.
+_PHONE_CELL = re.compile(r"^\+?(?:55\s*)?\(\d{2}\)\s*\d{4,5}[-\s]?\d{4}$")
+
+
+def _national_gsm(value: Any) -> str:
+    number = digits_only(value)
+    if len(number) in (12, 13) and number.startswith("55"):
+        number = number[2:]
+    return number if len(number) in (10, 11) else ""
+
+
+def phone_contract_row(rows: list[list[Any]], gsm: Any) -> int | None:
+    """Número (1-based) da única linha da lista de contratos cujo telefone é o GSM informado."""
+    target = _national_gsm(gsm)
+    if not target:
+        return None
+    hits = [
+        index for index, cells in enumerate(rows or [], start=1)
+        if any(_PHONE_CELL.match(str(cell or "").strip()) and _national_gsm(cell) == target for cell in (cells or []))
+    ]
+    return hits[0] if len(hits) == 1 else None
+
+
 # Controles que nunca podem ser acionados no CBCF (somente leitura é permitida).
 _FORBIDDEN_CONTROL = re.compile(
     r"editar|alterar|excluir|deletar|remover|cancelar|inativar|desativar|ativar|encerrar|salvar|gravar|"
@@ -224,7 +252,7 @@ def evaluate_sale_checks(
             matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
             if not expected_contract:
                 if not (len(matches) == 1 and matches[0].get("associationMethod") in {
-                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale"
+                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row"
                 }):
                     sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda"))
                     continue
