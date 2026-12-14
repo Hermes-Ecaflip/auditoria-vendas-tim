@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from playwright.async_api import BrowserContext, Page, async_playwright
 
-from audit_helpers import can_infer_unique_gsm_contract, contract_number_matches, digits_only, fidelity_period, parse_audit_date
+from audit_helpers import can_infer_unique_gsm_contract, contract_number_matches, digits_only, fidelity_period, has_explicit_empty_fidelity_state, parse_audit_date
 
 ROOT = Path(__file__).resolve().parent
 PROFILE_DIR = Path(os.environ.get("BOTH_PROFILE_DIR", str(ROOT / ".both-profile"))).expanduser().resolve()
@@ -632,7 +632,8 @@ async def read_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 text: norm(a.innerText), className: typeof a.className === 'string' ? a.className : '',
                 ariaCurrent: a.getAttribute('aria-current') || ''
               })).filter(a => /Fideliza|Pós-Pago/i.test(a.text));
-              return {headings, activeTab, fidelityTables: matches};
+              const visibleText = norm(document.body?.innerText || '');
+              return {headings, activeTab, fidelityTables: matches, visibleText};
             }""")
             if payload.get("includeDetails") is True:
                 source_page = _page
@@ -834,6 +835,8 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         expected_sales_by_gsm.setdefault(sale_gsm, []).append({
             "saleId": sale_id,
             "contract": sale_contract,
+            "portability": item.get("portability") is True,
+            "portedGsm": "".join(ch for ch in str(item.get("portedGsm", "")) if ch.isdigit()),
             "transactionMatched": item.get("transactionMatched") is True,
             "greenConfirmed": item.get("greenConfirmed") is True,
             "cpfCnpj": "".join(ch for ch in str(item.get("cpfCnpj", "")) if ch.isdigit()),
@@ -870,6 +873,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
 
     for gsm_index, gsm in enumerate(unique_gsms, start=1):
         sales_for_gsm = expected_sales_by_gsm.get(gsm, [])
+        expected_for_gsm = sales_for_gsm
         _state["progress"].update(queriesProcessed=gsm_index, stage=f"Consultando fidelizações no CBCF · GSM {gsm_index} de {len(unique_gsms)}.")
         gsm_result: dict[str, Any] = {
             "item": gsm_index,
@@ -888,6 +892,24 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             contract_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
             contract_count = await contract_rows.count() if contract_rows is not None else 0
             lookup_gsm = gsm
+            related_gsm_is_unique = False
+            # Em portabilidade, o GSM recebido na venda pode ser provisório.
+            # Se a fonte também trouxe o GSM portado, tente-o antes da busca cadastral.
+            ported_gsms = list(dict.fromkeys(
+                sale.get("portedGsm", "") for sale in expected_for_gsm
+                if sale.get("portability") is True and sale.get("portedGsm")
+            ))
+            if contract_count == 0 and len(ported_gsms) == 1 and all(
+                sale.get("portability") is True for sale in expected_for_gsm
+            ):
+                candidate_gsm = ported_gsms[0]
+                if candidate_gsm != gsm:
+                    await search_gsm({"gsm": candidate_gsm})
+                    candidate_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
+                    candidate_count = await candidate_rows.count() if candidate_rows is not None else 0
+                    if candidate_count:
+                        lookup_gsm, contract_rows, contract_count = candidate_gsm, candidate_rows, candidate_count
+
             # GSM é a busca primária. Só consulta CPF/CNPJ quando o CBCF não
             # encontrou contratos; então tenta as linhas GSM relacionadas ao
             # cadastro, mantendo o vínculo final condicionado ao contrato exato.
@@ -920,25 +942,28 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         continue
                     summary = person_result.get("result", {})
                     related_gsms = summary.get("relatedGsms", [])
+                    valid_related_gsms = list(dict.fromkeys(
+                        "".join(ch for ch in str(value) if ch.isdigit())
+                        for value in related_gsms
+                        if 10 <= len("".join(ch for ch in str(value) if ch.isdigit())) <= 13
+                        and "".join(ch for ch in str(value) if ch.isdigit()) != gsm
+                    ))
                     gsm_result["personSearches"].append({
                         "status": "completed", "documentMasked": person_result.get("searchedDocumentMasked", ""),
                         "clientCount": int(summary.get("clientCount", 0)), "relatedGsms": related_gsms,
                         "tables": summary.get("tables", []),
                     })
-                    for related_gsm in related_gsms:
-                        related_gsm = "".join(ch for ch in str(related_gsm) if ch.isdigit())
-                        if len(related_gsm) < 10 or len(related_gsm) > 13 or related_gsm == gsm:
-                            continue
+                    for related_gsm in valid_related_gsms:
                         await search_gsm({"gsm": related_gsm})
                         related_rows = _page.locator('tr[onclick*="contratosCliente.htm"]:visible') if _page and not _page.is_closed() else None
                         related_count = await related_rows.count() if related_rows is not None else 0
                         if related_count:
                             lookup_gsm, contract_rows, contract_count = related_gsm, related_rows, related_count
+                            related_gsm_is_unique = len(valid_related_gsms) == 1
                             break
                     if contract_count:
                         break
             gsm_result["contractsAvailable"] = contract_count
-            expected_for_gsm = expected_sales_by_gsm.get(gsm, [])
             expected_contracts = {
                 sale["contract"] for sale in expected_for_gsm if sale.get("contract")
             }
@@ -962,14 +987,24 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         row_matches.append(sale["saleId"])
                 if row_matches:
                     matched_sales_by_row[row_number] = sorted(set(row_matches))
-            # Sem contrato no relatório, admite vínculo só se o lote tiver uma
-            # venda para esse GSM e o CBCF devolver exatamente um contrato.
-            # GSM com mais de uma venda/contrato permanece ambíguo e pendente.
-            if lookup_gsm == gsm and contract_count == 1 and len(expected_for_gsm) == 1:
+            # Sem contrato no relatório, admite inferência apenas quando há uma venda
+            # vinculada e um único contrato CBCF. Em portabilidade, o vínculo pode usar
+            # o GSM portado informado na fonte ou o único GSM relacionado ao CPF/CNPJ.
+            if contract_count == 1 and len(expected_for_gsm) == 1:
                 sale = expected_for_gsm[0]
-                if can_infer_unique_gsm_contract(len(expected_for_gsm), contract_count, sale):
+                same_gsm = lookup_gsm == gsm
+                portability_gsm = (
+                    sale.get("portability") is True
+                    and lookup_gsm != gsm
+                    and (lookup_gsm == sale.get("portedGsm") or related_gsm_is_unique)
+                )
+                if (same_gsm or portability_gsm) and can_infer_unique_gsm_contract(
+                    len(expected_for_gsm), contract_count, sale
+                ):
                     matched_sales_by_row[1] = [sale["saleId"]]
-                    association_methods_by_row[1] = "unique_gsm_single_sale"
+                    association_methods_by_row[1] = (
+                        "unique_gsm_single_sale" if same_gsm else "unique_portability_gsm_single_sale"
+                    )
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
@@ -1004,13 +1039,18 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
 
                     fidelity_data: dict[str, Any] = {}
                     fidelity_read_errors: list[str] = []
+                    fidelity_empty_confirmed: dict[str, bool] = {"current": False, "terminated": False}
                     for tab in ("current", "terminated"):
                         try:
                             read_result = await read_fidelities({"tab": tab, "includeDetails": True})
-                            tables = read_result.get("data", {}).get("fidelityTables", [])
+                            tab_data = read_result.get("data", {})
+                            tables = tab_data.get("fidelityTables", [])
                             fidelity_data[tab] = tables
-                            if not tables:
-                                fidelity_read_errors.append(f"{tab}: tabela de fidelizações não identificada")
+                            fidelity_empty_confirmed[tab] = (
+                                not tables and has_explicit_empty_fidelity_state(tab_data.get("visibleText", ""))
+                            )
+                            if not tables and not fidelity_empty_confirmed[tab]:
+                                fidelity_read_errors.append(f"{tab}: tabela ou estado vazio das fidelizações não identificado")
                         except HTTPException as exc:
                             fidelity_data[tab] = {"error": exc.status_code, "message": exc.detail}
                             fidelity_read_errors.append(f"{tab}: HTTP {exc.status_code}")
@@ -1072,6 +1112,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                         "associationMethod": association_methods_by_row.get(row_index, "exact_contract"),
                         "status": "partial" if fidelity_read_errors else "completed",
                         "fidelityReadErrors": fidelity_read_errors,
+                        "fidelityTabsEmptyConfirmed": fidelity_empty_confirmed,
                         "fidelityActions": fidelity_actions,
                         "fidelities": fidelity_data,
                     })

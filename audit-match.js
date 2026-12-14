@@ -342,6 +342,12 @@
     return normalizeHeader([row?.operation, row?.modality, row?.orderType].join(" "));
   }
 
+  // Reconhece portabilidade em qualquer campo da operação.
+  function isPortabilityOperation(row) {
+    return [row?.operation, row?.modality, row?.orderType]
+      .some(value => normalizeHeader(value).includes("portabilidade"));
+  }
+
   // Extrai e normaliza o plano de destino da operação.
   function targetPlanText(row) {
     const raw = row?.raw || {};
@@ -383,10 +389,9 @@
       isTimAccessorySale(row);
   }
 
-  // Decide se a venda exige consulta de fidelidade no CBCF.
+  // Esta consulta automatizada valida fidelidade de plano, não fidelidade de aparelho isolado.
   function requiresCbcfForSale(row) {
     if (isPrepaidPlanSale(row)) return false;
-    if (isDeviceOrAccessorySale(row)) return true;
     if (!isPlanSaleOperation(row)) return false;
     return !isExpressOrFitPlan(row);
   }
@@ -574,5 +579,5 @@
     return !/^[A-Z]{2}[0-9]{2}_[A-Z0-9]+(?:_[A-Z0-9]+)+$/i.test(store);
   }
 
-  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
+  return { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult, evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isPortabilityOperation, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, parseDateOnly, resolveSemanticHeader };
 });

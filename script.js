@@ -503,12 +503,14 @@
     return "Não classificada — análise manual";
   };
   const getValue = (row, key) => clean(row[key]);
-  const isPortability = item => normalize(item.modality || item.operation).includes("portabilidade");
+  const isPortability = item => window.TelecelAuditMatch.isPortabilityOperation(item);
   const requiresPlanCheck = item => {
     const label = normalize([item.modality, item.operation, item.orderType].join(" "));
     return ["ativacao","ativposfat","ativcontfat","portabilidade","migracao","migrpre","upgrade","trcplano","trocadeplano","mudancadeplano"].some(term => label.includes(term));
   };
   const compareOperationFields = (datasysRows, thallesRows) => {
+    const portabilityRows = datasysRows.filter(isPortability);
+    const portabilityMissingPortedGsm = portabilityRows.some(item => !item.portedGsmKey);
     const gsmEntries = datasysRows.map(item => ({
       value: isPortability(item) ? item.portedGsmKey : item.gsmKey,
       kind: isPortability(item) ? "GSM Portado" : "GSM"
@@ -516,9 +518,12 @@
     const thallesGsms = [...new Set(thallesRows.map(item => item.gsmKey).filter(Boolean))];
     const dsGsms = [...new Set(gsmEntries.map(item => item.value))];
     const gsmApplicable = gsmEntries.length > 0;
-    const gsmStatus = !thallesRows.length || !gsmApplicable || !thallesGsms.length
-      ? "sem dados"
-      : (dsGsms.length === thallesGsms.length && dsGsms.every(value => thallesGsms.includes(value)) ? "confere" : "diverge");
+    // O número provisório da venda e o número portado do contrato não são divergência.
+    const gsmStatus = portabilityMissingPortedGsm
+      ? "não aplicável"
+      : (!thallesRows.length || !gsmApplicable || !thallesGsms.length
+        ? "sem dados"
+        : (dsGsms.length === thallesGsms.length && dsGsms.every(value => thallesGsms.includes(value)) ? "confere" : "diverge"));
     const planRows = datasysRows.filter(requiresPlanCheck);
     const dsPlans = [...new Set(planRows.map(item => item.planKey).filter(Boolean))];
     const thPlans = [...new Set(thallesRows.map(item => item.planKey).filter(Boolean))];
@@ -547,7 +552,9 @@
 
     return {
       gsmStatus,
-      gsmKind: [...new Set(gsmEntries.map(item => item.kind))].join(" / ") || "não aplicável",
+      gsmKind: portabilityMissingPortedGsm
+        ? "GSM provisório (portabilidade)"
+        : ([...new Set(gsmEntries.map(item => item.kind))].join(" / ") || "não aplicável"),
       gsmDatasysCount: dsGsms.length,
       gsmThallesCount: thallesGsms.length,
       planStatus,
@@ -880,6 +887,8 @@
         operation: displaySale.operation || displaySale.modality || (other && other.operation) || "",
         provisional: !transactionMatched,
         transactionMatched,
+        portability: groupDatasys.some(isPortability),
+        portedGsm: groupDatasys.map(item => digits(item.portedGsmKey)).find(Boolean) || "",
         gsm: displaySale.gsm || "Não informado",
         contract: resolvedContract,
         cpfCnpj: resolvedDocument,
@@ -1070,14 +1079,16 @@
   // Avalia a fidelidade encontrada em relação à data da venda.
   function evaluateCbcfForSale(snapshot, sale) {
     const contracts = Array.isArray(snapshot && snapshot.contracts) ? snapshot.contracts : [];
-    // A busca CBCF usa o GSM efetivo da linha auditada, não o GSM portado por aproximação.
     const saleGsm = digits(sale && sale.gsm);
+    const salePortedGsm = digits(sale && sale.portedGsm);
     const saleContract = digits(sale && sale.contract);
     if (!saleGsm) return { status: "pending", label: "GSM da venda não identificado", contract: null };
     const candidates = contracts.filter(contract => {
       const contractGsm = digits(contract.gsm);
       const contractCode = digits(contract.contractCode);
-      if (contractGsm !== saleGsm) return false;
+      const gsmMatches = contractGsm === saleGsm ||
+        (sale?.portability === true && salePortedGsm && contractGsm === salePortedGsm);
+      if (!gsmMatches) return false;
       if (saleContract) return Boolean(contractCode && contractCode === saleContract);
       return true;
     });
@@ -1795,6 +1806,8 @@
     const sales = window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).map(row => ({
         saleId: String(row.id || ""),
         gsm: digits(row.gsm),
+        portedGsm: digits(row.portedGsm || ""),
+        portability: row.portability === true,
         contract: digits(row.contract || ""),
         contractAmbiguous: row.contractAmbiguous === true,
         cpfCnpj: digits(row.cpfCnpj || ""),

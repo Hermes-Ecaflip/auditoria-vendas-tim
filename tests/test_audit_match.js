@@ -1,7 +1,7 @@
 // TESTES DAS REGRAS DE CRUZAMENTO: correspondência, elegibilidade, exclusões e CBCF.
 const assert = require("node:assert/strict");
 const products = require("../audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -186,6 +186,19 @@ assert.equal(requiresCbcfForSale({ operation: "ativ_pre", plan: "TIM PRÉ TOP" }
 assert.equal(isExpressOrFitPlan({ plan: "TIM CONTROLE FIT MENSAL 1.0" }), true);
 assert.equal(isExpressOrFitPlan({ plan: "TIM Black A Express 9 1" }), true);
 assert.equal(isDeviceOrAccessorySale({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), true);
+assert.equal(requiresCbcfForSale({
+  operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano",
+  raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
+  imeiKey: "357066766589337"
+}), false, "An apparatus-only sale must not require plan fidelity.");
+assert.equal(requiresCbcfForSale({
+  operation: "ativ_pos_fat",
+  raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
+  imeiKey: "357066766589337"
+}), true, "A plan activation with a device still requires plan fidelity.");
+assert.equal(isPortabilityOperation({ modality: "Portabilidade Controle" }), true);
+assert.equal(isPortabilityOperation({ orderType: "Portabilidade Pós" }), true);
+assert.equal(isPortabilityOperation({ operation: "ativ_cont_fat" }), false);
 
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "Plano faturado");
 assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), "Plano faturado");
