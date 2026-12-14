@@ -6,7 +6,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 **Versão do instalador: 1.1.2.**
 
-- Regras de negócio completas: [`DOCUMENTACAO_REGRAS_DO_SISTEMA.md`](DOCUMENTACAO_REGRAS_DO_SISTEMA.md)
+- Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
 - O que ainda precisa de homologação (CBCF real, Windows, decisões da gerência): [`docs/HOMOLOGACAO.md`](docs/HOMOLOGACAO.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
@@ -119,6 +119,29 @@ Planilhas reais não devem ser colocadas no repositório (`*.xlsx`, `*.xls` e `*
 - A coleta CBCF depende do que o portal autenticado mostra. Login e MFA são do operador; a automação não tenta contorná-los nem esconder que é automatizada. Mudança de layout do portal deixa vendas pendentes (nunca aprovadas) até o agente ser ajustado.
 - A API foi testada com SQLite; implantação real em PostgreSQL, HTTPS e backup dependem do servidor da Telecel.
 
+## Estrutura do repositório
+
+```
+index.html, apresentacao.html   Interface (abre direto no navegador ou pelo aplicativo)
+script.js, styles.css           Controle da tela e estilo
+audit-*.js                      Motor de auditoria: regras, produtos, Thalles, motor, relatório Excel, histórico
+xlsx-js-style.bundle.js, cpexcel.js   Biblioteca Excel e sua dependência no Node (terceiros, não editar)
+telecel-logo.*, both.svg        Imagens
+INICIAR.bat, INICIAR_BOTH.bat   Atalhos Windows (desenvolvimento / aplicativo compilado)
+VERSION, CHANGELOG.md           Versão única e histórico de versões
+both-local/                     Agente local do CBCF (FastAPI + Playwright, só 127.0.0.1)
+server/                         API central opcional (FastAPI + PostgreSQL, migrações, backup)
+desktop/                        Aplicativo Windows: launcher, servidor local, PyInstaller e Inno Setup
+scripts/                        Utilitários, incluindo `check_version.py`
+tests/                          Testes Python, JavaScript e smoke da interface
+docs/                           Regras, relatório técnico, homologação e `historico/`
+.github/workflows/              CI (`validate.yml`) e instalador/Release (`windows-installer.yml`)
+```
+
+A interface fica numa pasta plana de propósito: o servidor local (`desktop/static_server.py`) e o build do instalador (`desktop/build-windows.ps1`) listam esses arquivos pelo nome. Ao criar um arquivo novo da interface, inclua-o nas duas listas.
+
+Documentação em `docs/`: [`REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md), [`RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md), [`HOMOLOGACAO.md`](docs/HOMOLOGACAO.md) e, só como histórico, [`docs/historico/`](docs/historico/).
+
 ## Mapa dos códigos e manutenção manual
 
 Os principais arquivos de código receberam comentários em português. Este mapa ajuda a localizar a regra certa antes de fazer uma alteração:
@@ -150,6 +173,6 @@ Os principais arquivos de código receberam comentários em português. Este map
 
 ### Arquivos que não devem ser editados manualmente
 
-Bibliotecas de terceiros e arquivos gerados — como `xlsx-js-style.bundle.js`, `xlsx.full.min.js` e `cpexcel.js` (estes dois não são carregados pela aplicação atual), arquivos de licença e planilhas exportadas — não receberam comentários internos. Eles são dependências ou artefatos gerados; faça alterações no código-fonte do projeto.
+Bibliotecas de terceiros e arquivos gerados — como `xlsx-js-style.bundle.js` e `cpexcel.js` (este só é necessário quando a biblioteca roda no Node, como nos testes), arquivos de licença e planilhas exportadas — não receberam comentários internos. Eles são dependências ou artefatos gerados; faça alterações no código-fonte do projeto.
 
 Os comentários explicam o propósito de cada parte, mas não substituem os testes. Sempre valide o comportamento depois de uma alteração.

@@ -20,7 +20,7 @@ Este relatório lista os problemas encontrados, como foram corrigidos e o que ai
 | API central | `server/app.py`, `server/alembic/`, `server/backup_postgres.py`, `server/docker-compose.yml` | FastAPI + SQLAlchemy + PostgreSQL. |
 | CI | `.github/workflows/validate.yml`, `.github/workflows/windows-installer.yml` | Reescritos. |
 | Versão | `VERSION`, `scripts/check_version.py` (novos) | Fonte única de versão. |
-| Terceiros (não editados) | `xlsx-js-style.bundle.js`, `xlsx.full.min.js`, `cpexcel.js`, licenças | — |
+| Terceiros (não editados) | `xlsx-js-style.bundle.js`, `cpexcel.js`, licenças (`xlsx.full.min.js` foi removido depois da 1.1.2 por não ser usado) | — |
 
 ## 2. Commits da entrega
 
@@ -106,7 +106,7 @@ A coluna "Teste" aponta o teste automatizado que reproduz o caso e hoje passa.
 
 | # | Onde | Problema | Correção |
 |---|---|---|---|
-| B1 | `DOCUMENTACAO_REGRAS_DO_SISTEMA.md` §6.5 | Dizia que migração sem produto fica fora do escopo, contrariando a regra (entra) | Reescrito |
+| B1 | `docs/REGRAS_DO_SISTEMA.md` §6.5 | Dizia que migração sem produto fica fora do escopo, contrariando a regra (entra) | Reescrito |
 | B2 | Mesmo arquivo | Duas seções 6.6; limitação de serial de acessório já corrigida; CI descrita incompleta | Renumerado (6.7–6.9), seções 10.5, 20 e 21 atualizadas |
 | B3 | Interface | Rótulos "Reprovadas" e "Liberadas" misturados com "pendente" | "Aprovadas / Com erro / Pendentes (não é reprovação)" |
 | B4 | `README.md` | Notas de versões antigas contraditórias | README reescrito; histórico em `CHANGELOG.md` |
