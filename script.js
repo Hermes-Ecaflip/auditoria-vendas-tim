@@ -482,6 +482,10 @@
   };
   const classifyPrimaryOperation = rows => {
     const normalized = rows.map(row => normalize([row.modality, row.operation, row.orderType].join(" "))).filter(Boolean);
+    const itemClasses = new Set(rows.map(classifyDatasysItem));
+    if (itemClasses.has("aparelho") && itemClasses.has("acessorio_tim")) return "Venda de aparelho e acessório TIM";
+    if (itemClasses.has("aparelho")) return "Venda de aparelho";
+    if (itemClasses.has("acessorio_tim")) return "Venda de acessório TIM";
     const rules = [
       ["Portabilidade Controle", value => value.includes("portabilidadecontrole")],
       ["Portabilidade Pós", value => value.includes("portabilidadepos")],
@@ -505,6 +509,9 @@
   const getValue = (row, key) => clean(row[key]);
   const isPortability = item => window.TelecelAuditMatch.isPortabilityOperation(item);
   const requiresPlanCheck = item => {
+    // Quando a linha representa aparelho/acessório, a venda auditada é o produto.
+    // Não comparar nem reprovar o plano que veio associado à operação do produto.
+    if (window.TelecelAuditMatch.isDeviceOrAccessorySale(item)) return false;
     const label = normalize([item.modality, item.operation, item.orderType].join(" "));
     return ["ativacao","ativposfat","ativcontfat","portabilidade","migracao","migrpre","upgrade","trcplano","trocadeplano","mudancadeplano"].some(term => label.includes(term));
   };
@@ -536,7 +543,7 @@
     // Serial é evidência por tipo de item: aparelho (Datasys Serial ↔ Thalles IMEI)
     // e acessório (Datasys Serial ↔ Thalles Serial Acessório). Nunca cruzar os dois.
     const deviceRows = datasysRows.filter(item => classifyDatasysItem(item) === "aparelho");
-    const accessoryRows = datasysRows.filter(item => classifyDatasysItem(item) === "acessorio");
+    const accessoryRows = datasysRows.filter(item => classifyDatasysItem(item) === "acessorio_tim");
     const dsImeis = [...new Set(deviceRows.map(item => item.imeiKey).filter(Boolean))];
     const thImeis = [...new Set(thallesRows.map(item => item.imeiKey).filter(Boolean))];
     const dsAccessorySerials = [...new Set(accessoryRows.map(item => normalize(item.imei)).filter(Boolean))];
@@ -786,14 +793,15 @@
         // Chips, serviços e seguros não entram nesta comparação.
         const serialEvidenceByType = groupDatasys.reduce((acc, item) => {
           const itemClass = classifyDatasysItem(item);
-          if (itemClass !== "aparelho" && itemClass !== "acessorio") return acc;
+          if (itemClass !== "aparelho" && itemClass !== "acessorio_tim") return acc;
+          const evidenceType = itemClass === "acessorio_tim" ? "acessorio" : "aparelho";
           const serial = normalize(item.imei);
           if (!serial) return acc;
-          const found = transactionCandidates.some(candidate => itemClass === "aparelho"
+          const found = transactionCandidates.some(candidate => evidenceType === "aparelho"
             ? serial === normalize(candidate.row.imei)
             : serial === candidate.row.accessorySerialKey
           );
-          if (found) acc[itemClass] = (acc[itemClass] || 0) + 1;
+          if (found) acc[evidenceType] = (acc[evidenceType] || 0) + 1;
           return acc;
         }, {});
         const serialEvidence = Object.values(serialEvidenceByType).reduce((sum, count) => sum + count, 0);
