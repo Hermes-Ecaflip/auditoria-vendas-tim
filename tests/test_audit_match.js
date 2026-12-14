@@ -175,12 +175,12 @@ assert.equal(isPlanSaleOperation({ operation: "trc_plano" }), true);
 assert.equal(filterChipSwapRows([], [{ transactionKey: "9013", operation: "trc_plano", plan: "TIM Controle" }]).thalles.length, 1,
   "Plan changes must remain in the audit.");
 
-assert.equal(isPlanOnlyOperation({ operation: "ativ_pos_fat", plan: "TIM Black" }), true);
-assert.equal(isPlanOnlyOperation({ operation: "migr_pre_pos_fat", plan: "TIM Black" }), true);
-assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black" }), false,
-  "A plan-only activation is outside the audit scope and must not enter CBCF.");
-assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "",
-  "An excluded plan-only activation must not create a plan-document requirement.");
+assert.equal(isPlanOnlyOperation({ operation: "ativ_pos_fat", plan: "TIM Black" }), false);
+assert.equal(isPlanOnlyOperation({ operation: "migr_pre_pos_fat", plan: "TIM Black" }), false);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black" }), true,
+  "A normal plan-only activation is auditable and requires CBCF.");
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "Plano faturado",
+  "A normal plan-only activation requires plan documentation.");
 assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), true);
 assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Controle" }), false,
   "A normal plan change is not treated as a dependent-plan operation.");
@@ -194,19 +194,22 @@ const planOnlyFilter = filterNonAuditableOperations([
   { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
   { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" },
   { transactionKey: "9021", operation: "migr_pre_pos_fat", plan: "TIM Black" },
-  { transactionKey: "9022", operation: "trc_plano", plan: "TIM Black Dependente Família" }
+  { transactionKey: "9022", operation: "trc_plano", plan: "TIM Black Dependente Família" },
+  { transactionKey: "9023", operation: "ativ_pos_exp", plan: "TIM Black Express" },
+  { transactionKey: "9024", operation: "migr_pre_pos_fit", plan: "TIM Controle Fit" }
 ], [
   { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
   { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
 ]);
-assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho"]);
-assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["venda_aparelho"]);
-assert.equal(planOnlyFilter.ignoredPlanOperations, 4,
-  "Plan-only activation, migration and dependent-plan rows are excluded, but the device product row remains.");
+assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho", "migr_pre_pos_fat"]);
+assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"]);
+assert.equal(planOnlyFilter.ignoredPlanOperations, 3,
+  "Normal plan-only activation and migration remain auditable; dependent, Express and Fit rows are excluded.");
 assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "ativ_pos_fat" },
+  { operation: "ativ_pos_exp", plan: "TIM Black Express" },
   { operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
-]).map(item => item.operation), ["venda_aparelho"]);
+]).map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"]);
 
 assert.equal(isPlanSaleOperation({ operation: "ativ_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
