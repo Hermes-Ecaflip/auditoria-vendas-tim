@@ -34,7 +34,8 @@ Este relatório lista os problemas encontrados, como foram corrigidos e o que ai
 | `13b55bd` | Interface: rolagem preservada, progresso CBCF separado, celular, detalhes completos. |
 | `b5d6f88` | Testes do fluxo completo (36 casos obrigatórios + regressões, importação, volume, concorrência). |
 | `4804b77` | Versão 1.1.0 única, CI completa, release só por tag nova depois dos testes. |
-| (este) | Documentação, remoção da flag que escondia a automação do portal, relatório e matriz de homologação. |
+| `de2278b` | Remove a flag que escondia a automação do portal; testes que fixam as decisões pendentes (R7–R9, eSIM, fallback, vigência). |
+| `b217da3` | Documentação alinhada ao código, este relatório, matriz de homologação, README e CHANGELOG. |
 
 ## 3. Problemas encontrados e corrigidos
 
