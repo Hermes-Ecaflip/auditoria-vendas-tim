@@ -1,0 +1,978 @@
+# Documentação completa das regras do sistema de auditoria
+
+**Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
+**Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
+**Base de leitura:** código-fonte atualmente publicado na branch `main`.  
+**Última revisão deste documento:** 14/12/2026.
+
+> Este documento descreve o comportamento encontrado no código. Uma regra documentada como “automática” só é considerada implementada quando existe lógica correspondente no sistema. Os pontos que dependem de autenticação, dados do portal, revisão humana ou que apresentam uma limitação conhecida estão identificados como tal.
+
+---
+
+## 1. Objetivo e limites da auditoria
+
+O sistema compara os relatórios **Datasys** e **Thalles**, identifica registros que representam a mesma venda, verifica campos e documentação, e usa o agente local **Both** para consultar contratos e fidelizações no **CBCF**.
+
+A auditoria não deve confundir quatro coisas diferentes:
+
+1. **Vínculo comercial:** prova de que as linhas do Datasys e do Thalles representam a mesma transação.
+2. **Validação do Thalles:** situação operacional da venda, incluindo a confirmação do status Green/Liberado.
+3. **Conferência documental e de campos:** contrato, GSM, plano, CPF/CNPJ e identificadores de produto.
+4. **Fidelização CBCF:** existência de uma fidelização cujo período inclui a data da venda.
+
+O fato de uma consulta CBCF não ter sido concluída não prova, por si só, que houve erro comercial ou que a fidelidade não foi criada. Por isso o sistema separa **erro**, **pendência** e **liberação**.
+
+### Fontes atualmente utilizadas
+
+| Fonte | Finalidade |
+|---|---|
+| Datasys | Vendas, pedidos, operação, dados do cliente, loja, vendedor, plano, contrato e itens vendidos. |
+| Thalles | Pacotes, protocolos, GSM, plano, status operacional, contratos e dados dos itens. |
+| CBCF | Consulta autenticada de clientes, linhas, contratos e fidelizações correntes/terminadas. |
+
+O DOC CENTER não faz parte do fluxo atual de importação da aplicação. Existe uma verificação de compatibilidade antiga para o campo `docCenterStatus`, mas a interface e o processo atual trabalham com Datasys, Thalles e CBCF.
+
+O CBCF é uma fonte externa autenticada, acessada pelo navegador local do operador. O sistema não tenta contornar login, MFA ou controles do portal.
+
+---
+
+## 2. Mapa dos componentes
+
+| Arquivo / componente | Responsabilidade |
+|---|---|
+| `index.html` | Estrutura da interface, campos de importação, indicadores, filtros, navegação, controles Both e exportação. |
+| `styles.css` | Aparência e adaptação visual da aplicação. |
+| `script.js` | Fluxo principal: leitura dos arquivos, normalização, conciliação, validações, estados, painel, CBCF, histórico e Excel. |
+| `audit-match.js` | Regras reutilizáveis de vínculo entre fontes, elegibilidade, classificação, documentação, diagnósticos e exclusões. |
+| `audit-thales.js` | Deduplicação do Thalles e leitura de valores por cabeçalho. |
+| `audit-products.js` | Catálogo de acessórios TIM e regras para reconhecer produto por código ou nome comercial. |
+| `audit-store.js` | Persistência local das auditorias no IndexedDB e índice leve do histórico. |
+| `both-local/agent.py` | Agente Playwright/FastAPI que controla o navegador CBCF local, consulta GSM/CPF, abre contratos e lê fidelizações. |
+| `both-local/audit_helpers.py` | Funções auxiliares do agente para datas, contratos, normalização e estados vazios. |
+| `desktop/launcher.py` | Inicialização do aplicativo Windows, dos serviços locais e da janela WebView2. |
+| `desktop/build-windows.ps1` e `desktop/TelecelBoth.iss` | Empacotamento e criação do instalador Windows. |
+| `server/app.py` | API central opcional para contas, lojas, histórico compartilhado, arquivos e eventos. |
+| `tests/` | Testes automáticos de regras, deduplicação, API e exportação. |
+
+---
+
+## 3. Fluxo completo de processamento
+
+A sequência principal executada ao clicar em **Conferir vendas** é:
+
+1. Verificar se os dois arquivos foram selecionados.
+2. Ler o Datasys e selecionar sua aba de dados.
+3. Ler todas as abas do Thalles que atendem aos critérios de reconhecimento.
+4. Identificar cabeçalhos e converter as linhas para uma estrutura padronizada.
+5. Normalizar GSM, CPF/CNPJ, datas, contratos, plano, pedido, protocolo e identificadores de produtos.
+6. Excluir linhas fora do escopo, como eSIM, pré-pago puro, acessórios de terceiros, trocas de chip e trocas de titularidade.
+7. Deduplicar o Thalles, sem apagar as linhas repetidas do registro de evidências.
+8. Cruzar Datasys e Thalles por identificadores transacionais e, quando permitido, por combinações alternativas únicas.
+9. Comparar GSM, plano, serial/IMEI e CPF/CNPJ.
+10. Conferir se o contrato/documentação exigida está presente no Thalles.
+11. Montar um resultado por venda ou grupo de protocolo, preservando as linhas de origem.
+12. Consultar o CBCF somente para os registros que passam pelos critérios de elegibilidade.
+13. Avaliar a vigência das fidelizações na data da venda.
+14. Classificar cada resultado como liberado, erro ou pendente.
+15. Salvar o checkpoint local e, se houver login central e loja selecionada, sincronizar o histórico e os arquivos.
+16. Permitir consulta dos detalhes e exportação para Excel.
+
+A análise dos relatórios ocorre localmente no computador. A consulta ao CBCF é feita pelo agente local. O envio ao servidor central é uma etapa separada e depende de configuração e autenticação.
+
+---
+
+## 4. Importação e seleção das abas
+
+### 4.1 Formatos aceitos na interface
+
+- **Datasys:** arquivo Excel `.xls` ou `.xlsx`.
+- **Thalles:** arquivo `.csv`, `.xls` ou `.xlsx`.
+
+### 4.2 Aba do Datasys
+
+O sistema procura, nesta ordem, uma aba com nome equivalente a:
+
+1. `RELTOTALATIVACOESExport`
+2. `RELTOTALATIVACOES`
+3. `BASEDEVENDAS`
+
+A comparação do nome ignora diferenças de acentos, maiúsculas e pontuação. Se nenhuma aba preferida for encontrada, a primeira aba do arquivo é utilizada.
+
+### 4.3 Abas do Thalles
+
+O sistema lê todas as abas cuja primeira linha de cabeçalhos contenha:
+
+- uma coluna identificável como GSM/MSISDN/telefone; **e**
+- uma coluna identificável como ID do pacote, protocolo ou número de ordem Siebel.
+
+As abas selecionadas são concatenadas para a análise. Cada linha conserva o nome da aba e o número de linha de origem. É atribuído um deslocamento interno por aba para evitar colisão de identificadores de linha.
+
+Se nenhuma aba atender aos critérios, o sistema interrompe a importação e informa que não encontrou uma aba compatível.
+
+### 4.4 Localização do cabeçalho
+
+Na conversão de cada aba, o sistema examina até as primeiras 12 linhas e escolhe a linha com maior pontuação de cabeçalhos reconhecidos, considerando termos como GSM, telefone, IMEI, plano, vendedor, loja e cliente.
+
+Cabeçalhos vazios recebem identificadores internos como `coluna_1`, `coluna_2` etc. As linhas sem nenhum valor são descartadas.
+
+### 4.5 Cabeçalhos semânticos
+
+Para **nome do cliente**, **plano** e **vendedor**, o sistema prefere correspondência exata após normalização. Não deve interpretar automaticamente:
+
+- “Tipo de cliente” como nome do cliente;
+- “ID do pacote” como nome do plano;
+- “Usuário criador do pacote” como vendedor.
+
+Para esses campos semânticos e para código/descrição de produto, a busca aproximada parcial é desativada quando não existe cabeçalho estritamente reconhecido. Isso evita preencher uma informação com outra coluna apenas porque o texto parece semelhante.
+
+A aplicação também reconhece cabeçalhos alternativos para GSM, telefone, IMEI, ICCID, CPF/CNPJ, operação, modalidade, pedido, data, contrato, código de produto, descrição, protocolo e serial de acessório. Os aliases estão centralizados em `script.js`.
+
+---
+
+## 5. Normalização dos dados
+
+### 5.1 GSM e telefone
+
+- Pontuação, espaços, parênteses e hífens são removidos para comparação.
+- Um GSM utilizável deve ter de **10 a 13 dígitos**.
+- A formatação visual original é mantida nas evidências quando disponível.
+- GSM ausente ou com quantidade de dígitos fora do intervalo não é tratado como chave válida.
+- GSM isolado não comprova que duas linhas pertencem à mesma venda.
+
+### 5.2 CPF/CNPJ
+
+- São considerados documentos com 11 dígitos (CPF) ou 14 dígitos (CNPJ).
+- Pontuação é removida antes da comparação.
+- Colunas identificadas como vendedor, consultor, operador ou usuário não são tratadas como documento do cliente.
+- Se forem encontrados dois ou mais documentos distintos para a mesma linha/grupo, o sistema marca o documento como ambíguo.
+- Um documento ambíguo não pode ser usado como prova automática para associar a venda ao CBCF.
+
+### 5.3 Datas
+
+As datas de venda são convertidas para o padrão interno `AAAA-MM-DD`, quando reconhecidas. São aceitos formatos como:
+
+- data nativa do Excel;
+- `DD/MM/AAAA`, `DD-MM-AAAA` ou `DD.MM.AAAA`;
+- datas de oito dígitos no padrão dia/mês/ano ou ano/mês/dia;
+- `AAAA-MM-DD`.
+
+Datas inválidas ou não reconhecidas ficam ausentes. Se as linhas associadas à mesma venda apresentarem datas diferentes, a data é marcada como ambígua e não serve para uma avaliação temporal automática.
+
+### 5.4 Contratos
+
+Os números são normalizados para dígitos, preservando zeros à esquerda. Se o grupo de venda contiver mais de um número de contrato distinto, o contrato fica ambíguo.
+
+### 5.5 IMEI, ICCID e serial
+
+A classificação atual considera:
+
+- identificador numérico iniciado por `8955`: ICCID;
+- item identificado como aparelho, com 14 a 16 dígitos: IMEI;
+- contexto explicitamente identificado como acessório: serial de acessório;
+- demais identificadores: não reconhecido.
+
+O ICCID é separado do IMEI e não deve ser usado como se fosse serial de aparelho. Quando o campo ICCID é encontrado sem campo IMEI, o parser o conserva para classificação/exportação, sem transformá-lo em IMEI válido.
+
+Seriais alfanuméricos são preservados nos campos de serial de acessório.
+
+---
+
+## 6. Exclusões e operações fora do escopo
+
+As exclusões ocorrem antes do vínculo por protocolo/Siebel, para impedir que linhas fora do escopo gerem pendências artificiais.
+
+### 6.1 Troca de chip
+
+São reconhecidas descrições/códigos com termos equivalentes a:
+
+- troca de chip;
+- troca de SIM;
+- `trc_chip`;
+- substituição de chip;
+- reposição de chip.
+
+As linhas correspondentes são removidas do Datasys e do Thalles antes do cruzamento. Não geram resultado, pendência de protocolo ou consulta CBCF.
+
+### 6.2 Troca/transferência de titularidade
+
+São reconhecidos, entre outros, os termos/códigos:
+
+- `troca_tit`;
+- troca de titularidade;
+- transferência de titularidade;
+- alteração ou mudança de titularidade;
+- `trc_tit`.
+
+Essas linhas também são removidas antes do cruzamento e não geram pendência nem consulta CBCF.
+
+**Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma migração, troca de plano, venda de aparelho ou outra operação legítima, somente a linha fora do escopo é retirada. A outra operação continua sendo auditada.
+
+### 6.3 eSIM
+
+Linhas cuja operação/modo contenha eSIM ou troca de tecnologia eSIM são ignoradas pelo filtro de importação.
+
+### 6.4 Pré-pago puro
+
+Uma operação é reconhecida como pré-pago quando a descrição/código da operação indica ativação pré-paga ou quando o plano de destino identifica pré-pago (por exemplo, TIM Pré, pré-pago ou prepaid). Essas linhas não entram na exigência de fidelização de plano faturado.
+
+O sistema também exclui chips de ativação pré-paga isolados sem IMEI.
+
+Migração de pré-pago para plano faturado não é pré-pago puro: continua elegível para a validação do plano de destino.
+
+### 6.5 Acessório de terceiros
+
+Um produto marcado como acessório, mas que não consta no catálogo TIM, é excluído dos registros de auditoria em ambas as fontes. Isso impede que o mesmo item excluído no Datasys reapareça como exclusivo do Thalles.
+
+### 6.6 Loja não identificada
+
+Depois de montar os resultados, o sistema mantém somente registros com nome de loja válido. São tratados como não identificados valores vazios ou equivalentes a:
+
+- Não identificada / Não identificado;
+- N/A;
+- Sem loja;
+- hífen isolado;
+- códigos operacionais de PDV no padrão de identificadores como `CS60_MGBSBI_RV3063_A007`.
+
+Esses registros não entram no conjunto final exibido e contabilizado. Portanto, os totais da auditoria representam registros após as exclusões, inclusive a regra de loja identificada.
+
+---
+
+## 7. Classificação de itens e catálogo de acessórios TIM
+
+O Datasys pode trazer aparelhos, acessórios, chips, serviços, seguros/garantias, fibra e outros produtos. A classificação utiliza grupo de estoque, tipo de produto, descrição, operação e catálogo oficial.
+
+### 7.1 Aparelhos
+
+São reconhecidos principalmente por grupo de estoque contendo “aparelho”, tipo de produto `AP`, ou evidência de IMEI.
+
+### 7.2 Acessórios TIM
+
+O catálogo está em `audit-products.js` e foi extraído da aba **ACESSÓRIOS REV** da tabela de preços TIM/Telecel.
+
+- O catálogo contém **119 códigos oficiais**.
+- Correspondência por código de produto tem prioridade.
+- Na ausência de código correspondente, a descrição comercial é normalizada e comparada aos nomes oficiais.
+- A comparação por descrição exige um texto mínimo e correspondência integral ou prefixo suficientemente longo, para evitar classificar acessórios genéricos de terceiros como produtos TIM.
+
+### 7.3 Acessórios de terceiros
+
+Um item marcado como acessório que não corresponda ao catálogo TIM é classificado como terceiro e excluído. A simples presença de um texto genérico como “acessório” não torna o produto um acessório TIM.
+
+### 7.4 Serviços, chips e seguros
+
+Os tipos de produto e grupos de estoque são usados para distinguir chips, serviços e seguros/garantias de aparelhos e acessórios. Eles não devem ser comparados como se fossem IMEI.
+
+---
+
+## 8. Regras de cruzamento Datasys ↔ Thalles
+
+### 8.1 Identificador principal
+
+A chave transacional prioritária é:
+
+- **Número da Ordem Siebel** no Datasys;
+- **Protocolo** no Thalles.
+
+Os valores são normalizados para comparação. Quando existe uma correspondência única em cada fonte, as linhas são associadas diretamente.
+
+**GSM não é suficiente para confirmar uma venda.** O GSM identifica uma linha/cliente, mas pode aparecer em várias transações ou períodos.
+
+### 8.2 Grupos de um mesmo protocolo
+
+Se houver múltiplas linhas Datasys ou múltiplas linhas Thalles com o mesmo identificador transacional, o sistema trata o conjunto como um grupo de venda, em vez de criar uma venda independente para cada item.
+
+No grupo:
+
+- todas as linhas Datasys daquele identificador são reunidas;
+- as linhas Thalles com o mesmo protocolo são reunidas;
+- o sistema identifica a operação principal para fins de apresentação;
+- itens e modalidades são resumidos;
+- evidências de GSM e serial são avaliadas por tipo;
+- o resultado mantém a lista de linhas de origem.
+
+Uma migração, plano, aparelho ou acessório que compartilhe um protocolo não é descartado só porque outra linha do mesmo grupo foi excluída como troca de chip/titularidade.
+
+### 8.3 Vínculos alternativos
+
+Quando não existe uma correspondência transacional utilizável, o sistema tenta combinações alternativas. Cada chave precisa identificar exatamente uma linha em cada fonte. Se houver duplicidade ou conflito, não associa.
+
+**Prioridade 1 — GSM + CPF/CNPJ + plano de destino + data**
+
+- Todos os quatro campos precisam estar disponíveis.
+- A combinação deve ser única em cada fonte.
+- GSM, documento, plano e data que estejam presentes dos dois lados não podem divergir.
+- IDs transacionais diferentes podem ser aceitos nesta combinação composta, porque os outros quatro elementos corroboram o vínculo.
+
+**Prioridade 2 — CPF/CNPJ + plano de destino + data**
+
+- Usada quando pelo menos uma fonte não possui GSM.
+- A combinação precisa ser única em cada fonte.
+- Se os dois lados possuírem GSM, eles não podem divergir.
+- Se ambos possuírem identificador transacional e ele for igual, o sistema não utiliza esta etapa para substituir o vínculo principal.
+
+**Prioridade 3 — GSM + CPF/CNPJ**
+
+- Ambos os campos precisam existir.
+- A combinação deve ser única nos dois relatórios.
+- Plano e data, quando presentes dos dois lados, não podem conflitar.
+- IDs transacionais diferentes bloqueiam esta associação de último recurso.
+
+Em todas as etapas, uma linha Thalles já utilizada não pode ser associada novamente a outra venda. Nenhuma etapa alternativa aprova uma venda apenas pelo GSM.
+
+### 8.4 Registros sem par
+
+Se não houver par confirmado:
+
+- o registro Datasys permanece como exclusivo/pendente;
+- o registro Thalles que não foi usado permanece como exclusivo/pendente, respeitadas as exclusões;
+- GSM ausente ou inválido recebe diagnóstico específico;
+- não se força associação entre transações diferentes apenas por semelhança de telefone.
+
+### 8.5 Nome de loja inferido do código PDV
+
+O código de loja do Thalles só é convertido para um nome de loja quando há evidência de correspondência confiável:
+
+- associação transacional única ou fallback já confirmado;
+- loja Datasys com nome válido;
+- o mesmo código de PDV só pode apontar para um nome de loja.
+
+Se o mesmo código aparecer ligado a nomes de lojas diferentes, a inferência é recusada.
+
+---
+
+## 9. Deduplicação e preservação de evidências
+
+### 9.1 Thalles
+
+A chave principal de deduplicação é o ID do pacote, normalizado. Linhas sem ID do pacote não são agrupadas artificialmente: cada ocorrência permanece independente.
+
+Quando o mesmo ID aparece em mais de uma linha/aba:
+
+- o sistema escolhe uma linha canônica;
+- dá preferência à aba chamada “Original”;
+- em caso de empate, prefere a menor linha de origem;
+- as demais linhas são preservadas na lista de duplicidades.
+
+O sistema verifica conflito nos campos:
+
+- GSM;
+- protocolo/ordem transacional;
+- IMEI;
+- ICCID;
+- plano;
+- operação;
+- modalidade.
+
+Se algum campo tiver valores não vazios diferentes dentro do mesmo ID, a linha canônica recebe `duplicateConflict` e a lista de campos conflitantes. Essa situação bloqueia a aprovação automática e exige revisão manual.
+
+Cópias sem conflito continuam registradas no relatório de duplicidades, mas não são automaticamente tratadas como conflito de dados.
+
+### 9.2 Datasys
+
+O sistema também coleta chaves/pedidos repetidos no Datasys. A linha original é preservada para revisão; a simples repetição da chave não autoriza apagar evidência.
+
+### 9.3 Relatório de duplicidades
+
+As cópias preservadas são exportadas na aba **Duplicidades**, com fonte, aba, linha, chave, GSM, pedido/protocolo, operação, status e observação.
+
+---
+
+## 10. Validações de campos
+
+As comparações são feitas após normalização e somente quando o campo é aplicável.
+
+### 10.1 GSM
+
+- Para operação normal, compara os GSMs Datasys e Thalles.
+- A quantidade e os valores distintos precisam coincidir.
+- Se uma das fontes não tiver os dados necessários, o estado é “sem dados”, não “diverge”.
+- Para portabilidade, o sistema tenta comparar o GSM portado do Datasys, e não o número provisório da transação.
+- Quando a operação é portabilidade mas a fonte não possui coluna explícita de GSM portado, o GSM fica como “não aplicável” na comparação de divergência, para não tratar número provisório e número portado como se fossem a mesma chave.
+
+### 10.2 Portabilidade no CBCF
+
+O resultado conserva os campos `portability` e `portedGsm`.
+
+No agente CBCF:
+
+1. A primeira consulta utiliza o GSM informado na venda.
+2. Se não encontrar contrato e a venda estiver identificada como portabilidade, tenta o GSM portado explícito, desde que exista um único número portado distinto e todas as vendas daquele GSM pertençam ao contexto de portabilidade.
+3. Se ainda não houver contrato, pode pesquisar CPF/CNPJ não ambíguo e examinar GSMs relacionados.
+4. Uma inferência sem número de contrato só é permitida quando a relação é única: uma venda, um contrato CBCF e vínculo comercial confirmado. No caminho de portabilidade, o GSM portado explícito ou um único GSM relacionado pode sustentar essa associação.
+5. Mais de um GSM relacionado ou mais de um contrato não autoriza escolher arbitrariamente um resultado.
+
+A regra protege o caso em que o Datasys registra o número provisório e o contrato CBCF apresenta o número portado.
+
+### 10.3 Plano
+
+Para operações de ativação, migração, portabilidade, upgrade ou troca de plano, compara os planos de destino identificados nas fontes.
+
+- Todos os planos distintos aplicáveis precisam coincidir.
+- Ausência de plano em uma fonte resulta em “sem dados”.
+- Plano preenchido isoladamente não é prova suficiente de que duas linhas representam a mesma transação.
+
+### 10.4 Aparelho e IMEI
+
+Para itens classificados como aparelho, a comparação pretendida é:
+
+- serial do aparelho no Datasys;
+- IMEI no Thalles.
+
+O sistema não deve comparar ICCID como IMEI.
+
+### 10.5 Acessórios e serial de acessório
+
+A regra de negócio pretendida é comparar o serial do acessório no Datasys com o campo Serial Acessório do Thalles, separado da comparação de IMEI de aparelhos.
+
+**Limitação encontrada no código atual:** `classifyDatasysItem` retorna as categorias `acessorio_tim` e `acessorio_terceiro`, enquanto parte de `compareOperationFields` procura exatamente a categoria `acessorio`. Por isso, o caminho de comparação de serial de acessório pode não ser ativado para essas categorias. Esta regra precisa de correção e teste específico antes de ser considerada homologada. A identificação do acessório TIM pelo catálogo continua existindo separadamente.
+
+### 10.6 CPF/CNPJ
+
+Se Datasys e Thalles tiverem documentos válidos e nenhum documento comum entre as fontes, é criada divergência de CPF/CNPJ. Se uma fonte não fornecer documento, o sistema não inventa um valor para completar a comparação.
+
+---
+
+## 11. Validação operacional do Thalles
+
+O status é lido por linha associada.
+
+- Status contendo “Green” é tratado como Green/Liberado.
+- O grupo só é considerado integralmente Green quando existe pelo menos uma linha Thalles e todas as linhas associadas possuem status contendo “Green”.
+- Um status vazio, em análise ou diferente de Green não equivale a liberação.
+
+O sistema reconhece como possíveis falhas de validação valores que indiquem cancelamento, reprovação, negativa, recusa, invalidez, divergência, erro ou falha. Também reconhece códigos como `red`, `black`, `cpfnotfound`, `cpfnotmatch`, `notsameperson`, `notfacematch` e `notcpfface`.
+
+Uma falha reconhecida é registrada como divergência e impede a liberação automática.
+
+**Green no Thalles e fidelização no CBCF são verificações separadas.** Green não comprova fidelização; fidelização no CBCF não substitui o vínculo comercial.
+
+---
+
+## 12. Documentação exigida no Thalles
+
+O tipo documental é determinado pela operação, descrição e classificação do item:
+
+| Tipo detectado | Critério implementado |
+|---|---|
+| Fibra | Grupo/descrição/plano/operação contém Fibra ou Ultrafibra. |
+| Aparelho | Grupo de estoque indica aparelho, tipo de produto `AP`, ou existe IMEI reconhecido. |
+| Acessório TIM | Produto pertence ao catálogo oficial de acessórios TIM. |
+| Plano faturado | Operação reconhecida como venda/ativação/migração/alteração de plano faturado, fora de pré-pago puro, Fit e Express. |
+
+A regra compara o número completo do contrato encontrado nas linhas Datasys com os contratos das linhas Thalles.
+
+- Um único contrato Datasys localizado no Thalles: documentação encontrada.
+- Um único contrato Datasys ausente do Thalles: gera **Documentação não enviada**.
+- Nenhum contrato no Datasys: a regra registra que não há contrato de origem para comparar, mas não cria o erro de documento ausente apenas por isso.
+- Mais de um contrato Datasys: associação documental ambígua; não se escolhe um número por aproximação.
+
+Quando o erro é “Documentação não enviada”, a ação recomendada é solicitar à loja o envio da documentação do contrato no Thalles e reprocessar a venda após a inclusão.
+
+Planos Fit e Express e pré-pago puro não entram nessa exigência de documentação de plano faturado. Acessórios de terceiros não entram na exigência de acessório TIM.
+
+---
+
+## 13. Regras de consulta CBCF
+
+### 13.1 Critérios de elegibilidade
+
+Uma venda só pode ser enviada para consulta em lote quando satisfaz todos os critérios:
+
+- GSM normalizado com 10 a 13 dígitos;
+- não é troca de chip nem troca de titularidade;
+- vínculo Datasys/Thalles confirmado;
+- status Green confirmado no Thalles;
+- operação exige consulta CBCF;
+- contrato não é ambíguo;
+- data da venda não é ambígua e é reconhecida.
+
+Se a venda não tiver número de contrato, o GSM precisa corresponder a uma única venda elegível dentro do lote. Se houver mais de uma venda para o GSM e não houver contrato que diferencie as operações, a associação fica pendente.
+
+A aplicação envia os GSMs em blocos de cinco. O agente local aceita no máximo 200 GSMs por chamada e até 5.000 referências de venda no campo `sales`. GSMs repetidos são deduplicados mantendo a relação com os índices de origem.
+
+### 13.2 Login e segurança do navegador
+
+- O agente escuta apenas em `127.0.0.1:8765`.
+- O navegador usa um perfil persistente local do Windows.
+- O operador realiza manualmente o login no portal.
+- A presença do botão visível **LOGOUT** é usada como indicação técnica de sessão autenticada.
+- Se a sessão expirar, o agente abre/restaura a janela para o operador autenticar novamente.
+- A sessão CBCF, cookies e credenciais não são enviados à API central.
+- O sistema não contorna MFA nem automatiza credenciais.
+
+O perfil persistente do CBCF fica em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Ele não deve ser compartilhado, enviado ao GitHub ou copiado entre operadores.
+
+### 13.3 Pesquisa por GSM
+
+O agente normaliza o GSM e exige 10 a 13 dígitos. A pesquisa usa a opção de busca de contratos por número de telefone no CBCF.
+
+Se a tela não estiver na página inicial, o agente tenta retornar à tela de busca, preservando a mesma sessão autenticada. A coleta considera tabelas e linhas visíveis retornadas pelo portal.
+
+### 13.4 Pesquisa complementar por CPF/CNPJ
+
+A pesquisa por CPF/CNPJ ocorre quando a pesquisa por GSM não localiza contratos.
+
+- Só utiliza CPF/CNPJ com 11 ou 14 dígitos e não ambíguo.
+- A busca pode retornar vários cadastros e GSMs relacionados.
+- O CPF/CNPJ é mascarado nas mensagens/resultados do agente.
+- A pesquisa é mantida em cache temporário por 15 minutos.
+- GSMs relacionados são consultados individualmente.
+- Encontrar um cadastro ou um GSM relacionado não prova, por si só, que o contrato corresponde à venda auditada.
+
+A associação final continua condicionada ao contrato exato ou à inferência única permitida.
+
+### 13.5 Correspondência do contrato
+
+Quando o número do contrato é informado nos relatórios, o agente procura o número completo nas células da linha do contrato CBCF.
+
+A regra:
+
+- remove pontuação e compara o número completo;
+- aceita o número quando a célula inteira contém apenas aquele número;
+- aceita o número completo como token quando está precedido de rótulo de contrato, mesmo que a célula apresente outros campos;
+- permite separadores de apresentação como ponto, espaço, barra ou hífen;
+- não aceita correspondência parcial dentro de GSM, protocolo ou outro identificador.
+
+Se o contrato informado não for encontrado, não se abre um contrato diferente só por ter o mesmo GSM.
+
+### 13.6 Inferência conservadora sem contrato informado
+
+Quando o relatório não informa contrato, o agente só permite inferência se:
+
+- existe exatamente uma venda para o GSM;
+- o CBCF retorna exatamente um contrato;
+- o vínculo Datasys/Thalles está confirmado;
+- não há contrato, data ou CPF/CNPJ ambíguo;
+- a data da venda está disponível.
+
+Na portabilidade, a inferência pode usar o GSM portado explícito ou o único GSM relacionado comprovado. Mais de uma venda, mais de um contrato ou mais de um GSM relacionado não permite essa inferência.
+
+### 13.7 Abertura do contrato e abas de fidelização
+
+Depois de associar uma linha de contrato à venda, o agente abre o contrato e lê separadamente:
+
+- **Fidelizações Correntes**;
+- **Fidelizações Terminadas**.
+
+A tabela é reconhecida por cabeçalhos que contenham Categoria e Motivo. As linhas e seus valores são preservados.
+
+Quando a tabela não aparece, o agente procura no texto visível uma mensagem explícita de estado vazio (por exemplo, ausência de registros/fidelizações). Uma aba só é considerada vazia confirmada quando a mensagem se enquadra nos padrões reconhecidos. Ausência de tabela sem mensagem clara é falha de leitura, não prova de que não existem fidelizações.
+
+O agente pode abrir controles que estejam explicitamente rotulados como detalhes, visualização ou consulta da fidelização. Não seleciona controles identificados como editar, alterar, excluir, remover, cancelar ou inativar. Os campos de detalhe procurados incluem:
+
+- Categoria;
+- Tipo de Benefício;
+- Motivo;
+- Data de Criação;
+- Data de Expiração;
+- Desconto;
+- Status;
+- Valor da Multa;
+- Forma da Multa.
+
+A inspeção de ações, por si só, apenas identifica controles e linhas clicáveis; não confirma que o clique abre detalhes. Esse caminho depende do padrão visual real do CBCF e precisa de homologação com sessão autorizada.
+
+O limite de contratos visíveis processados por GSM é 500.
+
+### 13.8 Avaliação temporal
+
+A data da venda é comparada com as datas de criação/início e expiração/fim de cada fidelização nas duas abas.
+
+- Início e fim são inclusivos: `início <= data da venda <= fim`.
+- Se pelo menos uma fidelização tiver período que inclui a data da venda, o resultado é **fidelity_active_on_sale_date**.
+- Se houver linhas de fidelização, todas as datas forem reconhecidas e nenhuma vigência incluir a data, o resultado é **no_fidelity_on_sale_date**.
+- Se não houver nenhuma linha de fidelização nas duas abas, o resultado é **no_fidelity_rows**.
+- Se alguma linha tiver data inicial ou final ausente/não reconhecida, o resultado é **period_indeterminate**.
+- Se as abas não tiverem sido lidas integralmente, o resultado é **fidelity_read_incomplete**.
+
+Datas reconhecidas pelo auxiliar Python incluem ISO, `DDMMYYYY`, `YYYYMMDD`, `DD/MM/YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY` e ano de dois dígitos no formato `DD/MM/YY`.
+
+### 13.9 Status de consulta do agente
+
+| Status | Significado |
+|---|---|
+| `completed` | Os contratos associados foram abertos e as abas foram lidas ou tiveram estado vazio explícito confirmado. |
+| `partial` | A coleta de pelo menos uma aba ou contrato ficou incompleta, ou houve contratos omitidos pelo limite. |
+| `no_contract_found` | Nenhum contrato foi localizado na pesquisa feita. |
+| `error` | Falha técnica ou de acesso durante a consulta. |
+| `pending` | Estado inicial, ainda não concluído. |
+
+Uma coleta `partial` ou `error` não prova que a fidelidade inexiste. Ela deve continuar pendente e pode exigir nova tentativa.
+
+---
+
+## 14. Classificação final de cada venda
+
+A classificação visível é calculada nesta ordem lógica:
+
+### 14.1 Erro
+
+O resultado é classificado como **erro/reprovado** quando:
+
+- existe uma divergência ou falha de validação na lista `errors`;
+- há falha de documentação exigida, como contrato do aparelho/plano/fibra/acessório TIM não localizado no Thalles;
+- a venda exige CBCF e recebe um dos status que indicam falta de contrato/fidelização:
+  - `no_contract_found`;
+  - `contract_not_matched`;
+  - `no_fidelity_rows`;
+  - `no_fidelity_on_sale_date`;
+- a venda exige CBCF e a vigência não cobre a data da venda.
+
+A expressão exibida para os quatro primeiros casos é **Erro de fidelidade — Fidelidade não criada**. Isso significa que o sistema não encontrou evidência de fidelização válida para a operação e data consultadas; a regularização deve ser conferida no CBCF.
+
+### 14.2 Pendente
+
+O resultado permanece **pendente/revisão** quando, entre outras situações:
+
+- não há vínculo transacional confirmado;
+- GSM está ausente ou inválido;
+- o status Green não foi confirmado;
+- há chave de pacote duplicada com dados conflitantes;
+- contrato, CPF/CNPJ ou data estão ambíguos;
+- não há contrato único comprovado;
+- consulta CBCF falhou ou ficou parcial;
+- leitura de uma aba não foi concluída;
+- período de fidelização não pode ser calculado por falta de datas;
+- histórico complementar por CPF/CNPJ não foi concluído;
+- o CBCF ainda não foi consultado.
+
+Pendente não significa automaticamente reprovado.
+
+### 14.3 Liberado
+
+Para liberação automática, o sistema exige:
+
+- nenhum erro de validação;
+- ausência de conflito de duplicidade que bloqueie o resultado;
+- vínculo transacional confirmado;
+- status Green/Liberado confirmado no Thalles;
+- se `cbcfRequired` for verdadeiro, confirmação de fidelização ativa na data da venda;
+- ausência de pendência documental legada aplicável.
+
+Uma operação que não exige CBCF pode passar sem essa consulta, mas continua precisando de vínculo, Green e demais validações aplicáveis.
+
+**A aplicação não deve marcar como liberada uma venda só porque o CBCF encontrou um cliente ou um GSM.** A consulta temporal é uma evidência, não substitui o vínculo comercial.
+
+### 14.4 Regras específicas de fidelidade
+
+A função que reconhece “fidelidade não criada” considera exatamente os status:
+
+- `no_contract_found`;
+- `contract_not_matched`;
+- `no_fidelity_rows`;
+- `no_fidelity_on_sale_date`.
+
+Já estes status são inconclusivos/pendentes, não “fidelidade não criada”:
+
+- `fidelity_read_incomplete`;
+- `period_indeterminate`;
+- `sale_date_missing`;
+- `sale_date_ambiguous`;
+- `ambiguous_contract_match`;
+- `sale_document_ambiguous`;
+- `sale_transaction_unmatched`;
+- `cbcf_lookup_error`.
+
+A classificação de erro por fidelidade também é condicionada a `cbcfRequired === true`. Assim, venda isolada de aparelho que não exige fidelização de plano não deve ser reprovada por ausência de fidelização do plano.
+
+### 14.5 Operações que exigem CBCF
+
+A regra atual de `requiresCbcfForSale` é:
+
+1. pré-pago puro: não exige CBCF;
+2. acessório TIM do catálogo: mantém a exigência própria de CBCF;
+3. operação que não é reconhecida como venda/ativação/alteração de plano: não exige CBCF;
+4. ativação, migração, troca de plano, upgrade ou portabilidade reconhecida: exige CBCF, exceto Fit/Express.
+
+Uma venda de aparelho isolado, sem operação de plano reconhecida, não exige consulta de fidelização de plano. Uma ativação/venda de plano faturado junto com aparelho continua exigindo CBCF.
+
+A operação `fid_base`, quando representa apenas a venda de aparelho e não contém operação de plano reconhecida, não deve gerar erro de fidelidade por si só.
+
+---
+
+## 15. Diagnósticos e ações recomendadas
+
+O sistema gera motivo/evidência e ação recomendada por registro. Os diagnósticos cobrem:
+
+- divergência de GSM, plano, serial/IMEI ou CPF/CNPJ;
+- documentação não enviada;
+- status Thalles diferente de Green;
+- registro Datasys sem correspondência no Thalles;
+- registro Thalles sem par no Datasys;
+- GSM ausente/inválido;
+- contrato não localizado ou ambíguo;
+- CPF/CNPJ ambíguo;
+- data ausente/ambígua;
+- falha técnica ou leitura CBCF incompleta;
+- vigência inconclusiva;
+- fidelidade não criada/não vigente na data.
+
+Quando possível, o diagnóstico inclui as linhas de origem do Datasys e do Thalles. A ação recomendada indica qual fonte ou evidência precisa ser conferida.
+
+Exemplos de interpretação:
+
+| Situação | Tratamento |
+|---|---|
+| Datasys e Thalles sem protocolo comum, sem fallback único | Pendente de vínculo; não aprovar pelo GSM sozinho. |
+| Mais de um pacote com mesma chave, campos divergentes | Revisão manual de duplicidade. |
+| Status Thalles diferente de Green | Pendente de liberação no Thalles. |
+| Contrato exato não localizado no CBCF | Erro de fidelidade se a venda exigir CBCF; conferir o número e a criação. |
+| Abas CBCF não lidas | Pendente; não afirmar ausência de fidelização. |
+| Nenhuma vigência cobre a data da venda | Erro de fidelidade se CBCF for exigido. |
+| GSM provisório de portabilidade diferente do GSM do contrato | Não tratar como divergência quando a regra de portabilidade comprovar o número portado. |
+
+---
+
+## 16. Painel, filtros e progresso
+
+A tela oferece categorias:
+
+- Todas;
+- Pendentes;
+- Aprovadas;
+- Reprovadas.
+
+Filtros disponíveis:
+
+- loja;
+- vendedor;
+- resultado;
+- GSM/telefone;
+- protocolo;
+- operação;
+- origem (Datasys ou Thalles).
+
+A busca de texto considera identificador do resultado, cliente, GSM, loja, vendedor, plano, protocolo, operação e origem.
+
+O painel calcula total, liberadas, erros e pendentes com base nos registros que passaram pelas exclusões e pelo filtro de loja identificada.
+
+**Atenção à interpretação do progresso:** o indicador de 100% representa que a etapa de leitura/conciliação do conjunto foi concluída. Não significa que todas as vendas receberam uma confirmação CBCF. O próprio painel mantém contagem separada de consultas e pendências.
+
+A retomada automática se destina a vendas elegíveis para CBCF que ainda não chegaram a um estado terminal de consulta. Registros que precisam de correção documental ou vínculo manual não são transformados em consulta CBCF apenas por apertar “Retomar”.
+
+---
+
+## 17. Exportação Excel
+
+### 17.1 Relatório de auditoria completa, erros ou liberadas
+
+A aplicação pode exportar:
+
+- auditoria completa;
+- somente erros;
+- somente liberadas.
+
+A planilha apresenta, entre outros:
+
+- Linha (GSM);
+- CPF/CNPJ;
+- contrato;
+- cliente, loja, vendedor e plano;
+- IMEI, ICCID e identificador não reconhecido;
+- origem e método do vínculo;
+- linhas de origem Datasys/Thalles;
+- resumo do cruzamento;
+- motivo/evidência;
+- ação recomendada;
+- validações de GSM, plano e serial;
+- data da venda;
+- status e vigência CBCF;
+- contratos encontrados/consultados;
+- quantidade de fidelizações lidas e falhas de leitura;
+- status final.
+
+### 17.2 Relatório detalhado Datasys + Thalles
+
+O relatório possui oito abas:
+
+1. **Resumo**;
+2. **Vendas conferidas**;
+3. **Divergências**;
+4. **Pendências**;
+5. **Registros exclusivos Datasys**;
+6. **Registros exclusivos Thales**;
+7. **Duplicidades**;
+8. **Instruções**.
+
+Cada registro inclui status, motivo/evidência, ação recomendada, GSM, CPF/CNPJ, contrato, dados do pedido/protocolo e evidências de cada fonte.
+
+A aba **Vendas conferidas** é a lista de vínculos transacionais confirmados sem erro de cruzamento; ela não deve ser confundida com a lista de resultados finais necessariamente liberados após CBCF. O status CBCF e a situação final são informados separadamente.
+
+### 17.3 Filtros e personalização
+
+As abas de dados recebem AutoFilter. O cliente e o resultado são destacados por cor:
+
+- verde: liberado;
+- vermelho: erro/reprovado;
+- laranja: pendente.
+
+As colunas **Ação na planilha** e **Observação do usuário** permitem personalizar a cópia exportada:
+
+- **Manter:** manter o registro;
+- **Ocultar:** filtrar a linha para fora da visualização sem apagá-la;
+- **Excluir:** filtrar, selecionar e excluir a linha no Excel;
+- **Observação do usuário:** registrar o motivo da alteração.
+
+Essas ações afetam somente o arquivo Excel exportado. Não alteram os arquivos originais Datasys/Thalles nem o histórico de auditoria salvo no sistema.
+
+---
+
+## 18. Histórico local, retomada e sincronização central
+
+### 18.1 Histórico local
+
+O armazenamento local usa IndexedDB, banco `telecel-auditoria-local`, com:
+
+- `audits`: auditorias e resultados completos;
+- `auditMeta`: metadados para listar o histórico sem carregar todos os resultados.
+
+A migração de metadados é executada fora do caminho crítico de abertura da interface. A lista apresenta até as 100 auditorias mais recentes. A restauração recupera resultados, resumo, estado e evidências CBCF salvas.
+
+### 18.2 Sincronização central opcional
+
+A sincronização é ativada somente quando:
+
+- uma URL de servidor central está configurada;
+- o usuário está autenticado;
+- uma loja acessível está selecionada.
+
+Nessa situação, a aplicação envia resultados, resumo, duração e arquivos de origem Datasys/Thalles ao servidor configurado. A interface informa essa transmissão.
+
+Sem login central e loja selecionada, os dados permanecem no navegador/dispositivo local.
+
+### 18.3 Contas e permissões
+
+O servidor central oferece os papéis:
+
+- **admin:** pode acessar todas as lojas ativas e administrar lojas/usuários;
+- **auditor:** só pode acessar as lojas atribuídas.
+
+Não há cadastro público. O primeiro administrador é provisionado por variáveis de ambiente. Senhas são armazenadas com hash scrypt e o token de acesso expira em oito horas.
+
+### 18.4 Arquivos e eventos
+
+O servidor central:
+
+- persiste auditorias, resultados, resumo, duração, usuário e loja;
+- registra eventos de criação, atualização/checkpoint, upload e download;
+- guarda nome original, tipo, tamanho e SHA-256 dos arquivos;
+- aceita `.xls`, `.xlsx` e `.csv`;
+- limita uploads a 100 MB;
+- evita armazenar novamente o mesmo conteúdo quando o SHA-256 já está anexado à auditoria;
+- verifica se o arquivo solicitado está dentro da raiz de armazenamento permitida.
+
+O controle de revisão evita aplicar checkpoints fora de sequência e trata revisões repetidas de forma idempotente.
+
+### 18.5 Separação entre servidor e CBCF
+
+O servidor central não recebe nem compartilha:
+
+- cookies CBCF;
+- credenciais TIM;
+- token RSA;
+- perfil persistente do navegador;
+- diretório `.both-profile` / `cbcf-profile`.
+
+O agente CBCF continua sendo local ao computador do operador e escuta apenas em loopback.
+
+---
+
+## 19. Aplicativo Windows e inicialização
+
+O launcher Windows:
+
+1. verifica se as portas locais 8000 e 8765 estão livres;
+2. prepara a pasta de dados local em `%LOCALAPPDATA%\Telecel\Both`;
+3. inicia o agente CBCF em `127.0.0.1:8765`;
+4. inicia o servidor da interface em `127.0.0.1:8000`;
+5. confirma a disponibilidade dos dois serviços;
+6. abre a janela nativa WebView2 apontando para a interface local;
+7. usa renderização por software no modo padrão, salvo quando iniciado com a opção de aceleração;
+8. grava o log do launcher em `%LOCALAPPDATA%\Telecel\Both\launcher.log`.
+
+A integração desktop permite salvar os relatórios Excel pelo diálogo nativo do Windows. O conteúdo é validado e limitado antes de ser gravado como `.xlsx`.
+
+O build Windows instala dependências Python, Chromium do Playwright, arquivos da interface, agente e WebView2 bootstrapper. O Inno Setup cria o instalador. A geração do ícone personalizado depende de npm/node disponíveis na máquina de build; sem eles, o build pode seguir sem esse ícone.
+
+---
+
+## 20. Testes e o que eles comprovam
+
+O workflow de validação do GitHub executa:
+
+- compilação/sintaxe Python de agente, auxiliares e launcher;
+- testes unitários Python;
+- verificação de sintaxe JavaScript;
+- testes de regras de conciliação;
+- testes de filtros e estilos da exportação Excel.
+
+Existem também testes específicos no repositório para:
+
+- deduplicação e preservação de linhas Thalles;
+- exportação e leitura de workbook XLSX;
+- smoke test da interface com arquivos sintéticos e CBCF mockado.
+
+Os testes sintéticos verificam fluxo de interface, exclusões, persistência e estrutura do relatório. **CBCF mockado não comprova que a coleta funciona com o portal real.** O teste real depende de conta TIM autorizada, sessão válida, acesso ao portal e homologação por operador.
+
+A aprovação do workflow de código não substitui:
+
+- homologação de consultas CBCF reais;
+- instalação em Windows limpo;
+- validação operacional de cada modalidade de venda;
+- confirmação de backup/restauração do servidor central.
+
+---
+
+## 21. Pontos de atenção e limites conhecidos
+
+Esta seção registra situações que não devem ser escondidas pela documentação.
+
+1. **Serial de acessórios:** o classificador Datasys produz `acessorio_tim` e `acessorio_terceiro`, enquanto a comparação de serial em `script.js` procura a categoria literal `acessorio`. A comparação automática de serial de acessório pode não ser executada como esperado. Corrigir o mapeamento e adicionar teste de ponta a ponta antes de considerar esse cruzamento homologado.
+2. **Nomes de cabeçalho:** se um relatório mudar os cabeçalhos sem corresponder aos aliases reconhecidos, alguns campos ficam vazios. A aplicação evita aproximações perigosas para cliente, plano e vendedor; pode ser necessário ajustar o mapeamento no código.
+3. **Vínculo sem identificador:** registros sem protocolo comum e sem combinação alternativa única permanecem pendentes. Não se deve forçar vínculo apenas por GSM ou CPF/CNPJ.
+4. **Portabilidade sem GSM portado explícito:** o comparador deixa a validação de GSM como não aplicável para evitar falso erro entre número provisório e portado. A associação CBCF só pode avançar com evidência única e segura.
+5. **Contrato em formato diferente:** a comparação exige o número completo. Se o CBCF apresentar um formato que não esteja coberto pelo rótulo/token reconhecido, o contrato pode não ser associado e a coleta ficará parcial ou pendente.
+6. **CBCF não homologado em tempo real:** a interpretação de abas, mensagem de estado vazio e controles de detalhes depende do HTML visível no portal. Mudanças de layout podem exigir atualização do agente.
+7. **Histórico de fidelização:** contrato desativado e fidelização terminada são conceitos distintos. A avaliação depende das linhas de fidelização e de seus períodos, não apenas do status geral do contrato.
+8. **Loja não identificada:** linhas sem nome de loja válido são excluídas do conjunto final, mesmo que outros campos pareçam corretos. A origem precisa ser corrigida ou a regra de identificação da loja precisa ser ampliada de forma segura.
+9. **Progresso:** “100% analisado” não quer dizer “100% com CBCF confirmado”. O painel mantém contagem separada das pendências e da consulta.
+10. **Dados pessoais:** os relatórios contêm dados de clientes. O acesso central, os arquivos, backups e perfil local do navegador precisam de controles de acesso, criptografia e retenção adequados no ambiente implantado.
+
+---
+
+## 22. Arquivos que devem ser consultados ao mudar uma regra
+
+| Tipo de mudança | Arquivos principais | Teste correspondente |
+|---|---|---|
+| Cabeçalho/coluna/importação | `script.js` | `tests/ui_import_smoke.py` (quando executado) |
+| Vínculo Datasys/Thalles | `audit-match.js`, `script.js` | `tests/test_audit_match.js` |
+| Pré-pago, Fit, Express, aparelho e plano | `audit-match.js`, `script.js` | `tests/test_audit_match.js` |
+| Catálogo de acessórios TIM | `audit-products.js` | `tests/test_audit_match.js` |
+| Deduplicação Thalles | `audit-thales.js` | `tests/test_audit_thales.js` |
+| CBCF, contrato ou fidelidade | `both-local/agent.py`, `both-local/audit_helpers.py`, `script.js` | `tests/test_audit_helpers.py` e homologação CBCF real |
+| Estados e classificações | `audit-match.js`, `script.js` | `tests/test_audit_match.js` |
+| Planilhas Excel | `script.js` | `tests/test_excel_export.js` |
+| Histórico local | `audit-store.js`, `script.js` | smoke test de restauração |
+| Contas, lojas, histórico central | `server/app.py` e migrações | `tests/test_central_api.py` |
+| Inicialização Windows | `desktop/launcher.py`, `desktop/build-windows.ps1` | build e teste em Windows |
+
+### Regra de manutenção
+
+Toda mudança em regra de negócio deve atualizar este documento e adicionar/ajustar um teste que reproduza o caso. Não duplicar a mesma regra em vários módulos sem necessidade: manter a regra no módulo responsável e fazer os demais componentes chamarem essa implementação. Antes de publicar, executar a validação Python, JavaScript e Excel; para alterações CBCF, concluir também a homologação real autorizada.
+
+---
+
+## 23. Resumo das regras fundamentais
+
+1. Siebel/Protocolo é a chave transacional prioritária; GSM sozinho nunca aprova vínculo.
+2. Fallback só é aceito com combinações únicas e sem conflitos conhecidos.
+3. Troca de chip, troca de titularidade, eSIM, pré-pago puro e acessórios de terceiros ficam fora do escopo conforme os filtros implementados.
+4. Uma linha fora do escopo não elimina outra venda legítima que compartilhe o protocolo.
+5. Duplicidades e ambiguidades são preservadas para revisão; não são resolvidas por escolha arbitrária.
+6. Green no Thalles e fidelização no CBCF são evidências separadas.
+7. CBCF só recebe vendas elegíveis e vinculadas; contrato precisa ser exato ou inferido por regra única conservadora.
+8. A fidelização é avaliada pela vigência na data da venda, usando as abas correntes e terminadas.
+9. Falha de leitura ou período inconclusivo é pendência; contrato/fidelização ausente em venda elegível é erro de fidelidade.
+10. Aparelho vendido sozinho não exige fidelização de plano; operação de plano junto com aparelho continua exigindo a validação aplicável.
+11. Relatórios permitem filtros e anotações em cópia Excel, sem alterar fontes nem histórico.
+12. A sincronização central é opcional e separada da sessão CBCF local.
