@@ -17,7 +17,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, contract_number_matches, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, contract_number_matches, phone_contract_row, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -1021,6 +1021,14 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     association_methods_by_row[1] = (
                         "unique_gsm_single_sale" if same_gsm else "unique_portability_gsm_single_sale"
                     )
+            # Vários contratos no cadastro e nenhum número de contrato no relatório: usa a única
+            # linha da lista cujo telefone é o GSM da venda (ver phone_contract_row).
+            if contract_count > 1 and len(expected_for_gsm) == 1 and not matched_sales_by_row and lookup_gsm == gsm:
+                sale = expected_for_gsm[0]
+                phone_row = phone_contract_row(visible_contract_rows, gsm)
+                if phone_row is not None and can_infer_unique_gsm_contract(1, 1, sale):
+                    matched_sales_by_row[phone_row] = [sale["saleId"]]
+                    association_methods_by_row[phone_row] = "unique_phone_row"
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1

@@ -41,6 +41,7 @@ Legenda de situação: **Automatizado OK** (coberto por teste na CI e passando) 
 | H13 | Backup e restauração | `python server/backup_postgres.py`, restaurar em banco isolado e conferir auditorias e arquivos (volume `both-files` tem backup próprio) | TI | Pendente — manual |
 | H14 | Uso sem servidor central | Auditoria completa sem login; fechar e reabrir; restaurar do histórico local | Auditoria Telecel | Pendente — manual (coberto em parte por T10) |
 | H15 | Interface servida de outra origem (ex.: GitHub Pages) | Só se for usado: definir `BOTH_EXTRA_ORIGINS` no agente e `BOTH_CORS_ORIGINS` na API; por padrão essas origens são recusadas | TI | Pendente — manual |
+| H16 | Cadastro com vários contratos e venda sem número de contrato | Pesquisar no CBCF um GSM cujo cadastro tenha mais de um contrato (ex.: móvel + Fibra + outra linha); conferir que o Both escolhe o contrato da linha cujo telefone é o GSM da venda e que a tela mostra "Associação pelo telefone". A estrutura da lista (Telefone · Código do Contrato · Status) foi vista nos logs de 9/12, ainda sem teste ponta a ponta | Pendente |
 
 ## 3. Regras que dependem da gerência ou da TIM
 

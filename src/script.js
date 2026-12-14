@@ -604,8 +604,11 @@
         return '<div class="fidelity-group"><b>'+label+'</b>'+body+'</div>';
       }).join("");
       const inferred = contract.associationMethod === "unique_gsm_single_sale";
+      const byPhone = contract.associationMethod === "unique_phone_row";
       const linkMessage = linked && inferred
         ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
+        : linked && byPhone
+        ? "Associação pelo telefone: o cadastro tem vários contratos e somente esta linha da lista do CBCF tem o telefone igual ao GSM da venda. O número do contrato não constava nos relatórios."
         : linked ? "Número do contrato correspondente à venda identificado com correspondência exata."
           : "Contrato encontrado na busca por GSM; vínculo com esta venda não confirmado.";
       return '<details class="contract-detail"><summary>'+escapeHtml(contract.heading||contract.contractType||"Contrato sem tipo identificado")+' · '+escapeHtml(contract.status||"coleta parcial")+'</summary><p class="contract-link-note '+(linked?"linked":"")+'">'+escapeHtml(linkMessage)+'</p>'+tabs+'</details>';

@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, contract_number_matches, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, contract_number_matches, evaluate_sale_checks, fidelity_period, phone_contract_row,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -169,6 +169,31 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(self.check(_sale(contract=""), result), "sale_contract_missing")
         result["contracts"][0]["associationMethod"] = "unique_gsm_single_sale"
         self.assertEqual(self.check(_sale(contract=""), result), "fidelity_active_on_sale_date")
+
+    def test_phone_row_selects_the_sale_line_among_several_contracts(self):
+        # Formato real da lista do CBCF: Telefone | Código do Contrato | Status (números fictícios).
+        rows = [
+            ["(61) 98123-6836", "538850001", "Ativo"],
+            ["(61) 99681-0102", "538850002", "Ativo"],
+            ["(00) 00000-0000", "Fiber", "Ativo"],
+            ["(61) 98236-1111", "538850003", "Cancelado"],
+        ]
+        self.assertEqual(phone_contract_row(rows, "61996810102"), 2)
+        self.assertEqual(phone_contract_row(rows, "5561996810102"), 2, "DDI 55 é ignorado")
+        self.assertIsNone(phone_contract_row(rows, "61999990000"), "telefone ausente: sem vínculo")
+        self.assertIsNone(phone_contract_row(rows + [["(61) 99681-0102", "538850009", "Cancelado"]], "61996810102"),
+                          "dois contratos para o mesmo telefone: ambíguo")
+        # O número do contrato nunca é lido como telefone, mesmo que tenha os mesmos dígitos.
+        self.assertIsNone(phone_contract_row([["(61) 98888-0000", "61996810102", "Ativo"]], "61996810102"))
+        self.assertIsNone(phone_contract_row(rows, ""))
+
+    def test_phone_row_association_is_accepted_without_contract_number(self):
+        rows = [{"Criação": "01/01/2026", "Expiração": "01/01/2028"}]
+        result = {"status": "completed", "contracts": [_contract(rows)]}
+        result["contracts"][0]["associationMethod"] = "unique_phone_row"
+        self.assertEqual(self.check(_sale(contract=""), result), "fidelity_active_on_sale_date")
+        result["contracts"][0]["associationMethod"] = "algum_outro"
+        self.assertEqual(self.check(_sale(contract=""), result), "sale_contract_missing")
 
 
 if __name__ == "__main__":
