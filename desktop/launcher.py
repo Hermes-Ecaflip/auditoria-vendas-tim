@@ -1,0 +1,257 @@
+# APLICATIVO WINDOWS: inicialização da janela desktop e integração com arquivos locais.
+from __future__ import annotations
+
+import base64
+import binascii
+import logging
+import os
+import re
+import socket
+import sys
+import threading
+import time
+from urllib.request import urlopen
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import uvicorn
+import webview
+
+
+# Exibe uma mensagem nativa quando a inicialização do aplicativo falha.
+def show_error(message: str) -> None:
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, message, "Auditoria Telecel", 0x10)
+    except Exception:
+        pass
+
+
+# Resolve recursos tanto no projeto aberto quanto no executável empacotado.
+def resource_path(relative: str) -> Path:
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+    return root / relative
+
+
+# Ponte entre a interface web e as operações locais permitidas no Windows.
+class DesktopApi:
+    """Expose the native Windows Save As dialog to the packaged WebView2 UI."""
+
+    def __init__(self) -> None:
+        self.window = None
+
+    # Recebe um arquivo gerado pela interface e grava-o no computador.
+    def save_file(self, filename: str, base64_content: str) -> dict[str, object]:
+        if not isinstance(base64_content, str) or len(base64_content) > 140_000_000:
+            raise ValueError("Conteúdo do relatório inválido ou muito grande.")
+        safe_name = Path(str(filename or "relatorio.xlsx")).name
+        safe_name = re.sub(r"[^A-Za-z0-9_.() -]", "_", safe_name).strip(" .") or "relatorio.xlsx"
+        if not safe_name.lower().endswith(".xlsx"):
+            safe_name += ".xlsx"
+        try:
+            content = base64.b64decode(base64_content, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("Não foi possível decodificar o relatório Excel.") from exc
+        if not content or len(content) > 100 * 1024 * 1024:
+            raise ValueError("O relatório está vazio ou excede o limite de 100 MB.")
+
+        window = self.window or webview.active_window()
+        if window is None:
+            return {"saved": False, "cancelled": True}
+        file_dialog_enum = getattr(webview, "FileDialog", None)
+        save_dialog_type = file_dialog_enum.SAVE if file_dialog_enum else webview.SAVE_DIALOG
+        selected = window.create_file_dialog(
+            save_dialog_type,
+            save_filename=safe_name,
+            file_types=("Planilhas Excel (*.xlsx)",),
+        )
+        if isinstance(selected, (tuple, list)):
+            selected = selected[0] if selected else None
+        if not selected:
+            return {"saved": False, "cancelled": True}
+        target = Path(str(selected)).expanduser()
+        if target.suffix.lower() != ".xlsx":
+            target = target.with_suffix(".xlsx")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        return {"saved": True, "name": target.name, "path": str(target)}
+
+
+# Inicia o servidor local, abre a janela desktop e coordena o encerramento.
+def main() -> int:
+    for port in (8000, 8765):
+        try:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", port))
+        except OSError:
+            show_error(
+                f"A porta local {port} já está sendo usada. Feche outra instância da Auditoria Telecel e tente novamente."
+            )
+            return 1
+
+    bundle = resource_path(".")
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    data_dir = local_app_data / "Telecel" / "Both"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    log_path = data_dir / "launcher.log"
+    logger = logging.getLogger("telecel-both")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(handler)
+    logger.info("Iniciando aplicativo Telecel Both.")
+    if "--hardware-renderer" not in sys.argv:
+        existing_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
+        if "--disable-gpu" not in existing_args:
+            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (existing_args + " --disable-gpu").strip()
+        logger.warning("Modo padrão estável: renderização por software no WebView2.")
+    else:
+        logger.info("Modo de aceleração gráfica habilitado para o WebView2.")
+
+    profile_dir = data_dir / "cbcf-profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    webview_profile_dir = data_dir / "webview-profile"
+    webview_profile_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["BOTH_PROFILE_DIR"] = str(profile_dir)
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(bundle / "playwright-browsers")
+
+    agent_dir = bundle / "both-local"
+    sys.path.insert(0, str(agent_dir))
+    from agent import app as agent_app
+
+    api_config = uvicorn.Config(agent_app, host="127.0.0.1", port=8765, log_level="warning", access_log=False)
+    api_server = uvicorn.Server(api_config)
+    api_thread = threading.Thread(target=api_server.run, name="both-local-agent", daemon=True)
+    api_thread.start()
+    logger.info("Agente CBCF iniciado em thread separada.")
+
+    web_root = bundle
+
+    # Personaliza o servidor HTTP local para reduzir mensagens técnicas no terminal.
+    class QuietHandler(SimpleHTTPRequestHandler):
+        def end_headers(self):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            super().end_headers()
+
+        def log_message(self, _format, *_args):
+            pass
+
+    static_server = ThreadingHTTPServer(
+        ("127.0.0.1", 8000), partial(QuietHandler, directory=str(web_root))
+    )
+    static_thread = threading.Thread(target=static_server.serve_forever, name="both-ui", daemon=True)
+    static_thread.start()
+    logger.info("Servidor da interface iniciado.")
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if api_server.started:
+            break
+        time.sleep(0.1)
+    if not api_server.started:
+        logger.error("O agente CBCF não iniciou dentro de 30 segundos.")
+        api_server.should_exit = True
+        static_server.shutdown()
+        return 1
+
+    readiness = {
+        "http://127.0.0.1:8000/index.html": "interface",
+        "http://127.0.0.1:8765/health": "agente CBCF"
+    }
+    for url, label in readiness.items():
+        deadline = time.monotonic() + 20
+        ready = False
+        while time.monotonic() < deadline:
+            try:
+                with urlopen(url, timeout=1) as response:
+                    if response.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                time.sleep(0.2)
+        if not ready:
+            logger.error("O serviço local %s não respondeu: %s", label, url)
+            api_server.should_exit = True
+            static_server.shutdown()
+            show_error("O componente local da interface não respondeu. Consulte o log em:\\n" + str(log_path))
+            return 1
+    logger.info("Interface e agente CBCF confirmados; preparando WebView2.")
+
+    try:
+        desktop_api = DesktopApi()
+        app_window = webview.create_window(
+            "Auditoria de Vendas TIM · Telecel",
+            "http://127.0.0.1:8000/index.html",
+            width=1360,
+            height=860,
+            min_size=(960, 640),
+            resizable=True,
+            hidden=True,
+            text_select=True,
+            background_color="#F7F8FA",
+            js_api=desktop_api,
+        )
+        desktop_api.window = app_window
+        shown_once = threading.Event()
+        fallback_timer = None
+
+        # Traz a janela do aplicativo para a frente quando necessário.
+        def reveal_window(window, reason: str) -> None:
+            if shown_once.is_set():
+                return
+            shown_once.set()
+            logger.info("Exibindo janela após: %s.", reason)
+            try:
+                window.show()
+            except Exception:
+                logger.exception("Falha ao exibir a janela do aplicativo.")
+
+        # Aplica ajustes da janela depois que a página termina de carregar.
+        def on_page_loaded(window) -> None:
+            if fallback_timer:
+                fallback_timer.cancel()
+            logger.info("DOM inicial carregado no WebView2.")
+            reveal_window(window, "DOM carregado")
+
+        # Trata a primeira exibição da janela do aplicativo.
+        def on_window_shown() -> None:
+            logger.info("Janela Telecel Both exibida.")
+
+        # Trata o estado maximizado da janela.
+        def on_window_maximized() -> None:
+            logger.info("Janela Telecel Both maximizada.")
+
+        app_window.events.loaded += on_page_loaded
+        app_window.events.shown += on_window_shown
+        app_window.events.maximized += on_window_maximized
+        fallback_timer = threading.Timer(12, lambda: reveal_window(app_window, "limite de segurança de 12 segundos"))
+        fallback_timer.daemon = True
+        fallback_timer.start()
+
+        logger.info("Janela oculta criada; aguardando DOM antes de mostrá-la.")
+        webview.start(
+            gui="edgechromium",
+            debug=False,
+            private_mode=False,
+            storage_path=str(webview_profile_dir),
+        )
+        if fallback_timer:
+            fallback_timer.cancel()
+        logger.info("Loop nativo do WebView2 encerrado normalmente.")
+    except Exception as exc:
+        logger.exception("Falha na janela/renderer do WebView2.")
+        show_error("Não foi possível abrir a janela do Both. Verifique se o WebView2 está instalado.\n\n" + str(exc) + "\n\nLog: " + str(log_path))
+        return 1
+    finally:
+        logger.info("Encerrando servidores locais.")
+        api_server.should_exit = True
+        static_server.shutdown()
+        static_server.server_close()
+        api_thread.join(timeout=10)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

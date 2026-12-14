@@ -1,0 +1,12 @@
+{
+  "git.autofetch": true,
+  "git.autofetchPeriod": 1,
+  "git.confirmSync": false,
+  "files.autoSave": "off",
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/both-local/.both-profile/**": true,
+    "**/both-local/.venv/**": true
+  }
+}
