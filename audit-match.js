@@ -405,7 +405,7 @@
 
   // Esta consulta automatizada valida fidelidade de plano, não fidelidade de aparelho isolado.
   function requiresCbcfForSale(row) {
-    if (isPrepaidPlanSale(row)) return false;
+    if (isPrepaidPlanSale(row) || isPlanOnlyOperation(row)) return false;
     // Acessório TIM mantém sua validação própria; aparelho não herda fidelidade do plano.
     if (isTimAccessorySale(row)) return true;
     if (isDeviceOrAccessorySale(row)) return false;
@@ -415,6 +415,7 @@
 
   // Determina qual comprovante do Thalles é exigido para a venda.
   function requiredThallesDocumentType(row) {
+    if (isPlanOnlyOperation(row)) return "";
     const raw = row?.raw || {};
     const stock = normalizeHeader(raw["Grupo Estoque"] || raw["Grupo de Estoque"] || raw["Grupo"] || "");
     const productType = normalizeHeader(raw["Tipo Produto"] || raw["Tipo de Produto"] || "");
