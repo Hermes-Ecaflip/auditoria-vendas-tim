@@ -2,6 +2,8 @@
 
 ## Não lançado
 
+- Automação: merge automático de PRs `claude/**` validados (com freios), apagamento de branches mescladas e Release publicada sem tag manual.
+
 - Organização do repositório: código da interface em `src/`, imagens em `assets/`, bibliotecas de terceiros e licenças em `vendor/`; documentos em `docs/`. `index.html` e `apresentacao.html` continuam na raiz (GitHub Pages). Sem mudança de regras. O servidor local e o instalador passaram a usar caminhos de pasta; novos testes garantem que a lista do instalador, a lista do servidor e as páginas coincidem.
 
 ## 1.1.2 — 14/12/2026

@@ -1,0 +1,71 @@
+name: Merge automático de PRs validados
+
+# Quando a validação de um pull request termina com sucesso, o PR é mesclado sozinho e a branch é apagada.
+# Freios (nesses casos o merge fica manual e o PR recebe um comentário):
+#   - só branches `claude/**` do próprio repositório (nunca forks);
+#   - PR em rascunho ou com o rótulo `no-automerge` não é mesclado;
+#   - PR que altera `.github/workflows/**` ou `desktop/**` (automação e instalador) não é mesclado;
+#   - o commit validado precisa ser o último da branch.
+# Depois do merge, o instalador é disparado na `main`: se a VERSION for nova, a Release é publicada sozinha.
+on:
+  workflow_run:
+    workflows: ["Validate audit project"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: automerge
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'claude/')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Localizar o PR aberto da branch
+        id: pr
+        run: |
+          number=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$BRANCH" --jq '.[0].number // empty')
+          if [ -z "$number" ]; then echo "Nenhum PR aberto para $BRANCH."; echo "number=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Conferir os freios e mesclar
+        if: steps.pr.outputs.number != ''
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          info=$(gh api "repos/$REPO/pulls/$NUMBER")
+          [ "$(jq -r .draft <<<"$info")" = "true" ] && { echo "PR em rascunho: não mescla."; exit 0; }
+          [ "$(jq -r '[.labels[].name]|index("no-automerge")!=null' <<<"$info")" = "true" ] && { echo "Rótulo no-automerge: não mescla."; exit 0; }
+          head=$(jq -r .head.sha <<<"$info")
+          if [ "$head" != "$SHA" ]; then echo "O commit validado ($SHA) não é o último da branch ($head); aguardando a validação do novo commit."; exit 0; fi
+          sensitive=$(gh api "repos/$REPO/pulls/$NUMBER/files" --paginate --jq '.[].filename' | grep -E '^(\.github/workflows/|desktop/)' || true)
+          if [ -n "$sensitive" ]; then
+            echo "PR altera automação/instalador; merge manual:"; echo "$sensitive"
+            if ! gh api "repos/$REPO/issues/$NUMBER/comments" --jq '.[].body' | grep -q "merge-manual-necessario"; then
+              gh pr comment "$NUMBER" --repo "$REPO" --body "<!-- merge-manual-necessario -->Validação aprovada, mas este PR altera \`.github/workflows/**\` ou \`desktop/**\` (automação ou instalador). O merge automático não se aplica; faça o merge manualmente depois de conferir o build do instalador."
+            fi
+            exit 0
+          fi
+          state=$(jq -r .mergeable_state <<<"$info")
+          if [ "$state" != "clean" ] && [ "$state" != "unstable" ] && [ "$state" != "has_hooks" ]; then
+            echo "PR não está pronto para merge (mergeable_state=$state)."; exit 0
+          fi
+          gh pr merge "$NUMBER" --repo "$REPO" --merge --delete-branch --match-head-commit "$SHA"
+          echo "merged=true" >> "$GITHUB_ENV"
+      - name: Disparar o instalador na main
+        if: env.merged == 'true'
+        # Merges feitos com o token do Actions não disparam o evento push; o disparo é explícito.
+        run: gh workflow run windows-installer.yml --repo "$REPO" --ref main

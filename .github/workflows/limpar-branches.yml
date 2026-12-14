@@ -1,0 +1,44 @@
+name: Apagar branches mescladas
+
+# Apaga a branch `claude/**` de um PR assim que ele é mesclado (por qualquer pessoa ou pelo merge automático).
+# A execução manual limpa de uma vez as branches `claude/**` cujo PR já foi mesclado.
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  apos-merge:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'claude/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Apagar a branch do PR mesclado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" || echo "Branch já apagada."
+
+  limpeza-geral:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Apagar branches claude/** com PR mesclado e sem PR aberto
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/branches?per_page=100" --paginate --jq '.[].name' | grep '^claude/' | while read -r branch; do
+            open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY%%/*}:$branch" --jq 'length')
+            merged=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=${GITHUB_REPOSITORY%%/*}:$branch" --jq '[.[]|select(.merged_at!=null)]|length')
+            if [ "$open" = "0" ] && [ "$merged" -gt 0 ]; then
+              echo "Apagando $branch"; gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" || true
+            else
+              echo "Mantendo $branch (PR aberto: $open; PRs mesclados: $merged)"
+            fi
+          done
