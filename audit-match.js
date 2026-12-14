@@ -431,8 +431,33 @@
   }
 
   // Motivo de exclusão de escopo de uma linha isolada ("" quando a linha está no escopo).
+  // Thalles: tentativa de validação (biometria/documento) que não virou pacote de venda.
+  // Não tem operação, plano, GSM, protocolo nem serial — não existe venda a auditar.
+  function isThallesAttemptWithoutPackage(row) {
+    if (!row || row.source !== "Thalles") return false;
+    const filled = value => String(value ?? "").trim() !== "";
+    return !filled(row.operation) && !filled(row.modality) && !filled(row.plan) &&
+      !String(row.gsm ?? "").replace(/\D/g, "") && !filled(row.transactionId) &&
+      !filled(row.imei) && !filled(row.accessorySerial);
+  }
+
+  // Status do Thalles que indicam validação de identidade reprovada.
+  function isIdentityFailureStatus(status) {
+    return /not_|liveness|notfound|facematch/i.test(String(status ?? ""));
+  }
+
+  // Alteração cadastral / de perfil de fatura (alt_cadastro, alt_pfl_fatura): não é venda.
+  function isRegistrationChangeOperation(row) {
+    const op = normalizeHeader(rawField(row, ["operation"]) || row?.operation || "");
+    return /^alt(cadastro|pfl)/.test(op) || /alteracaocadastral|alteracaodeperfil/.test(op);
+  }
+
   function scopeExclusionReason(row) {
+    if (isThallesAttemptWithoutPackage(row)) {
+      return isIdentityFailureStatus(row.status) ? "tentativa_identidade_reprovada" : "tentativa_sem_pacote";
+    }
     if (isChipSwapOperation(row)) return "troca_chip";
+    if (isRegistrationChangeOperation(row)) return "alteracao_cadastral";
     if (isOwnershipTransferOperation(row)) return "troca_titularidade";
     if (isThirdPartyAccessorySale(row)) return "acessorio_terceiro";
     if (isDeviceOrAccessorySale(row)) return "";
@@ -451,6 +476,9 @@
   const SCOPE_REASON_LABELS = {
     troca_chip: "Troca de chip",
     troca_titularidade: "Troca/transferência de titularidade",
+    tentativa_sem_pacote: "Tentativa no Thalles sem pacote de venda (sem operação, GSM e plano)",
+    tentativa_identidade_reprovada: "Tentativa no Thalles com identidade reprovada, sem pacote (NOT_SAMEPERSON, LIVENESS_ERROR…)",
+    alteracao_cadastral: "Alteração cadastral / perfil de fatura (não é venda)",
     esim: "eSIM / troca de tecnologia eSIM",
     plano_dependente: "Plano dependente",
     plano_express_fit: "Plano Express ou Fit (ativação/migração somente de plano)",
@@ -479,7 +507,8 @@
       const key = transactionOf(row);
       if (key && !reasonOf(row) && isDeviceOrAccessorySale(row)) productTransactions.add(key);
     });
-    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro"]);
+    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro",
+      "tentativa_sem_pacote", "tentativa_identidade_reprovada", "alteracao_cadastral"]);
     const ignoredDatasys = [];
     const ignoredThalles = [];
     const keptDatasys = [];

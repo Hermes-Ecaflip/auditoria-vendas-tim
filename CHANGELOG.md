@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 1.1.2 — 14/12/2026
+
+Correções a partir de uma auditoria real (96 registros, 22 com erro e 52 pendentes antes da correção):
+
+- **Contrato do Datasys:** quando a coluna "Contrato" traz o número da linha sem DDD (ex.: GSM 61998072597 → 98072597) ou o protocolo, o valor não é mais usado como contrato. Antes isso gerava "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e "Contrato exato não localizado no CBCF". O valor original aparece no campo Cruzamento.
+- **Tentativas do Thalles sem pacote** (sem operação, GSM e plano: AbandonedAPP, Pending, NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND…) saem das vendas e aparecem no resumo "Fora do escopo", separadas entre abandonadas e com identidade reprovada.
+- **Alteração cadastral / perfil de fatura** (`alt_cadastro`, `alt_pfl_fatura`) sai das vendas.
+- Versão das regras `2026.12.14-r5`.
+
 ## 1.1.1 — 14/12/2026
 
 Correções encontradas ao rodar o motor em um Datasys e um Thalles reais (processados só localmente):

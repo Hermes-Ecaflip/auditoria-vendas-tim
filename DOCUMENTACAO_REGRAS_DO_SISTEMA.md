@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r4`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.0** (regras `2026.12.14-r5`), branch `claude/auditoria-completa-telecel`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -213,6 +213,16 @@ São reconhecidos, entre outros, os termos/códigos:
 - `trc_tit`.
 
 Essas linhas também são removidas antes do cruzamento e não geram pendência nem consulta CBCF.
+
+### 6.2.1 Tentativas do Thalles sem pacote e alterações cadastrais (desde 1.1.2)
+
+- Linha do **Thalles** sem operação, sem plano, sem GSM, sem protocolo e sem IMEI/serial é uma tentativa de validação que não virou pacote (AbandonedAPP, AbandonedTIM, Pending etc.). Motivo `tentativa_sem_pacote`. Se o status indicar falha de identidade (NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND, NOT_FACEMATCH, NOT_CPFFACE), o motivo é `tentativa_identidade_reprovada`. As duas aparecem no resumo "Fora do escopo", com contagem.
+- Pacote com operação, GSM ou plano continua auditado, mesmo abandonado.
+- `alt_cadastro`, `alt_pfl_fatura` e "alteração cadastral" (motivo `alteracao_cadastral`) não são venda e saem do cruzamento.
+
+### 6.2.2 Coluna "Contrato" do Datasys com número da linha ou protocolo (desde 1.1.2)
+
+No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da linha sem DDD (GSM 61998072597 → 98072597), o GSM completo ou o protocolo. Esse valor não é contrato CBCF: é desconsiderado como contrato (fica registrado no Cruzamento). Assim, a documentação de plano faturado não é reprovada por um "contrato" ausente no Thalles, e o CBCF pode usar o contrato único do GSM. Contratos que não coincidem com a linha nem com o protocolo continuam sendo exigidos e comparados pelo número completo.
 
 **Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma operação ainda elegível, somente a linha fora do escopo é retirada. Uma venda de aparelho ou acessório TIM continua sendo auditada como produto; uma ativação/migração somente de plano Express ou Fit continua excluída.
 
@@ -1023,7 +1033,7 @@ Toda mudança em regra de negócio deve atualizar este documento e adicionar/aju
 
 1. Siebel/Protocolo é a chave transacional prioritária; GSM sozinho nunca aprova vínculo.
 2. Fallback só é aceito com combinações únicas e sem conflitos conhecidos.
-3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, ativação/migração Express ou Fit, acessórios de terceiros e loja não identificada ficam fora do escopo (IGNORADO). **Plano Dependente entra na auditoria e não vai ao CBCF.** Ativação/migração para plano comum faturado — inclusive pré → pós e TIM Black sem aparelho — entra.
+3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, ativação/migração Express ou Fit, acessórios de terceiros, alterações cadastrais, tentativas do Thalles sem pacote e loja não identificada ficam fora do escopo (IGNORADO). **Plano Dependente entra na auditoria e não vai ao CBCF.** Ativação/migração para plano comum faturado — inclusive pré → pós e TIM Black sem aparelho — entra.
 4. Uma linha fora do escopo não elimina uma linha de aparelho/acessório TIM elegível que compartilhe o protocolo; nesse caso, somente o produto é contado.
 5. Duplicidades e ambiguidades são preservadas para revisão; não são resolvidas por escolha arbitrária.
 6. Green no Thalles e fidelização no CBCF são evidências separadas.

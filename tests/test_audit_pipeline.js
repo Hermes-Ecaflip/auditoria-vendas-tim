@@ -141,6 +141,49 @@ test("R12", "Thalles 'Sem Venda de Aparelho/Acessório' não vira venda de apare
   assert.notEqual(row.itemCategory, "aparelho");
   assert.equal(require("../audit-match.js").isDeviceSale(row), false);
 });
+test("R13", "Datasys real: 'Contrato' igual ao número da linha (ou protocolo) não é tratado como contrato", () => {
+  const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Contrato"],
+    ["61990000004", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "90000004"],
+    ["61990000005", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "61990000005"],
+    ["61990000006", "2026900000006", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "2026900000006"],
+    ["61990000007", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "71000099"]];
+  const rows = Engine.convertSheet(matrix, "Datasys", "rel").rows;
+  assert.deepEqual(rows.map(row => row.contractKey), ["", "", "", "71000099"], "somente contrato real é mantido");
+  assert.deepEqual(rows.map(row => row.contractNotContract || ""), ["gsm", "gsm", "protocolo", ""]);
+  assert.equal(rows[0].contractReported, "90000004", "valor original preservado");
+  const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo", "Data da Transação"],
+    ["61990000004", "52998224725", "90004", "trc_plano", "TIM Controle Smart 9 0", "green", "LOJA CENTRO", "2026900000104", "02122026"]];
+  const audit = Engine.runAudit({ datasysSheet: { matrix: [matrix[0], matrix[1]] }, thallesSheets: [{ matrix: th }] });
+  const result = audit.results.find(row => row.sourceRows.datasys.length);
+  assert.ok(result, "venda Datasys presente");
+  assert.equal(result.documentationMissing, false, "não gera Documentação não enviada por um contrato que é o número da linha");
+  assert.equal(result.contract, "");
+  assert.ok(/número da linha/.test(result.matchType), "cruzamento registra o valor desconsiderado");
+});
+test("R14", "Thalles: tentativas sem pacote e alteração cadastral ficam fora das vendas, com motivo", () => {
+  const Match = require("../audit-match.js");
+  const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo"],
+    ["", "52998224725", "91001", "", "", "AbandonedAPP", "LOJA CENTRO", ""],
+    ["", "52998224725", "91002", "", "", "NOT_SAMEPERSON", "LOJA CENTRO", ""],
+    ["", "52998224725", "91003", "", "", "LIVENESS_ERROR", "LOJA CENTRO", ""],
+    ["", "52998224725", "91004", "alt_cadastro", "", "green", "LOJA CENTRO", "2026900000201"],
+    ["61990000008", "52998224725", "91005", "alt_pfl_fatura", "", "green", "LOJA CENTRO", "2026900000202"],
+    ["61990000009", "52998224725", "91006", "trc_plano", "TIM Controle Smart 9 0", "AbandonedTIM", "LOJA CENTRO", "2026900000203"]];
+  const rows = Engine.convertSheet(th, "Thalles", "pacotes").rows;
+  assert.deepEqual(rows.map(Match.scopeExclusionReason),
+    ["tentativa_sem_pacote", "tentativa_identidade_reprovada", "tentativa_identidade_reprovada", "alteracao_cadastral", "alteracao_cadastral", ""]);
+  const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial"],
+    ["61990000010", "2026900000300", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO"]];
+  const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
+  const r = reasons(audit);
+  assert.equal(r.tentativa_sem_pacote, 1);
+  assert.equal(r.tentativa_identidade_reprovada, 2);
+  assert.equal(r.alteracao_cadastral, 2);
+  // Venda Datasys + pacote real abandonado continuam no fluxo (o pacote sem nome de loja cai no filtro de loja).
+  assert.equal(audit.results.length + (r.loja_nao_identificada || 0), 2, "pacote real abandonado não é tratado como tentativa");
+  // Linha Datasys sem operação nunca é tratada como tentativa do Thalles.
+  assert.equal(Match.scopeExclusionReason({ source: "Datasys", operation: "", plan: "" }), "");
+});
 test("R10", "Dependente só no Datasys (sem Thalles) fica pendente, não some", () => {
   const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });
   const audit = run([s]);

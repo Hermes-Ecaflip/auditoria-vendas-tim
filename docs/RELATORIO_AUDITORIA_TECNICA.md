@@ -1,6 +1,6 @@
 # Relatório de auditoria técnica — Auditoria de Vendas TIM · Grupo Telecel
 
-**Versão entregue:** 1.1.0 (regras `2026.12.14-r4`, esquema de histórico 3)
+**Versão entregue:** 1.1.0 (regras `2026.12.14-r5`, esquema de histórico 3)
 **Base auditada:** `main` @ `538fb454df2079b8eb866714c26eb12aeb8efb75`
 **Branch de trabalho:** `claude/auditoria-completa-telecel`
 **Data:** 14/12/2026
@@ -73,6 +73,8 @@ A coluna "Teste" aponta o teste automatizado que reproduz o caso e hoje passa.
 | A14 | `audit-thales.js` duplicidade | Conflito não considerava serial de acessório, contrato, CPF/CNPJ e data; operação comparada sem normalizar | Duplicidade com contrato/cliente diferentes aprovada automaticamente; falso conflito por acento | Mesmo ID de pacote com contratos diferentes | Campos acrescentados; operação/modalidade normalizadas | Caso 25, `test_audit_thales.js` |
 | A16 | `audit-engine.js` `aliases.modality` | O cabeçalho real do Datasys é **`Modalidade Venda`**, que não estava na lista de apelidos (só `modalidade de venda`); o motor usava a descrição do chip (`TIMCHIP PLANO POS TRIPLO…`) como operação | Em arquivo real, 146 de 167 registros ficavam "não classificados" e as operações de plano (upgrade, ativação, portabilidade, migração) não eram reconhecidas | Importar o Datasys real (`relPlanilhaVendasTimExport`) | Apelido `modalidadevenda` acrescentado | R11 |
 | A17 | `audit-match.js` `operationKinds` | `DEPENDENTE FAMILIA + CHIP` (ativação de dependente) não tem palavra de ativação | Dependente ativado ficava pendente "não classificada" mesmo sendo auditável | Linha real com essa modalidade | Dependente + chip, sem troca, conta como ativação | R11 |
+| A18 | `audit-engine.js` `convertSheet` | A coluna "Contrato" do Datasys real traz o número da linha sem DDD ou o protocolo (21 de 24 contratos num arquivo real) | Vendas Green viravam "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e o CBCF reportava "Contrato exato não localizado" | Auditoria real com 13 erros de documentação | Valor igual à linha/protocolo é desconsiderado como contrato e registrado no Cruzamento | R13 |
+| A19 | `audit-match.js` `scopeExclusionReason` | Tentativas do Thalles sem pacote (sem operação/GSM/plano) e alterações cadastrais eram tratadas como vendas | ~41 de 96 registros reais inflavam "Pendentes" e "Com erro" | Mesma auditoria real | Saem das vendas com motivo próprio no resumo (D12) | R14 |
 | A15 | `server/backup_postgres.py` | Duas docstrings antes de `from __future__` (SyntaxError) | Script de backup não executava | `python server/backup_postgres.py` | Docstring única; arquivo incluído na compilação da CI | CI (`py_compile`) |
 
 ### MÉDIO

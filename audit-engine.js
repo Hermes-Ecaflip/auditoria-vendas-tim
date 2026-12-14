@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.14-r4";
+  const RULES_VERSION = "2026.12.14-r5";
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
@@ -136,6 +136,19 @@
     return key.length >= 10 && key.length <= 11 ? key : digits(value);
   }
 
+  // Indica se o "contrato" informado é, na verdade, o número da linha ou o protocolo.
+  function pseudoContractReason(item) {
+    const contract = item.contractKey;
+    const lineMatches = gsm => {
+      if (!gsm || gsm.length < 10) return false;
+      const local = gsm.slice(2);
+      return contract === gsm || contract === local || (local.length === 9 && contract === local.slice(1));
+    };
+    if (lineMatches(item.gsmKey) || lineMatches(item.portedGsmKey)) return "gsm";
+    if (item.transactionKey && contract === item.transactionKey) return "protocolo";
+    return "";
+  }
+
   // Converte uma matriz de células em linhas padronizadas.
   // rowOffset: número de linhas acima do início da matriz na planilha (intervalo !ref do Excel).
   function convertSheet(matrix, source, sheetName = "", sourceOffset = 0, rowOffset = 0) {
@@ -173,6 +186,19 @@
       item.portedGsmKey = canonicalGsm(item.portedGsm);
       item.transactionKey = digits(item.transactionId);
       item.contractKey = digits(item.contract);
+      // No Datasys real, a coluna "Contrato" costuma trazer o número da linha sem DDD
+      // (ex.: GSM 61998072597 → 98072597) ou o protocolo. Isso não é contrato CBCF:
+      // é desconsiderado para não gerar "Documentação não enviada" nem bloquear a
+      // inferência de contrato único no CBCF. O valor original fica registrado.
+      if (source === "Datasys" && item.contractKey) {
+        const reason = pseudoContractReason(item);
+        if (reason) {
+          item.contractReported = item.contract;
+          item.contractNotContract = reason;
+          item.contract = "";
+          item.contractKey = "";
+        }
+      }
       item.planKey = normalize(item.plan);
       classifyItemSerial(item, source);
       parsed.push(item);
@@ -406,6 +432,8 @@
         "; serial por tipo: " + fieldChecks.serialStatus;
     }
     if (thRows.length > 1 || dsRows.length > 1) fullMatchType += "; " + dsRows.length + " linha(s) Datasys, " + thRows.length + " linha(s) Thalles; Liberado " + thallesGreenCount + "/" + thRows.length;
+    const pseudoContracts = dsRows.filter(row => row.contractNotContract);
+    if (pseudoContracts.length) fullMatchType += "; campo Contrato do Datasys trazia o " + (pseudoContracts.some(row => row.contractNotContract === "gsm") ? "número da linha" : "protocolo") + " (" + uniqueValues(pseudoContracts, row => digits(row.contractReported)).join(", ") + ") e não foi usado como contrato";
     if (duplicateConflict) fullMatchType += "; ID de pacote repetido com dados divergentes — revisão manual necessária";
     if (dsDates.length === 1 && thDates.length && !thDates.includes(dsDates[0])) fullMatchType += "; data no Thalles (" + thDates.join(", ") + ") difere da data da venda no Datasys";
 
@@ -425,6 +453,7 @@
       gsmMissing: !gsmRows.length,
       contract: contractValues.length === 1 ? contractValues[0] : "",
       contractAmbiguous: contractValues.length > 1,
+      contractReportedAsLine: uniqueValues(dsRows, item => item.contractNotContract ? digits(item.contractReported) : ""),
       cpfCnpj: documentValues.length === 1 ? documentValues[0] : "",
       cpfCnpjAmbiguous: documentValues.length > 1 || linkedRows.some(item => item.cpfCnpjAmbiguous),
       saleDate: saleDates.length === 1 ? saleDates[0] : "",
