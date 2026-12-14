@@ -97,15 +97,15 @@ assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "trc_chip", sourceRows: { datasys: [], thalles: [3] } },
   { operation: "trc_chip", sourceRows: { datasys: [4], thalles: [5] } },
   { operation: "ativ_cont_fat", sourceRows: { datasys: [6], thalles: [7] } }
-]).map(result => result.operation), [],
-  "Restored audits must discard chip swaps, ownership transfers and plan-only activations.");
+]).map(result => result.operation), ["ativ_cont_fat"],
+  "Restored audits must keep normal plan-only activations while discarding chip swaps and ownership transfers.");
 
 const migration = { transactionKey: "9002", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" };
 const chipWithMigration = filterChipSwapRows([{ transactionKey: "9002", operation: "trc_chip" }, migration], []);
-assert.deepEqual(chipWithMigration.datasys, [],
-  "A plan-only migration is excluded even when it shares a transaction with a chip swap.");
-assert.equal(chipWithMigration.ignoredCount, 2);
-assert.equal(chipWithMigration.ignoredPlanOperations, 1);
+assert.deepEqual(chipWithMigration.datasys, [migration],
+  "A normal plan-only migration remains auditable even when it shares a transaction with an excluded chip swap.");
+assert.equal(chipWithMigration.ignoredCount, 1);
+assert.equal(chipWithMigration.ignoredPlanOperations, 0);
 
 const handset = { transactionKey: "9003", operation: "venda_aparelho", serialType: "imei", imeiKey: "353510849723706" };
 const chipWithHandset = filterChipSwapRows([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
@@ -134,7 +134,7 @@ const unrelatedMigration = filterChipSwapRows(
   [{ transactionKey: "9999", operation: "migr_pre_pos_fat", plan: "TIM Black", planKey: "timblack" }]
 );
 assert.equal(unrelatedMigration.datasys.length, 0);
-assert.equal(unrelatedMigration.thalles.length, 0, "An unmatched plan-only migration must not become an audit result.");
+assert.equal(unrelatedMigration.thalles.length, 1, "A normal plan-only migration remains eligible even when unmatched.");
 
 
 const rawPlanMigration = { transactionKey: "9006", operation: "migr_pre_pos_fat", raw: { "Plano Habilitação": "TIM Black" } };
@@ -142,8 +142,8 @@ const rawChipSwap = { transactionKey: "9006", operation: "TROCA DE CHIP POS" };
 const rawPlanCompanion = filterChipSwapRows([rawChipSwap], [rawPlanMigration]);
 assert.equal(rawPlanCompanion.datasys.length, 0,
   "The actual Plano Habilitação field must not make the chip-swap row auditable.");
-assert.deepEqual(rawPlanCompanion.thalles, [],
-  "A plan-only migration is excluded even when it shares a protocol with a chip swap.");
+assert.deepEqual(rawPlanCompanion.thalles, [rawPlanMigration],
+  "A normal plan-only migration remains eligible even when it shares a protocol with a chip swap.");
 
 const titularityWithMigration = filterNonAuditableOperations([
   { transactionKey: "9014", operation: "troca titularidade" },
@@ -201,9 +201,9 @@ const planOnlyFilter = filterNonAuditableOperations([
   { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
   { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
 ]);
-assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho", "migr_pre_pos_fat"]);
-assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"]);
-assert.equal(planOnlyFilter.ignoredPlanOperations, 3,
+assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho", "migr_pre_pos_fat"]);
+assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["venda_aparelho"]);
+assert.equal(planOnlyFilter.ignoredPlanOperations, 5,
   "Normal plan-only activation and migration remain auditable; dependent, Express and Fit rows are excluded.");
 assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "ativ_pos_fat" },
@@ -216,9 +216,9 @@ assert.equal(isPlanSaleOperation({ operation: "ativ_cont_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_pos_fat" }), true);
 assert.equal(isPlanSaleOperation({ operation: "migr_pre_cont_fat" }), true);
 
-assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black Família" }), false);
+assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM Black Família" }), true);
 assert.equal(requiresCbcfForSale({ operation: "trc_plano", plan: "TIM Controle Smart" }), true);
-assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), false);
+assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), true);
 assert.equal(requiresCbcfForSale({ operation: "migr_pre_cont_exp", plan: "TIM CONTROLE PRO EXPRESS" }), false);
 assert.equal(requiresCbcfForSale({ operation: "migr_pre_pos_exp", plan: "TIM Black A Express 9 1" }), false);
 assert.equal(requiresCbcfForSale({ operation: "ativ_pos_fat", plan: "TIM CONTROLE FIT MENSAL 1.0" }), false);
@@ -255,8 +255,8 @@ assert.equal(isPortabilityOperation({ modality: "Portabilidade Controle" }), tru
 assert.equal(isPortabilityOperation({ orderType: "Portabilidade Pós" }), true);
 assert.equal(isPortabilityOperation({ operation: "ativ_cont_fat" }), false);
 
-assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "");
-assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), "");
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black" }), "Plano faturado");
+assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: "TIM Black Família" }), "Plano faturado");
 assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: "TIM Black Express" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Controle Smart" }), "Plano faturado");
@@ -271,11 +271,11 @@ const missingPlanDoc = evaluateThallesDocumentation(
   [{ operation: "ativ_pos_fat", plan: "TIM Black", contract: "123456" }],
   [{ contract: "998877" }]
 );
-assert.equal(missingPlanDoc.missing, false,
-  "An excluded plan-only activation must not create a missing-document error.");
-assert.equal(missingPlanDoc.required, false);
-assert.equal(missingPlanDoc.contract, "");
-assert.deepEqual(missingPlanDoc.types, []);
+assert.equal(missingPlanDoc.missing, true,
+  "An eligible plan-only activation must require its Thalles contract document.");
+assert.equal(missingPlanDoc.required, true);
+assert.equal(missingPlanDoc.contract, "123456");
+assert.deepEqual(missingPlanDoc.types, ["Plano faturado"]);
 
 const sentFiberDoc = evaluateThallesDocumentation(
   [{ raw: { "Grupo Estoque": "Fibra" }, contract: "222333" }],
