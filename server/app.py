@@ -51,7 +51,7 @@ if not JWT_SECRET:
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
-app = FastAPI(title="Both Central API", version="1.1.5")
+app = FastAPI(title="Both Central API", version="1.1.6")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in os.environ.get(

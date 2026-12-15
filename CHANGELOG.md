@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.1.6 — 15/12/2026
+
+- **CBCF com várias contas do cliente:** quando a busca do GSM cai na tela "Buscar Clientes" (vários códigos de cliente, sem telefone nem contrato na lista), o robô agora abre cada conta (até 10, só leitura) e associa a venda à conta que mostra o número do contrato, ou à única conta de Fibra (venda de Fibra) ou à conta móvel do GSM (plano, aparelho, acessório). Antes ele tratava os códigos de cliente como contratos, não achava o número e acusava "Fidelidade não criada" numa Fibra fidelizada.
+- Sem conta associável com segurança, a venda fica **pendente** ("Várias contas no CBCF; nenhuma associada"), nunca erro de fidelidade.
+- **Vale para todo tipo de venda** (plano, aparelho, acessório, Fibra): quando o número de contrato do relatório não aparece no CBCF, a venda agora segue para a associação pela linha (telefone/contrato único) ou pelo tipo (Fibra), como uma venda sem número; o resultado avisa que o número não apareceu. Se mesmo assim não houver associação segura, "Contrato não localizado no CBCF" fica **pendente**, e não mais "Fidelidade não criada". Erro de fidelidade só com contrato achado sem vigência na data, sem nenhuma fidelização, ou com o CBCF dizendo explicitamente que não há contrato.
+
 ## 1.1.5 — 15/12/2026
 
 - **Instalador:** encerra o `TelecelBoth.exe` aberto (ou preso em segundo plano) antes de atualizar. Antes, atualizar com o app aberto dava "DeleteFile failed; code 32" em `base_library.zip` e, ao abrir, "A porta local 8000 já está sendo usada". Sem mudança de regras.

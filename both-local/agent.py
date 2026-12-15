@@ -17,7 +17,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, contract_number_matches, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_client_pages, classify_contract_headings, contract_number_matches, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -25,8 +25,10 @@ ROOT = Path(__file__).resolve().parent
 PROFILE_DIR = Path(os.environ.get("BOTH_PROFILE_DIR", str(ROOT / ".both-profile"))).expanduser().resolve()
 CBCF_URL = "https://cbcf.timbrasil.com.br/cbcf-online/home.htm"
 MAX_CONTRACTS_PER_GSM = 500
+# Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
+MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.1.5")
+app = FastAPI(title="Both Local Agent", version="1.1.6")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -399,6 +401,21 @@ async def search_gsm(payload: dict[str, Any]) -> dict[str, Any]:
             raise
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Falha na pesquisa de GSM: {type(exc).__name__}: {exc}")
+
+
+# A página atual é a lista "Buscar Clientes" (várias contas do mesmo cliente)?
+async def _is_client_list() -> bool:
+    if not _page or _page.is_closed():
+        return False
+    return bool(await _page.evaluate("""() => [...document.querySelectorAll('th,td')].some(cell =>
+      /c[oó]digo do cliente/i.test((cell.innerText || '').trim()) && (cell.innerText || '').trim().length < 40)"""))
+
+
+# Texto visível da página aberta (limitado), usado só em memória para achar contrato e telefone.
+async def _visible_page_text() -> str:
+    if not _page or _page.is_closed():
+        return ""
+    return str(await _page.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 30000)") or "")
 
 
 # Mascara o CPF/CNPJ antes de exibi-lo em mensagens e registros.
@@ -1008,7 +1025,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             # Sem contrato no relatório, admite inferência apenas quando há uma venda
             # vinculada e um único contrato CBCF. Em portabilidade, o vínculo pode usar
             # o GSM portado informado na fonte ou o único GSM relacionado ao CPF/CNPJ.
-            if contract_count == 1 and len(expected_for_gsm) == 1:
+            # Também vale para venda com número de contrato que não apareceu na lista (a coluna Contrato
+            # do Datasys nem sempre traz o contrato CBCF).
+            if contract_count == 1 and len(expected_for_gsm) == 1 and not matched_sales_by_row:
                 sale = expected_for_gsm[0]
                 same_gsm = lookup_gsm == gsm
                 portability_gsm = (
@@ -1018,20 +1037,15 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 if (same_gsm or portability_gsm) and visible_contract_rows and row_kind_compatible(
                     sale.get("saleKind"), visible_contract_rows[0]
-                ) and can_infer_unique_gsm_contract(
-                    len(expected_for_gsm), contract_count, sale
-                ):
+                ) and linkable_sale(sale):
                     matched_sales_by_row[1] = [sale["saleId"]]
                     association_methods_by_row[1] = (
                         "unique_gsm_single_sale" if same_gsm else "unique_portability_gsm_single_sale"
                     )
-            # Vendas ainda sem contrato associado (sem número no relatório). As que têm número
-            # seguem só a correspondência exata acima.
+            # Vendas ainda sem contrato associado: sem número no relatório ou com número que não aparece
+            # na lista do CBCF. Seguem para a associação pela linha (telefone) ou pelo tipo (Fibra).
             linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
-            open_sales = [
-                sale for sale in expected_for_gsm
-                if not sale.get("contract") and sale["saleId"] not in linked_ids
-            ]
+            open_sales = [sale for sale in expected_for_gsm if sale["saleId"] not in linked_ids]
 
             def link_open_sales(row_number: int, sales: list[dict[str, Any]], method: str) -> None:
                 matched_sales_by_row[row_number] = sorted(
@@ -1046,7 +1060,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 phone_row = phone_contract_row(visible_contract_rows, gsm)
                 if phone_row is not None and row_kind_compatible(
                     sale.get("saleKind"), visible_contract_rows[phone_row - 1]
-                ) and can_infer_unique_gsm_contract(1, 1, sale):
+                ) and linkable_sale(sale):
                     link_open_sales(phone_row, [sale], "unique_phone_row")
             # Várias vendas móveis do mesmo GSM sem número de contrato: todas pertencem ao contrato da linha.
             elif len(open_sales) > 1 and lookup_gsm == gsm:
@@ -1057,8 +1071,38 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
             elif len(open_sales) == 1 and open_sales[0].get("saleKind") == "fibra":
                 sale = open_sales[0]
                 fiber_row = fiber_contract_row(visible_contract_rows)
-                if fiber_row is not None and can_infer_unique_gsm_contract(1, 1, sale):
+                if fiber_row is not None and linkable_sale(sale):
                     link_open_sales(fiber_row, [sale], "unique_fiber_row")
+            # A busca do GSM pode cair na lista "Buscar Clientes" (Código do Cliente | Nome | Resp.
+            # Pagamento): cada linha é uma conta do cliente (móvel, Fibra...) sem telefone nem número
+            # de contrato. Nesse caso abre cada conta (somente leitura) para achar a da venda.
+            linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
+            unlinked_sales = [sale for sale in expected_for_gsm if sale["saleId"] not in linked_ids]
+            list_stale = False
+            if contract_count > 1 and unlinked_sales and await _is_client_list():
+                gsm_result["clientList"] = True
+                pages: list[dict[str, Any]] = []
+                for row_number in range(1, min(contract_count, MAX_CLIENT_PAGES_PER_GSM) + 1):
+                    _state["progress"].update(stage=f"Cadastro com {contract_count} contas no CBCF; abrindo a conta {row_number}.")
+                    try:
+                        if list_stale:
+                            await search_gsm({"gsm": lookup_gsm})
+                        opened = await open_contract({"rowIndex": row_number})
+                        list_stale = True
+                        pages.append({
+                            "rowIndex": row_number,
+                            "contractType": classify_contract_headings(opened.get("structure", {}).get("headings", [])),
+                            # Texto visível só em memória, para achar contrato/telefone; não é devolvido nem registrado.
+                            "text": await _visible_page_text(),
+                        })
+                    except HTTPException:
+                        list_stale = True
+                        pages.append({"rowIndex": row_number, "contractType": "unknown", "text": "", "error": True})
+                if contract_count > MAX_CLIENT_PAGES_PER_GSM:
+                    pages.append({"rowIndex": 0, "contractType": "unknown", "text": "", "error": True})
+                gsm_result["clientPagesRead"] = sum(1 for page in pages if not page.get("error"))
+                for row_number, sale_ids, method in associate_client_pages(pages, unlinked_sales, gsm):
+                    link_open_sales(row_number, [{"saleId": sale_id} for sale_id in sale_ids], method)
             if contract_count == 0:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
@@ -1078,18 +1122,12 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 matched_row_indexes = matched_row_indexes[:MAX_CONTRACTS_PER_GSM]
             for row_index in matched_row_indexes:
                 try:
-                    if row_index > 1:
+                    if row_index > 1 or list_stale:
                         await search_gsm({"gsm": lookup_gsm})
                     opened = await open_contract({"rowIndex": row_index})
                     headings = opened.get("structure", {}).get("headings", [])
                     heading = headings[0] if headings else "Contrato não identificado"
-                    heading_norm = unicodedata.normalize("NFKD", heading.casefold())
-                    heading_norm = "".join(ch for ch in heading_norm if not unicodedata.combining(ch))
-                    contract_type = (
-                        "fiber" if any(term in heading_norm for term in ("fiber", "fibra", "ultrafibra", "banda larga"))
-                        else "mobile" if any(term in heading_norm for term in ("pos-pago", "pre-pago", "cliente movel", "dados do cliente movel", "cliente controle"))
-                        else "unknown"
-                    )
+                    contract_type = classify_contract_headings(headings)
 
                     fidelity_data: dict[str, Any] = {}
                     fidelity_read_errors: list[str] = []

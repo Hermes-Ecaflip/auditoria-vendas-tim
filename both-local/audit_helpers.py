@@ -209,17 +209,100 @@ def line_contract_row(rows: list[list[Any]], sales: list[dict[str, Any]], gsm: A
 
     A linha móvel pertence a um único contrato: o único contrato móvel da lista, ou a única linha
     cujo telefone é o GSM. Só vale se todas as vendas forem de plano/aparelho/acessório TIM e cada
-    uma estiver vinculada, sem contrato e com data. Nada disso: None (fica pendente).
+    uma estiver vinculada e com data (sem número de contrato ou com número que não aparece no CBCF).
+    Nada disso: None (fica pendente).
     """
     sales = sales or []
     if len(sales) < 2 or any(sale.get("saleKind") not in MOBILE_SALE_KINDS for sale in sales):
         return None
-    if not all(can_infer_unique_gsm_contract(1, 1, sale) for sale in sales):
+    if not all(linkable_sale(sale) for sale in sales):
         return None
     rows = rows or []
     if len(rows) == 1:
         return 1 if not is_fiber_contract_row(rows[0]) else None
     return phone_contract_row(rows, gsm)
+
+
+def classify_contract_headings(headings: list[Any]) -> str:
+    """Tipo do contrato aberto pelos títulos da página: "fiber", "mobile" ou "unknown"."""
+    for heading in headings or []:
+        text = _plain(heading)
+        if any(term in text for term in ("fiber", "fibra", "ultrafibra", "banda larga")):
+            return "fiber"
+        if any(term in text for term in ("pos-pago", "pre-pago", "cliente movel", "dados do cliente movel", "cliente controle")):
+            return "mobile"
+    return "unknown"
+
+
+# Telefone escrito na página do contrato (com ou sem parênteses, hífen ou espaço).
+_PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?55\s*)?\(?(\d{2})\)?\s*(\d{4,5})[-\s]?(\d{4})(?!\d)")
+
+
+def page_shows_gsm(text: Any, gsm: Any) -> bool:
+    target = _national_gsm(gsm)
+    return bool(target) and any(
+        "".join(match.groups()) == target for match in _PHONE_IN_TEXT.finditer(str(text or ""))
+    )
+
+
+def linkable_sale(sale: dict[str, Any]) -> bool:
+    """Venda vinculada ao Thalles, sem ambiguidade e com data: pode ser associada pela linha ou pelo tipo.
+
+    Vale também para venda com número de contrato que não aparece no CBCF: a coluna Contrato do
+    Datasys nem sempre traz o contrato CBCF (já trouxe GSM, protocolo e contrato de outro sistema).
+    """
+    return (
+        sale.get("transactionMatched") is True
+        and sale.get("contractAmbiguous") is not True
+        and sale.get("saleDateAmbiguous") is not True
+        and sale.get("cpfCnpjAmbiguous") is not True
+        and parse_audit_date(sale.get("saleDate")) is not None
+    )
+
+
+def associate_client_pages(
+    pages: list[dict[str, Any]], sales: list[dict[str, Any]], gsm: Any
+) -> list[tuple[int, list[str], str]]:
+    """Associa vendas às contas abertas a partir da lista "Buscar Clientes" do CBCF.
+
+    Quando a busca do GSM cai na lista de clientes (Código do Cliente | Nome | Resp. Pagamento),
+    cada linha é uma conta (móvel, Fibra...) sem telefone nem número de contrato visíveis. Depois
+    de abrir cada conta, a venda vai para:
+    1. a única conta cuja página mostra o número de contrato da venda; senão,
+    2. Fibra: a única conta de Fibra; plano/aparelho/acessório: a única conta móvel que mostra o
+       GSM, ou a única conta móvel. Só com todas as contas lidas (sem falha) e venda vinculada.
+    Devolve (linha, ids das vendas, método).
+    """
+    pages = pages or []
+    readable = [page for page in pages if not page.get("error")]
+    complete = bool(pages) and len(readable) == len(pages)
+    links: list[tuple[int, list[str], str]] = []
+    linked: set[str] = set()
+    for sale in sales or []:
+        contract = sale.get("contract", "")
+        if not contract:
+            continue
+        hits = [page for page in readable
+                if contract_number_matches(contract, [line for line in str(page.get("text", "")).splitlines() if line.strip()])]
+        if len(hits) == 1:
+            links.append((hits[0]["rowIndex"], [sale["saleId"]], "exact_contract_in_page"))
+            linked.add(sale["saleId"])
+    if not complete:
+        return links
+    rest = [sale for sale in sales or [] if sale["saleId"] not in linked and linkable_sale(sale)]
+    fiber_sales = [sale for sale in rest if sale.get("saleKind") in FIBER_SALE_KINDS]
+    mobile_sales = [sale for sale in rest if sale.get("saleKind") in MOBILE_SALE_KINDS]
+    fiber_pages = [page for page in readable if page.get("contractType") == "fiber"]
+    mobile_pages = [page for page in readable if page.get("contractType") == "mobile"]
+    if len(fiber_sales) == 1 and len(fiber_pages) == 1:
+        links.append((fiber_pages[0]["rowIndex"], [fiber_sales[0]["saleId"]], "unique_fiber_row"))
+    if mobile_sales:
+        with_gsm = [page for page in mobile_pages if page_shows_gsm(page.get("text"), gsm)]
+        target = with_gsm[0] if len(with_gsm) == 1 else mobile_pages[0] if len(mobile_pages) == 1 else None
+        if target is not None:
+            method = "unique_phone_row" if len(mobile_sales) == 1 else "unique_line_contract"
+            links.append((target["rowIndex"], sorted(sale["saleId"] for sale in mobile_sales), method))
+    return links
 
 
 # Controles que nunca podem ser acionados no CBCF (somente leitura é permitida).
@@ -317,15 +400,18 @@ def evaluate_sale_checks(
                     sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda"))
                     continue
             if not matches:
-                if gsm_result.get("contractListComplete") is False:
+                if gsm_result.get("clientList") is True:
+                    sale_checks.append(_check(sale, "contract_not_found_in_client_pages", "O CBCF listou várias contas do cliente e nenhuma pôde ser associada com segurança à venda; conferir manualmente"))
+                elif gsm_result.get("contractListComplete") is False:
                     sale_checks.append(_check(sale, "fidelity_read_incomplete", "Lista de contratos do CBCF não foi lida por completo"))
                 else:
-                    sale_checks.append(_check(sale, "contract_not_matched", "Contrato exato não localizado nas linhas visíveis do CBCF"))
+                    sale_checks.append(_check(sale, "contract_not_matched", "Contrato da venda não localizado no CBCF: o número do relatório não aparece e não houve associação segura pela linha ou pelo tipo"))
                 continue
             if len(matches) != 1:
                 sale_checks.append(_check(sale, "ambiguous_contract_match", "Mais de um contrato CBCF corresponde ao número informado"))
                 continue
             contract = matches[0]
+            checks_before = len(sale_checks)
             if contract_type_mismatch(sale.get("saleKind"), contract.get("contractType")):
                 sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); conferir o contrato da venda"))
                 continue
@@ -362,4 +448,8 @@ def evaluate_sale_checks(
                 sale_checks.append(_check(sale, "period_indeterminate", "Contrato identificado; datas de vigência incompletas ou não reconhecidas"))
             else:
                 sale_checks.append(_check(sale, "no_fidelity_on_sale_date", "Nenhuma vigência listada inclui a data da venda"))
+            if expected_contract and len(sale_checks) > checks_before and contract.get("associationMethod") not in {
+                "exact_contract", "exact_contract_in_page", None
+            }:
+                sale_checks[-1]["label"] += " (o número de contrato do relatório não aparece no CBCF; contrato associado pela linha ou pelo tipo)"
     return sale_checks

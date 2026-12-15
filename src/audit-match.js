@@ -806,7 +806,9 @@
 
   // Reconhece o status que indica que a fidelidade não foi criada.
   function isFidelityNotCreatedStatus(status) {
-    return ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date"]
+    // "Contrato não localizado" (contract_not_matched) não prova falta de fidelização: o número do relatório
+    // pode não ser o contrato CBCF. Fica pendente para conferência; erro só com contrato achado sem vigência.
+    return ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date"]
       .includes(String(status || "").toLowerCase());
   }
 
@@ -900,9 +902,10 @@
     if (item.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(checkStatus) && item.cbcf !== "yes") {
       const statusActions = {
         sale_contract_missing: "Obter o número do contrato e conferir se ele pertence ao GSM e à venda.",
-        contract_not_matched: "Consultar o CBCF com o GSM e o número exato do contrato; confirmar a correspondência.",
+        contract_not_matched: "Abrir no CBCF os contratos/contas do GSM, localizar o da venda (linha móvel ou Fibra) e conferir a fidelização na data da venda.",
         ambiguous_contract_match: "Revisar os contratos encontrados e identificar o contrato exato da venda.",
         contract_type_mismatch: "Conferir no CBCF o contrato do tipo da venda (Fibra ou linha móvel) e informar o número exato do contrato.",
+        contract_not_found_in_client_pages: "Abrir no CBCF cada código de cliente listado para o GSM, localizar a conta da venda (Fibra ou linha móvel) e conferir a fidelização na data da venda.",
         sale_document_ambiguous: "Corrigir/confirmar o CPF ou CNPJ do cliente na origem antes da consulta.",
         sale_transaction_unmatched: "Resolver o vínculo Datasys/Thalles antes de avaliar a fidelização.",
         sale_date_missing: "Completar a data da venda no relatório de origem.",
@@ -914,9 +917,10 @@
       };
       const statusReasons = {
         sale_contract_missing: "Número do contrato ausente nos relatórios.",
-        contract_not_matched: "Contrato da venda não localizado no CBCF.",
+        contract_not_matched: "Contrato da venda não localizado no CBCF (o número do relatório não aparece e não houve associação segura).",
         ambiguous_contract_match: "Mais de um contrato compatível; associação ambígua.",
         contract_type_mismatch: "O contrato associado é de outro tipo (Fibra × linha móvel).",
+        contract_not_found_in_client_pages: "O CBCF listou várias contas do cliente e nenhuma pôde ser associada com segurança à venda.",
         sale_document_ambiguous: "CPF/CNPJ ambíguo nos dados da venda.",
         sale_transaction_unmatched: "Venda sem vínculo confirmado entre as fontes.",
         sale_date_missing: "Data da venda ausente.",

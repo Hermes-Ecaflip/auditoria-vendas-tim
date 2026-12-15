@@ -607,6 +607,7 @@
     contract_not_matched: "Contrato não localizado no CBCF",
     ambiguous_contract_match: "Vínculo de contrato ambíguo",
     contract_type_mismatch: "Contrato de outro tipo (Fibra × móvel)",
+    contract_not_found_in_client_pages: "Várias contas no CBCF; nenhuma associada",
     sale_document_ambiguous: "CPF/CNPJ ambíguo",
     sale_transaction_unmatched: "Venda sem vínculo entre relatórios",
     sale_date_missing: "Data da venda ausente",
