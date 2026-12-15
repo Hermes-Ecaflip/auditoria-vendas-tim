@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.1.5 — 15/12/2026
+
+- **Instalador:** encerra o `TelecelBoth.exe` aberto (ou preso em segundo plano) antes de atualizar. Antes, atualizar com o app aberto dava "DeleteFile failed; code 32" em `base_library.zip` e, ao abrir, "A porta local 8000 já está sendo usada". Sem mudança de regras.
+
 ## 1.1.4 — 15/12/2026
 
 Regras enviadas pela gerência:
