@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.5";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.6";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -607,14 +607,17 @@
       const byPhone = contract.associationMethod === "unique_phone_row";
       const byFiber = contract.associationMethod === "unique_fiber_row";
       const byLine = contract.associationMethod === "unique_line_contract";
+      const byPage = contract.associationMethod === "exact_contract_in_page";
       const linkMessage = linked && inferred
         ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
         : linked && byPhone
         ? "Associação pelo telefone: o cadastro tem vários contratos e somente esta linha da lista do CBCF tem o telefone igual ao GSM da venda. O número do contrato não constava nos relatórios."
+        : linked && byPage
+        ? "Associação pela conta: o CBCF listou várias contas do cliente e somente esta mostra o número de contrato da venda."
         : linked && byLine
         ? "Associação pela linha: o GSM tem mais de uma venda (ex.: aparelho e plano) e um único contrato móvel no CBCF. Cada venda é conferida na sua própria data."
         : linked && byFiber
-        ? "Associação pelo tipo: venda de Fibra e somente esta linha da lista do CBCF é um contrato de Fibra. O número do contrato não constava nos relatórios."
+        ? "Associação pelo tipo: venda de Fibra e somente esta conta/linha do CBCF é de Fibra."
         : linked ? "Número do contrato correspondente à venda identificado com correspondência exata."
           : "Contrato encontrado na busca por GSM; vínculo com esta venda não confirmado.";
       return '<details class="contract-detail"><summary>'+escapeHtml(contract.heading||contract.contractType||"Contrato sem tipo identificado")+' · '+escapeHtml(contract.status||"coleta parcial")+'</summary><p class="contract-link-note '+(linked?"linked":"")+'">'+escapeHtml(linkMessage)+'</p>'+tabs+'</details>';

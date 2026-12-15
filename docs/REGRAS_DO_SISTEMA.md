@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.5** (regras `2026.12.15-r8`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.6** (regras `2026.12.15-r8`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -782,6 +782,8 @@ A regra de `requiresCbcfForSale` é:
 - plano, aparelho e acessório: nunca são associados à linha de Fibra (nem pelo contrato único nem pelo telefone);
 - várias vendas móveis do mesmo GSM sem número de contrato (ex.: aparelho + troca de plano): todas vão ao CBCF e ficam com o único contrato móvel da lista, ou com a única linha cujo telefone é o GSM (`unique_line_contract`, "Associação pela linha"). Cada venda é conferida na sua própria data. Antes essas vendas nunca eram consultadas e ficavam em "Aguardando consulta CBCF". Se houver Fibra sem contrato no mesmo GSM, continuam fora da consulta (pendentes).
 Se o contrato aberto for de outro tipo (venda de Fibra em contrato móvel ou o contrário), a venda fica pendente com `contract_type_mismatch`. Quando há fidelização vigente, o motivo (ex.: "Multa TIM Controle", "Multa Desc Aparelho Fibra") aparece no resultado para o auditor conferir se é a fidelização do produto. A distinção automática pelo motivo ainda depende de homologação (H17).
+
+**Cliente com várias contas (desde 1.1.6).** Às vezes a busca do GSM cai na tela "Buscar Clientes" (Código do Cliente · Nome · Resp. Pagamento), com uma linha por conta do cliente (móvel, Fibra…) e sem telefone ou número de contrato. O agente abre cada conta (até 10, somente leitura; o texto da página fica só em memória) e associa: (1) a conta cuja página mostra o número de contrato da venda (`exact_contract_in_page`); senão, com todas as contas lidas e a venda vinculada ao Thalles, (2) venda de Fibra → única conta de Fibra; plano/aparelho/acessório → única conta móvel que mostra o GSM, ou única conta móvel. Sem associação segura, `contract_not_found_in_client_pages` (pendente; nunca "Fidelidade não criada").
 
 Em um grupo de protocolo, `groupRequiresCbcf` considera somente os produtos quando há aparelho/acessório TIM; só sem produto a operação de plano decide.
 

@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
 
 from audit_helpers import (
+    associate_client_pages, classify_contract_headings, page_shows_gsm,
     can_infer_unique_gsm_contract, contract_number_matches, contract_type_mismatch, evaluate_sale_checks, fiber_contract_row,
     fidelity_period, is_fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
@@ -254,6 +255,43 @@ class SaleCheckTests(unittest.TestCase):
         checks = evaluate_sale_checks({"61999990001": [device, upgrade]}, {"61999990001": {"status": "completed", "contracts": [contract]}})
         self.assertEqual([check["status"] for check in checks], ["no_fidelity_on_sale_date", "fidelity_active_on_sale_date"],
                          "cada venda é conferida na sua própria data")
+
+    def test_client_list_pages_link_the_fiber_account(self):
+        # Cliente com 4 códigos na tela "Buscar Clientes" (dados fictícios): móvel x2, Fibra e outra.
+        pages = [
+            {"rowIndex": 1, "contractType": "mobile", "text": "Dados do Cliente Pós-Pago\nTelefone (61) 99681-0102\nContrato 538850002"},
+            {"rowIndex": 2, "contractType": "mobile", "text": "Dados do Cliente Controle\nTelefone (61) 98123-6836"},
+            {"rowIndex": 3, "contractType": "fiber", "text": "Dados do Cliente Fiber\nInstalação 70000-000"},
+            {"rowIndex": 4, "contractType": "unknown", "text": "Conta encerrada"},
+        ]
+        fibra = _sale(saleId="f1", contract="12345102", saleKind="fibra")
+        port = _sale(saleId="p1", contract="", saleKind="plano")
+        links = associate_client_pages(pages, [fibra, port], "61996810102")
+        self.assertIn((3, ["f1"], "unique_fiber_row"), links, "a Fibra vai para a única conta de Fibra")
+        self.assertIn((1, ["p1"], "unique_phone_row"), links, "a linha móvel vai para a conta que mostra o GSM")
+        # Número do contrato visível numa conta: vale o número.
+        self.assertEqual(associate_client_pages(pages, [_sale(saleId="x", contract="538850002", saleKind="plano")], "61996810102"),
+                         [(1, ["x"], "exact_contract_in_page")])
+        # Uma conta não lida: nada por tipo (só o número exato).
+        broken = pages[:3] + [{"rowIndex": 4, "error": True}]
+        self.assertEqual(associate_client_pages(broken, [fibra], "61996810102"), [])
+        # Duas contas de Fibra: ambíguo.
+        two = pages + [{"rowIndex": 5, "contractType": "fiber", "text": ""}]
+        self.assertEqual(associate_client_pages(two, [fibra], "61996810102"), [])
+        # Venda sem vínculo com o Thalles nunca é associada por tipo.
+        self.assertEqual(associate_client_pages(pages, [_sale(saleId="f2", contract="", saleKind="fibra", transactionMatched=False)], "61996810102"), [])
+
+    def test_client_list_without_link_is_pending_not_fidelity_error(self):
+        result = {"status": "completed", "clientList": True, "contracts": []}
+        self.assertEqual(self.check(_sale(), result), "contract_not_found_in_client_pages")
+        self.assertEqual(self.check(_sale(), {"status": "completed", "contracts": []}), "contract_not_matched")
+
+    def test_contract_type_and_phone_on_page(self):
+        self.assertEqual(classify_contract_headings(["", "Dados do Cliente Fiber"]), "fiber")
+        self.assertEqual(classify_contract_headings(["Dados do Cliente Pós-Pago"]), "mobile")
+        self.assertEqual(classify_contract_headings(["Contrato"]), "unknown")
+        self.assertTrue(page_shows_gsm("Telefone: (61) 99681-0102", "5561996810102"))
+        self.assertFalse(page_shows_gsm("Contrato 61996810102999", "61996810102"))
 
 
 if __name__ == "__main__":
