@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.3";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.4";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -778,7 +778,7 @@
         " linhas auditáveis · Thales " + summary.thallesEligible + " registros elegíveis em " + thallesFile.sheets.length + " aba(s) · " +
         state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão" +
         (ignoredText ? ". Fora do escopo (não contam): " + ignoredText : "") + ".";
-      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, ativação/migração Express/Fit, acessórios de terceiros, alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales). Plano Dependente é auditado (deve constar no Datasys e no Thales), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. Aparelho, acessório TIM e Fibra exigem fidelização própria no CBCF. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, planos Express/Controle Fit, aparelho pré da aba Diversos, acessórios de terceiros, alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales). Plano Dependente é auditado (deve constar no Datasys e no Thales, com contrato), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. Ativação, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem fidelização no CBCF; aparelho vendido na base exige só o contrato no Thales. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();

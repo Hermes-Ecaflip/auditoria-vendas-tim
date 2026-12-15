@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 1.1.4 — 15/12/2026
+
+Regras enviadas pela gerência:
+
+- **Ativação, migração e troca de plano, com ou sem aparelho:** contrato no Thalles e fidelização no CBCF. O aparelho vendido junto com essas operações passa a exigir o CBCF da operação.
+- **Aparelho vendido na base** (troca de aparelho, `fid_base`, sem operação de plano no protocolo): só contrato no Thalles, sem CBCF.
+- **Dependente** (ativação, migração ou troca de plano): passa a exigir o contrato no Thalles; continua sem CBCF.
+- **Aparelho pré vendido na aba Diversos:** fora da auditoria (motivo "Aparelho pré-pago vendido na aba Diversos").
+- **Express e Controle Fit:** fora da auditoria em qualquer operação (antes só ativação/migração; troca de plano e portabilidade entravam).
+- Versão das regras `2026.12.15-r8`.
+
 ## 1.1.3 — 14/12/2026
 
 - **Aparelho e Fibra exigem fidelização própria no CBCF** (decisão do responsável). Antes só acessório TIM e planos iam ao CBCF. Sem consulta CBCF, a venda fica pendente; sem fidelização vigente na data, vira erro de fidelidade.
