@@ -364,9 +364,14 @@ test(28, "Fidelização ativa na data aprova quando os demais critérios atendem
 });
 test(29, "Fidelização fora da data é erro quando CBCF é obrigatório", () => {
   const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
-  for (const status of ["no_fidelity_on_sale_date", "no_contract_found", "contract_not_matched", "no_fidelity_rows"]) {
+  for (const status of ["no_fidelity_on_sale_date", "no_contract_found", "no_fidelity_rows"]) {
     const audit = run([s], { cbcf: status });
     assert.equal(category(audit, only(audit, s)), "error", status);
+  }
+  // Contrato não localizado não prova falta de fidelização (o número do Datasys pode não ser o do CBCF).
+  for (const status of ["contract_not_matched", "contract_not_found_in_client_pages"]) {
+    const audit = run([s], { cbcf: status });
+    assert.equal(category(audit, only(audit, s)), "pending", status);
   }
 });
 test(30, "Venda sem necessidade de CBCF não exige fidelidade nem é enviada ao CBCF", () => {

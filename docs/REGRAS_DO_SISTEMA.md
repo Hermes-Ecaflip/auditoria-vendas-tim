@@ -667,7 +667,8 @@ Por venda, o agente devolve também `saleChecks` (calculado em `audit_helpers.ev
 | `cbcf_lookup_error` | Falha técnica na consulta do GSM. | Pendente |
 | `person_search_incomplete` | Pesquisa complementar por CPF/CNPJ não concluída. | Pendente |
 | `search_result_unrecognized` | Tela de resultado sem contrato e sem mensagem explícita de ausência. | Pendente |
-| `contract_not_matched` | Contratos encontrados, nenhum com o número exato da venda. | Erro (se CBCF exigido) |
+| `contract_not_matched` | Contratos encontrados, nenhum com o número da venda e nenhuma associação segura pela linha ou pelo tipo. | Pendente (desde 1.1.6; antes era erro) |
+| `contract_not_found_in_client_pages` | Busca caiu em "Buscar Clientes" (várias contas) e nenhuma conta pôde ser associada. | Pendente |
 
 Quando há fidelizações em vários períodos e ao menos uma vigente na data, o resultado é vigente, mesmo que outra linha tenha data incompleta.
 
@@ -685,7 +686,6 @@ O resultado é classificado como **erro/reprovado** quando:
 - há falha de documentação exigida, como contrato do aparelho/plano/fibra/acessório TIM não localizado no Thalles;
 - a venda exige CBCF e recebe um dos status que indicam falta de contrato/fidelização:
   - `no_contract_found`;
-  - `contract_not_matched`;
   - `no_fidelity_rows`;
   - `no_fidelity_on_sale_date`;
 - a venda exige CBCF e a vigência não cobre a data da venda.
@@ -733,11 +733,13 @@ Uma operação que não exige CBCF pode passar sem essa consulta, mas continua p
 A função que reconhece “fidelidade não criada” considera exatamente os status:
 
 - `no_contract_found`;
-- `contract_not_matched`;
 - `no_fidelity_rows`;
 - `no_fidelity_on_sale_date`.
 
 Já estes status são inconclusivos/pendentes, não “fidelidade não criada”:
+
+- `contract_not_matched` (desde 1.1.6: o número do relatório pode não ser o contrato CBCF);
+- `contract_not_found_in_client_pages`;
 
 - `fidelity_read_incomplete`;
 - `period_indeterminate`;
@@ -784,6 +786,8 @@ A regra de `requiresCbcfForSale` é:
 Se o contrato aberto for de outro tipo (venda de Fibra em contrato móvel ou o contrário), a venda fica pendente com `contract_type_mismatch`. Quando há fidelização vigente, o motivo (ex.: "Multa TIM Controle", "Multa Desc Aparelho Fibra") aparece no resultado para o auditor conferir se é a fidelização do produto. A distinção automática pelo motivo ainda depende de homologação (H17).
 
 **Cliente com várias contas (desde 1.1.6).** Às vezes a busca do GSM cai na tela "Buscar Clientes" (Código do Cliente · Nome · Resp. Pagamento), com uma linha por conta do cliente (móvel, Fibra…) e sem telefone ou número de contrato. O agente abre cada conta (até 10, somente leitura; o texto da página fica só em memória) e associa: (1) a conta cuja página mostra o número de contrato da venda (`exact_contract_in_page`); senão, com todas as contas lidas e a venda vinculada ao Thalles, (2) venda de Fibra → única conta de Fibra; plano/aparelho/acessório → única conta móvel que mostra o GSM, ou única conta móvel. Sem associação segura, `contract_not_found_in_client_pages` (pendente; nunca "Fidelidade não criada").
+
+**Número de contrato que não aparece no CBCF (desde 1.1.6, todo tipo de venda).** A coluna Contrato do Datasys nem sempre traz o contrato CBCF. Quando o número não aparece na lista, a venda segue as mesmas associações de uma venda sem número (contrato único, telefone, linha, conta de Fibra) e o resultado registra que o número do relatório não apareceu. Sem associação, `contract_not_matched` é **pendente**: "Erro de fidelidade — Fidelidade não criada" só vale para `no_contract_found` (mensagem explícita do CBCF), `no_fidelity_rows` e `no_fidelity_on_sale_date`.
 
 Em um grupo de protocolo, `groupRequiresCbcf` considera somente os produtos quando há aparelho/acessório TIM; só sem produto a operação de plano decide.
 

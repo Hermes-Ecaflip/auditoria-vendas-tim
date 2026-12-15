@@ -548,7 +548,7 @@
   function isTerminalAuditResult(row) {
     const check = row.cbcfSaleCheck?.status;
     return resultState(row).released || categoryOf(row) === "error" ||
-      ["no_contract_found", "contract_not_matched", "no_fidelity_rows", "no_fidelity_on_sale_date", "cbcf_lookup_error"].includes(check);
+      ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date", "cbcf_lookup_error"].includes(check);
   }
   // Aplica os filtros escolhidos pelo usuário aos resultados.
   function filteredResults() {

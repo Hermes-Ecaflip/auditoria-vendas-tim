@@ -125,7 +125,7 @@ class SaleCheckTests(unittest.TestCase):
         result = {"status": "no_contract_found", "noResultConfirmed": True, "personSearches": [{"status": "error"}]}
         self.assertEqual(self.check(_sale(), result), "person_search_incomplete")
 
-    def test_contract_not_matched_is_error_status(self):
+    def test_contract_not_matched_status(self):
         result = {"status": "completed", "contracts": [_contract([], sale_id="outra")]}
         self.assertEqual(self.check(_sale(), result), "contract_not_matched")
 
@@ -292,6 +292,20 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(classify_contract_headings(["Contrato"]), "unknown")
         self.assertTrue(page_shows_gsm("Telefone: (61) 99681-0102", "5561996810102"))
         self.assertFalse(page_shows_gsm("Contrato 61996810102999", "61996810102"))
+
+    def test_contract_number_not_in_cbcf_falls_back_to_line_or_type(self):
+        rows = [{"Criação": "01/01/2026", "Expiração": "01/01/2028"}]
+        contract = _contract(rows)
+        contract["associationMethod"] = "unique_phone_row"
+        check = evaluate_sale_checks({"61999990001": [_sale(contract="98072597")]}, {"61999990001": {"status": "completed", "contracts": [contract]}})[0]
+        self.assertEqual(check["status"], "fidelity_active_on_sale_date")
+        self.assertIn("não aparece no CBCF", check["label"])
+        exact = _contract(rows)
+        check = evaluate_sale_checks({"61999990001": [_sale()]}, {"61999990001": {"status": "completed", "contracts": [exact]}})[0]
+        self.assertNotIn("não aparece no CBCF", check["label"])
+        mobile = ["(61) 99681-0102", "538850002", "Ativo"]
+        sales = [_sale(saleId="a", contract="98072597", saleKind="aparelho"), _sale(saleId="b", contract="", saleKind="plano")]
+        self.assertEqual(line_contract_row([mobile], sales, "61996810102"), 1)
 
 
 if __name__ == "__main__":
