@@ -1,6 +1,6 @@
 #define AppName "Auditoria de Vendas TIM - Telecel"
 #ifndef AppVersion
-#define AppVersion "1.1.4"
+#define AppVersion "1.1.5"
 #endif
 #define AppPublisher "Grupo Telecel"
 #define AppExeName "TelecelBoth.exe"
@@ -24,6 +24,8 @@ SetupIconFile=..\build\windows\both-app.ico
 #endif
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
+CloseApplications=force
+RestartApplications=no
 
 [Files]
 Source: "..\dist\TelecelBoth\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -41,3 +43,15 @@ Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; GroupDesc
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Instalando componente Microsoft WebView2..."; Flags: waituntilterminated
 Filename: "{app}\{#AppExeName}"; Description: "Abrir Auditoria Telecel"; Flags: postinstall nowait skipifsilent
+
+[Code]
+// Encerra uma cópia do app ainda aberta (ou presa em segundo plano) antes de copiar os arquivos;
+// sem isso o Windows bloqueia _internal\base_library.zip e a porta local 8000 continua ocupada.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
+  Result := '';
+end;
