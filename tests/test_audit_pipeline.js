@@ -376,15 +376,23 @@ test(30, "Venda sem necessidade de CBCF não exige fidelidade nem é enviada ao 
   assert.equal(row.cbcfRequired, false);
   assert.equal(category(audit, row), "released");
 });
-test("30b", "Aparelho exige fidelização própria no CBCF (decisão de 14/12/2026)", () => {
-  const s = sale({ datasys: [DEVICE], thalles: [TH_DEVICE] });
-  const waiting = run([s]);
-  assert.equal(only(waiting, s).cbcfRequired, true);
-  assert.equal(only(waiting, s).cbcfSaleCheck.status, "pending");
-  assert.equal(category(waiting, only(waiting, s)), "pending", "sem consulta CBCF não é liberado");
-  assert.equal(category(run([s], { cbcf: "fidelity_active_on_sale_date" }), only(run([s], { cbcf: "fidelity_active_on_sale_date" }), s)), "released");
-  const missing = run([s], { cbcf: "no_fidelity_on_sale_date" });
-  assert.equal(category(missing, only(missing, s)), "error");
+test("30b", "Aparelho: na base só contrato Thalles; com ativação, migração ou troca de plano exige CBCF (regra da gerência)", () => {
+  const base = sale({ datasys: [DEVICE], thalles: [TH_DEVICE] });
+  const audit = run([base], { cbcf: () => { throw new Error("aparelho da base não vai ao CBCF"); } });
+  assert.equal(only(audit, base).cbcfRequired, false);
+  assert.equal(category(audit, only(audit, base)), "released");
+  const upgrade = sale({ datasys: [DEVICE, { operation: "UPGRADE_POS", modality: "UPGRADE PÓS-PÓS", plan: "TIM Black" }], thalles: [TH_DEVICE, { operation: "trc_plano", plan: "TIM Black" }] });
+  const waiting = run([upgrade]);
+  assert.equal(only(waiting, upgrade).cbcfRequired, true);
+  assert.equal(category(waiting, only(waiting, upgrade)), "pending", "sem consulta CBCF não é liberado");
+  const missing = run([upgrade], { cbcf: "no_fidelity_on_sale_date" });
+  assert.equal(category(missing, only(missing, upgrade)), "error");
+});
+test("30c", "Aparelho pré-pago da aba Diversos fica fora do Thalles e do CBCF (regra da gerência)", () => {
+  const s = sale({ datasys: [{ ...DEVICE, operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO" }], thalles: [] });
+  const audit = run([s]);
+  assert.equal(byName(audit, s).length, 0);
+  assert.equal(reasons(audit).aparelho_pre_diversos, 1);
 });
 test(31, "Loja não identificada fica fora dos totais", () => {
   const s = sale({ store: "", datasys: [ATIV], thalles: [TH_ATIV] });
@@ -458,15 +466,12 @@ test("R7", "Data da venda vem do Datasys quando o Thalles registra outra data", 
   assert.equal(row.saleDate, "2026-11-10");
   assert.notEqual(row.saleDateAmbiguous, true, "data do Thalles não torna a data da venda ambígua");
 });
-test("R8", "Troca de plano e portabilidade para Express/Fit entram, sem CBCF (decisão D02)", () => {
+test("R8", "Troca de plano e portabilidade para Express/Controle Fit ficam fora (regra da gerência, D02)", () => {
   const trc = sale({ datasys: [{ operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Controle Express" }], thalles: [{ operation: "Troca de plano", plan: "TIM Controle Express" }] });
   const port = sale({ datasys: [{ operation: "PORT_POS", modality: "Portabilidade", plan: "TIM Pós Fit" }], thalles: [{ operation: "Portabilidade", plan: "TIM Pós Fit" }] });
   const audit = run([trc, port]);
-  for (const item of [trc, port]) {
-    const row = only(audit, item);
-    assert.equal(row.cbcfRequired, false, item.name);
-    assert.equal(category(audit, row), "released", item.name);
-  }
+  for (const item of [trc, port]) assert.equal(byName(audit, item).length, 0, item.name);
+  assert.ok(reasons(audit).plano_express_fit >= 4, JSON.stringify(reasons(audit)));
   assert.equal(require("../src/audit-match.js").filterEligibleCbcfSales(audit.results).length, 0);
 });
 test("R9", "Registro só no Thalles com falha comprovada é erro (decisão D04)", () => {

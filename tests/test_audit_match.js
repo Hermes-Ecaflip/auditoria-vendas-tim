@@ -1,7 +1,7 @@
 // TESTES DAS REGRAS DE CRUZAMENTO: correspondência, elegibilidade, exclusões e CBCF.
 const assert = require("node:assert/strict");
 const products = require("../src/audit-products.js");
-const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader } = require("../src/audit-match.js");
+const { buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults, filterChipSwapRows, filterChipSwapAuditResults, inferThallesStoreNames, isPrepaidPlanSale, isExpressOrFitPlan, isPlanSaleOperation, requiredThallesDocumentType, evaluateThallesDocumentation, requiresCbcfForSale, isChipSwapOperation, isOwnershipTransferOperation, isPlanOnlyOperation, isNonAuditableOperation, isDeviceOrAccessorySale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale, isFidelityNotCreatedStatus, isPortabilityOperation, parseDateOnly, describeAuditResult, resolveSemanticHeader, scopeExclusionReason } = require("../src/audit-match.js");
 
 const row = (gsmKey, cpfCnpjKey, transactionKey = "") => ({ gsmKey, cpfCnpjKey, transactionKey });
 
@@ -271,17 +271,53 @@ assert.equal(requiresCbcfForSale({
   operation: "fid_base",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), true, "A device sale requires its own CBCF fidelity (decision of 14/12/2026).");
+}), false, "A device sold in the base (fid_base) needs only the Thalles contract (manager rule of 15/12/2026).");
 assert.equal(requiresCbcfForSale({
   operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), true, "An apparatus-only sale requires its own CBCF fidelity.");
+}), true, "A device row whose operation is a plan activation requires the activation's CBCF fidelity.");
 assert.equal(requiresCbcfForSale({
   operation: "ativ_pos_fat",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "357066766589337"
-}), true, "A device sold with a plan activation is audited as a device and requires the device's own CBCF fidelity.");
+}), true, "A device sold with a plan activation requires CBCF fidelity (manager rule of 15/12/2026).");
+// Regras da gerência (15/12/2026).
+const baseDevice = { operation: "TROCA DE APARELHO", plan: "TIM CONTROLE 2.0", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" };
+assert.equal(requiresCbcfForSale(baseDevice), false, "Aparelho vendido na base: só contrato Thalles.");
+assert.equal(requiresCbcfForSale({ ...baseDevice, associatedPlanRequiresCbcf: true }), true,
+  "Aparelho no protocolo de uma troca de plano: contrato Thalles e fidelização CBCF.");
+for (const op of ["UPGRADE PÓS-PÓS", "MIGRAÇÃO PRÉ-PÓS", "ATIVAÇÃO CONTROLE"]) {
+  assert.equal(requiresCbcfForSale({ ...baseDevice, operation: op }), true, op + " com aparelho exige CBCF");
+}
+assert.equal(requiresCbcfForSale({ ...baseDevice, operation: "UPGRADE DEPENDENTE FAMILIA", plan: "TIM BLACK DEPENDENTE" }), false,
+  "Aparelho com operação de Dependente: só contrato Thalles.");
+const deviceProtocol = filterNonAuditableOperations([
+  { transactionKey: "9040", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" },
+  { transactionKey: "9040", operation: "UPGRADE PÓS-PÓS", plan: "TIM BLACK A 6.0" },
+  { transactionKey: "9041", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589338" },
+  { transactionKey: "9042", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589339" },
+  { transactionKey: "9042", operation: "UPGRADE PÓS-PÓS", plan: "TIM CONTROLE FIT MENSAL 1.0" }
+], []);
+assert.deepEqual(deviceProtocol.datasys.map(row => [row.transactionKey, requiresCbcfForSale(row)]), [["9040", true], ["9041", false], ["9042", false]],
+  "Troca de plano com aparelho exige CBCF; aparelho na base ou com plano Controle Fit, não.");
+const prepaidDevice = { operation: "ATIVAÇÃO PRÉ-PAGO", plan: "TIM PRÉ TOP", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" };
+const diversosDevice = { modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" };
+for (const row of [prepaidDevice, diversosDevice, { ...baseDevice, operation: "Venda Diversos" }]) {
+  assert.equal(scopeExclusionReason(row), "aparelho_pre_diversos", JSON.stringify(row.operation || row.modality));
+  assert.equal(requiresCbcfForSale(row), false);
+}
+assert.equal(scopeExclusionReason(baseDevice), "", "aparelho da base continua na auditoria");
+for (const row of [
+  { operation: "trc_plano", plan: "TIM Controle Express" },
+  { operation: "port_pos", plan: "TIM Pós Fit" },
+  { operation: "UPGRADE PÓS-PÓS", plan: "TIM CONTROLE FIT MENSAL 1.0" },
+  { operation: "ativ_pos_fat", plan: "TIM MAIS CONTROLE A EXPRESS" }
+]) {
+  assert.equal(scopeExclusionReason(row), "plano_express_fit", row.operation + " " + row.plan);
+}
+assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Black Dependente" }), "Plano faturado",
+  "Dependente exige o contrato no Thalles (regra da gerência).");
 assert.equal(requiresCbcfForSale({ operation: "VENDA_FIBRA", modality: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }), true,
   "Fibra requires its own CBCF fidelity (decision of 14/12/2026).");
 assert.equal(requiresCbcfForSale({ operation: "ATIV_PRE", raw: { "Grupo Estoque": "Fibra" }, plan: "TIM Pré Top" }), false,
@@ -295,8 +331,8 @@ assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_fat", plan: 
 assert.equal(requiredThallesDocumentType({ operation: "migr_pre_pos_exp", plan: "TIM Black Express" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "ativ_pos_fat", plan: "TIM Controle FIT" }), "");
 assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Controle Smart" }), "Plano faturado");
-assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), "",
-  "Dependente é auditado, mas não exige documento de plano faturado (decisão D11 em docs/HOMOLOGACAO.md).");
+assert.equal(requiredThallesDocumentType({ operation: "trc_plano", plan: "TIM Black Dependente Família" }), "Plano faturado",
+  "Dependente exige o contrato no Thalles (regra da gerência de 15/12/2026; decisão D11).");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Fibra" }, operation: "Venda Fibra" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ operation: "venda_servico", plan: "TIM Fibra 600M" }), "Fibra");
 assert.equal(requiredThallesDocumentType({ raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" } }), "Aparelho");

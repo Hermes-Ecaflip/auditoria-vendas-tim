@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.3** (regras `2026.12.14-r7`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.4** (regras `2026.12.15-r8`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -245,15 +245,15 @@ No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da l
 
 **Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma operação ainda elegível, somente a linha fora do escopo é retirada. Uma venda de aparelho ou acessório TIM continua sendo auditada como produto; uma ativação/migração somente de plano Express ou Fit continua excluída.
 
-### 6.3 Ativação e migração Express/Fit; plano Dependente
+### 6.3 Express/Controle Fit; aparelho pré da aba Diversos; plano Dependente
 
-As operações de ativação e migração que representem somente a contratação de plano entram no volume auditável por padrão. São excluídas apenas quando o plano é **Express ou Fit**. A regra é aplicada antes do vínculo por protocolo/Siebel, no Datasys e no Thalles; as linhas excluídas não geram resultado, pendência, documentação de plano nem consulta CBCF.
+As operações de plano entram no volume auditável por padrão. Desde 1.1.4 (regra da gerência) são excluídas quando o plano é **Express ou Controle Fit, em qualquer operação** — ativação, migração, troca de plano ou portabilidade. Aparelho pré-pago vendido na aba Diversos também é excluído (`aparelho_pre_diversos`). A regra é aplicada antes do vínculo por protocolo/Siebel, no Datasys e no Thalles; as linhas excluídas não geram resultado, pendência, documentação de plano nem consulta CBCF.
 
-**Plano Dependente é auditado.** Ativação, migração, troca de plano e portabilidade Dependente (inclusive descrições como “Dependente Família”, “Dep.” e “Portabilidade Dependente Família”) devem constar no Datasys **e** no Thalles: são cruzadas por protocolo, entram nos totais e seguem as validações de vínculo, Green e campos. A única diferença é que **não são consultadas no CBCF**, porque Dependente não gera fidelidade (`cbcfRequired = false`). Também não exigem o documento de “Plano faturado” (decisão D11 em `docs/HOMOLOGACAO.md`). Dependente só em uma das fontes fica pendente (exclusivo), nunca é descartado.
+**Plano Dependente é auditado.** Ativação, migração, troca de plano e portabilidade Dependente (inclusive descrições como “Dependente Família”, “Dep.” e “Portabilidade Dependente Família”) devem constar no Datasys **e** no Thalles: são cruzadas por protocolo, entram nos totais e seguem as validações de vínculo, Green e campos. A única diferença é que **não são consultadas no CBCF**, porque Dependente não gera fidelidade (`cbcfRequired = false`). Desde 1.1.4 exigem o contrato no Thalles (documento de “Plano faturado”), conforme a regra da gerência (decisão D11 em `docs/HOMOLOGACAO.md`). Dependente só em uma das fontes fica pendente (exclusivo), nunca é descartado.
 
-**Produto prevalece sobre plano:** quando a linha representa aparelho ou acessório TIM reconhecido pelo catálogo, ela é mantida e contabilizada como produto, mesmo que a operação associada tenha código/descrição de ativação ou migração. Nesse caso, não se conta a operação de plano nem se exige validação/fidelidade de plano por causa dela. Acessório TIM continua sujeito apenas à validação própria já definida para esse produto.
+**Produto prevalece sobre plano:** quando a linha representa aparelho ou acessório TIM reconhecido pelo catálogo, ela é mantida e contabilizada como produto, mesmo que a operação associada tenha código/descrição de ativação ou migração. Nesse caso, não se conta a operação de plano nem se compara o plano. Desde 1.1.4 o aparelho exige o CBCF quando o protocolo tem ativação, migração ou troca de plano comum (ver 14.5); aparelho vendido na base exige só o contrato no Thalles. Acessório TIM continua sujeito à validação CBCF própria.
 
-Troca de plano e portabilidade comuns não são excluídas e permanecem sujeitas às demais validações de plano.
+Troca de plano e portabilidade comuns (não Express/Controle Fit) não são excluídas e permanecem sujeitas às demais validações de plano.
 
 ### 6.4 eSIM
 
@@ -517,7 +517,7 @@ O tipo documental é determinado pela operação, descrição e classificação 
 | Fibra | Grupo/descrição/plano/operação contém Fibra ou Ultrafibra. Fibra exige documento Fibra e fidelização própria no CBCF (desde 1.1.3, decisão do responsável). |
 | Aparelho | Grupo de estoque indica aparelho, tipo de produto `AP`, ou existe IMEI reconhecido. |
 | Acessório TIM | Produto pertence ao catálogo oficial de acessórios TIM. |
-| Plano faturado | Operação de plano faturado ainda elegível (por exemplo, mudança de plano comum), fora de pré-pago puro, Fit, Express e Dependente. Dependente é auditado, mas não exige esse documento; Express e Fit (ativação/migração) são excluídos. |
+| Plano faturado | Operação de plano faturado ainda elegível (por exemplo, mudança de plano comum), fora de pré-pago puro, Controle Fit e Express. Desde 1.1.4 Dependente também exige esse documento (contrato no Thalles); Express e Controle Fit são excluídos em qualquer operação. |
 
 A regra compara o número completo do contrato encontrado nas linhas Datasys com os contratos das linhas Thalles.
 
@@ -751,18 +751,31 @@ Já estes status são inconclusivos/pendentes, não “fidelidade não criada”
 - `person_search_incomplete`;
 - `search_result_unrecognized`.
 
-A classificação de erro por fidelidade também é condicionada a `cbcfRequired === true`. Desde 1.1.3 aparelho, acessório TIM e Fibra exigem fidelização própria no CBCF; só Dependente, Express/Fit e o que está fora do escopo não vão ao CBCF.
+A classificação de erro por fidelidade também é condicionada a `cbcfRequired === true`. Desde 1.1.4 (regras da gerência): ativação, migração e troca de plano comum, com ou sem aparelho, acessório TIM e Fibra exigem fidelização no CBCF; Dependente e aparelho vendido na base exigem só o contrato no Thalles; Express/Controle Fit, aparelho pré da aba Diversos e o que está fora do escopo não entram.
 
 ### 14.5 Operações que exigem CBCF
 
-A regra atual de `requiresCbcfForSale` é:
+Regras enviadas pela gerência em 15/12/2026 (implementadas na 1.1.4):
 
-1. pré-pago puro e ativação/migração somente de plano Express ou Fit: não entram na auditoria e não exigem CBCF;
-2. plano Dependente (ativação, migração, troca, portabilidade): **entra na auditoria**, mas não exige nem envia ao CBCF porque não gera fidelidade;
-3. aparelho: é contado como produto e exige fidelização própria no CBCF (desde 1.1.3, decisão do responsável de 14/12/2026); não herda a classificação do plano associado;
-4. acessório TIM do catálogo: é contado como produto e mantém sua validação CBCF própria;
-5. operação de plano ainda elegível — ativação de plano comum faturado, migração para plano comum faturado (inclusive pré → pós), troca de plano comum ou portabilidade comum: exige CBCF, exceto Fit/Express/Dependente;
-6. Fibra: exige documentação Fibra e fidelização própria no CBCF (desde 1.1.3).
+| Venda | Contrato no Thalles | Fidelização CBCF |
+|---|---|---|
+| Ativação (com ou sem aparelho) | Sim | Sim |
+| Migração (com ou sem aparelho) | Sim | Sim |
+| Troca de plano (com ou sem aparelho) | Sim | Sim |
+| Dependente (ativação, migração ou troca de plano) | Sim | Não |
+| Aparelho vendido na base | Sim | Não |
+| Aparelho pré vendido na aba Diversos | Desconsiderado | Desconsiderado |
+| Plano Express ou Controle Fit | Desconsiderado | Desconsiderado |
+
+A regra de `requiresCbcfForSale` é:
+
+1. pré-pago puro e plano Express ou Controle Fit **em qualquer operação** (ativação, migração, troca de plano, portabilidade): não entram na auditoria (`plano_express_fit`);
+2. aparelho pré-pago vendido na aba Diversos: não entra na auditoria (`aparelho_pre_diversos`). É reconhecido pela modalidade "Diversos" / "Aparelho | Acessórios | Garantia/Seguro" ou por aparelho com plano/operação pré-pago;
+3. plano Dependente (ativação, migração, troca, portabilidade): entra na auditoria e exige o contrato no Thalles (documento de plano faturado), mas não vai ao CBCF;
+4. aparelho: exige CBCF quando a própria linha ou outra linha do mesmo protocolo é ativação, migração, troca de plano ou portabilidade de plano comum (`planOperationRequiresCbcf`, marcado em `associatedPlanRequiresCbcf`). Aparelho vendido na base (troca de aparelho, `fid_base`, venda sem operação de plano) ou com operação de Dependente/Express/Fit exige só o contrato no Thalles;
+5. acessório TIM do catálogo: validação CBCF própria (a gerência não citou; regra anterior mantida);
+6. ativação, migração para plano faturado (inclusive pré → pós), troca de plano comum ou portabilidade comum: contrato no Thalles e CBCF;
+7. Fibra: documentação Fibra e fidelização no CBCF (decisão do responsável de 14/12/2026; a gerência não citou).
 
 **Escolha do contrato no CBCF por tipo (desde 1.1.3).** O Both envia ao agente o tipo da venda (plano, aparelho, acessório TIM ou Fibra). Na lista de contratos do cadastro, o contrato de Fibra aparece com telefone zerado e "Fiber" (ex.: `(00) 00000-0000 | Fiber | Ativo`). Sem número de contrato no relatório:
 - venda de Fibra: usa a única linha de Fibra da lista (`unique_fiber_row`, "Associação pelo tipo"); nenhuma ou várias → pendente;
@@ -1058,13 +1071,13 @@ Toda mudança em regra de negócio deve atualizar este documento e adicionar/aju
 
 1. Siebel/Protocolo é a chave transacional prioritária; GSM sozinho nunca aprova vínculo.
 2. Fallback só é aceito com combinações únicas e sem conflitos conhecidos.
-3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, ativação/migração Express ou Fit, acessórios de terceiros, alterações cadastrais, tentativas do Thalles sem pacote e loja não identificada ficam fora do escopo (IGNORADO). **Plano Dependente entra na auditoria e não vai ao CBCF.** Ativação/migração para plano comum faturado — inclusive pré → pós e TIM Black sem aparelho — entra.
+3. Troca de chip, troca de titularidade, eSIM, pré-pago puro, Express ou Controle Fit (qualquer operação), aparelho pré da aba Diversos, acessórios de terceiros, alterações cadastrais, tentativas do Thalles sem pacote e loja não identificada ficam fora do escopo (IGNORADO). **Plano Dependente entra na auditoria, exige o contrato no Thalles e não vai ao CBCF.** Ativação/migração para plano comum faturado — inclusive pré → pós e TIM Black sem aparelho — entra.
 4. Uma linha fora do escopo não elimina uma linha de aparelho/acessório TIM elegível que compartilhe o protocolo; nesse caso, somente o produto é contado.
 5. Duplicidades e ambiguidades são preservadas para revisão; não são resolvidas por escolha arbitrária.
 6. Green no Thalles e fidelização no CBCF são evidências separadas.
 7. CBCF só recebe vendas elegíveis e vinculadas; contrato precisa ser exato ou inferido por regra única conservadora.
 8. A fidelização é avaliada pela vigência na data da venda, usando as abas correntes e terminadas.
 9. Falha de leitura ou período inconclusivo é pendência; contrato/fidelização ausente em venda elegível é erro de fidelidade.
-10. Aparelho é contado como produto e exige fidelização própria no CBCF (desde 1.1.3), mesmo quando a linha contém código de ativação/migração. Acessório TIM é contado como produto e mantém sua validação própria; alterações de plano dependente são excluídas.
+10. Aparelho é contado como produto. Exige CBCF quando o protocolo tem ativação, migração ou troca de plano comum; vendido na base, exige só o contrato no Thalles (desde 1.1.4). Acessório TIM é contado como produto e mantém sua validação própria; alterações de plano dependente são excluídas.
 11. Relatórios permitem filtros e anotações em cópia Excel, sem alterar fontes nem histórico.
 12. A sincronização central é opcional e separada da sessão CBCF local.

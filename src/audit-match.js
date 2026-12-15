@@ -462,10 +462,20 @@
   // ativação ou migração somente de plano.
   // Dependente NÃO é excluído: deve constar no Datasys e no Thalles (cruzamento, documentação
   // e totais); só não é consultado no CBCF, porque não gera fidelidade (ver requiresCbcfForSale).
+  // Regra da gerência (15/12/2026): planos Express e Controle Fit ficam fora do Thalles e do CBCF
+  // em qualquer operação (ativação, migração, troca de plano, portabilidade). Produto não entra aqui.
   function isPlanOnlyOperation(row) {
     if (isDeviceOrAccessorySale(row)) return false;
-    const kinds = operationKinds(row);
-    return (kinds.activation || kinds.migration) && isExpressOrFitPlan(row);
+    return isExpressOrFitPlan(row);
+  }
+
+  // Regra da gerência: aparelho pré-pago vendido na aba Diversos do Datasys fica fora do Thalles e do
+  // CBCF. Reconhecido pela modalidade "Diversos" / "Aparelho | Acessórios | Garantia/Seguro" ou por
+  // aparelho com plano/operação pré-pago.
+  function isPrepaidDiversosDevice(row) {
+    if (!isDeviceSale(row)) return false;
+    const op = operationText(row);
+    return /diversos/.test(op) || /aparelhoacessorios?garantia|garantiaseguro/.test(op) || isPrepaidPlanSale(row);
   }
 
   // Motivo de exclusão de escopo de uma linha isolada ("" quando a linha está no escopo).
@@ -498,6 +508,7 @@
     if (isRegistrationChangeOperation(row)) return "alteracao_cadastral";
     if (isOwnershipTransferOperation(row)) return "troca_titularidade";
     if (isThirdPartyAccessorySale(row)) return "acessorio_terceiro";
+    if (isPrepaidDiversosDevice(row)) return "aparelho_pre_diversos";
     if (isDeviceOrAccessorySale(row)) return "";
     if (isEsimOperation(row)) return "esim";
     if (isPlanOnlyOperation(row)) return "plano_express_fit";
@@ -521,7 +532,8 @@
     fora_do_periodo: "Pacote do Thalles com data fora do período do Datasys",
     esim: "eSIM / troca de tecnologia eSIM",
     plano_dependente: "Plano dependente",
-    plano_express_fit: "Plano Express ou Fit (ativação/migração somente de plano)",
+    plano_express_fit: "Plano Express ou Controle Fit",
+    aparelho_pre_diversos: "Aparelho pré-pago vendido na aba Diversos",
     pre_pago: "Pré-pago puro",
     acessorio_terceiro: "Acessório de terceiro",
     associado_a_produto: "Plano associado a aparelho/acessório TIM (somente o produto é contado)"
@@ -547,7 +559,22 @@
       const key = transactionOf(row);
       if (key && !reasonOf(row) && isDeviceOrAccessorySale(row)) productTransactions.add(key);
     });
-    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro",
+    // Aparelho vendido com ativação, migração ou troca de plano exige o CBCF da operação de plano do
+    // mesmo protocolo; aparelho vendido na base (sem essa operação) exige só o contrato no Thalles.
+    const planCbcfTransactions = new Set();
+    [...datasys, ...thalles].forEach(row => {
+      const key = transactionOf(row);
+      if (key && productTransactions.has(key) && !reasonOf(row) && !isDeviceOrAccessorySale(row) && planOperationRequiresCbcf(row)) {
+        planCbcfTransactions.add(key);
+      }
+    });
+    [...datasys, ...thalles].forEach(row => {
+      const key = transactionOf(row);
+      if (key && planCbcfTransactions.has(key) && isDeviceOrAccessorySale(row)) {
+        try { row.associatedPlanRequiresCbcf = true; } catch (_) {}
+      }
+    });
+    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "aparelho_pre_diversos",
       "tentativa_sem_pacote", "tentativa_identidade_reprovada", "alteracao_cadastral"]);
     const ignoredDatasys = [];
     const ignoredThalles = [];
@@ -617,14 +644,23 @@
   // ------------------------------------------------------------
   // CBCF e documentação.
   // ------------------------------------------------------------
-  // Regra de exigência de fidelização CBCF (definida pelo responsável em 14/12/2026):
-  // - acessório TIM, aparelho e Fibra: exigem fidelização própria no CBCF;
-  // - aparelho e acessório não herdam a fidelidade nem a classificação do plano associado;
-  // - fora do escopo, pré-pago, Express/Fit e Dependente (não gera fidelidade): não consulta;
-  // - ativação, migração, troca/upgrade e portabilidade de plano comum: exige.
+  // Operação de plano que gera fidelização: ativação, migração, troca/upgrade ou portabilidade de plano
+  // comum. Pré-pago, eSIM, Dependente (não gera fidelidade) e Express/Controle Fit não geram.
+  function planOperationRequiresCbcf(row) {
+    if (isEsimOperation(row) || isPrepaidPlanSale(row) || isDependentPlan(row) || isExpressOrFitPlan(row)) return false;
+    return isPlanSaleOperation(row);
+  }
+
+  // Regra de exigência de fidelização CBCF (regras da gerência de 15/12/2026):
+  // - ativação, migração e troca de plano (com ou sem aparelho): contrato no Thalles e fidelização CBCF;
+  // - aparelho vendido na base (sem ativação/migração/troca de plano no protocolo): só contrato Thalles;
+  // - Dependente: só contrato Thalles; Express/Controle Fit e aparelho pré da aba Diversos: fora;
+  // - acessório TIM: validação CBCF própria; Fibra: fidelização no CBCF (decisão de 14/12/2026).
   function requiresCbcfForSale(row) {
     if (isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isThirdPartyAccessorySale(row)) return false;
-    if (isTimAccessorySale(row) || isDeviceSale(row)) return true;
+    if (isPrepaidDiversosDevice(row)) return false;
+    if (isTimAccessorySale(row)) return true;
+    if (isDeviceSale(row)) return row?.associatedPlanRequiresCbcf === true || planOperationRequiresCbcf(row);
     if (isEsimOperation(row) || isPlanOnlyOperation(row) || isPrepaidPlanSale(row)) return false;
     if (isDependentPlan(row)) return false; // Dependente não gera fidelidade: audita, mas não vai ao CBCF.
     if (isFiberSale(row)) return true;
@@ -646,7 +682,8 @@
     if (stock.includes("fibra") || isFiberSale(row)) return "Fibra";
     if (isDeviceSale(row)) return "Aparelho";
     if (isTimAccessorySale(row)) return "Acessório TIM";
-    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row) && !isDependentPlan(row)) return "Plano faturado";
+    // Dependente também exige o contrato no Thalles (regra da gerência); só não vai ao CBCF.
+    if (isPlanSaleOperation(row) && !isPrepaidPlanSale(row) && !isExpressOrFitPlan(row)) return "Plano faturado";
     return "";
   }
 
@@ -922,6 +959,7 @@
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, isExpressOrFitPlan, isDependentPlan,
+    isPrepaidDiversosDevice, planOperationRequiresCbcf,
     isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
     itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS,
