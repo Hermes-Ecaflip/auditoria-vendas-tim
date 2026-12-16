@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.6";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.7";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -682,7 +682,8 @@
     const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
       .filter(([,items]) => Array.isArray(items) && items.length)
       .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,6).map(item =>
-        '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado")+
+        '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+ (label === "Thales" ? ' · ID do pacote '+escapeHtml(item.packageId || item.order || "não informado")+' · Protocolo '+escapeHtml(item.protocol || "não informado")
+          : ' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado"))+
         ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Operação '+escapeHtml(item.operation || "—")+' · Plano '+escapeHtml(item.plan || "não informado")+
         ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
         ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+(item.status ? ' · Status '+escapeHtml(item.status) : '')+'</small>').join("")+
@@ -693,6 +694,7 @@
       field("LOJA", selected.store)+field("VENDEDOR", selected.seller)+
       field("CPF/CNPJ", selected.cpfCnpj || (selected.cpfCnpjAmbiguous ? "Ambíguo" : "Não informado"))+
       field("CONTRATO", selected.contract || (selected.contractAmbiguous ? "Ambíguo" : "Não informado"))+
+      field("ID DO PACOTE THALES", window.TelecelAuditReport.packageIdsOf(selected) || "Sem pacote vinculado")+
       field("DATA DA VENDA", selected.saleDate || (selected.saleDateAmbiguous ? "Ambígua" : "Não identificada"))+
       field("PROTOCOLO / PACOTE", selected.protocol || selected.groupTransaction || "Não identificado")+
       field("TIPO DE OPERAÇÃO", (selected.primaryOperation ? selected.primaryOperation + " · " : "") + (selected.operation || "Não informado"))+

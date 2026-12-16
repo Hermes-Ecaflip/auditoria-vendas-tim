@@ -34,13 +34,18 @@
   const SALE_HEADERS = [
     "ID auditoria", "Situação", "Resultado detalhado", "Motivo / evidência", "Ação recomendada",
     "Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor",
-    "Operação", "Operação principal", "Plano", "Protocolo / ordem Siebel", "Data da venda",
+    "Operação", "Operação principal", "Plano", "Protocolo / ordem Siebel", "ID do pacote Thalles", "Data da venda",
     "IMEI do aparelho", "Serial do acessório", "ICCID",
     "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
     "Documentação exigida", "CBCF exigido", "Situação CBCF", "Origem", "Método do vínculo",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
     "Ação na planilha", "Observação do usuário"
   ];
+
+  // ID do pacote de cada linha Thalles vinculada à venda (vários pacotes separados por " | ").
+  function packageIdsOf(result) {
+    return join(((result.sourceEvidence || {}).thalles || []).map(item => item.packageId || item.order));
+  }
 
   function saleRow(result, context = {}) {
     const M = Match();
@@ -54,6 +59,7 @@
     const accessorySerials = join(allEvidence.map(item => item.accessorySerial));
     const iccids = join(allEvidence.map(item => item.iccid));
     const sheets = join(allEvidence.map(item => (item.source || "") + (item.sheet ? ": " + item.sheet : "")));
+    const packageIds = packageIdsOf(result);
     const checks = result.fieldChecks || {};
     return [
       result.id || "",
@@ -71,6 +77,7 @@
       result.primaryOperation || "",
       result.plan || "",
       result.protocol || result.groupTransaction || "",
+      packageIds,
       result.saleDate || (result.saleDateAmbiguous ? "Ambígua" : ""),
       imeis || (result.serialType === "imei" ? result.imei || "" : ""),
       accessorySerials || (result.serialType === "accessory_serial" ? result.imei || "" : ""),
@@ -199,5 +206,5 @@
     ];
   }
 
-  return { SALE_HEADERS, DUPLICATE_HEADERS, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
+  return { SALE_HEADERS, DUPLICATE_HEADERS, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
 });
