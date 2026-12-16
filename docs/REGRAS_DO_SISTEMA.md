@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.7** (regras `2026.12.15-r8`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.8** (regras `2026.12.16-r9`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -166,6 +166,8 @@ As datas de venda são convertidas para o padrão interno `AAAA-MM-DD`, quando r
 - datas de oito dígitos no padrão dia/mês/ano ou ano/mês/dia;
 - `AAAA-MM-DD`.
 
+Quando a coluna de data principal está vazia na linha, o motor usa a próxima coluna de data reconhecida (desde 1.1.8). No Thalles real, "Data da Transação" vem vazia em parte dos pacotes; nesses casos vale "Data de Criação". A "Data de Criação" também define o **período coberto pelo relatório Thalles** importado (seção 6.2.3).
+
 Datas inválidas ou não reconhecidas ficam ausentes. Se as linhas associadas à mesma venda apresentarem datas diferentes, a data é marcada como ambígua e não serve para uma avaliação temporal automática.
 
 ### 5.4 Contratos
@@ -204,6 +206,8 @@ São reconhecidas descrições/códigos com termos equivalentes a:
 
 As linhas correspondentes são removidas do Datasys e do Thalles antes do cruzamento. Não geram resultado, pendência de protocolo ou consulta CBCF.
 
+Operação **combinada** com ativação, portabilidade, migração ou troca de plano (ex.: `migr_pre_cont_fat;trc_chip` no Thalles, "MIGRAÇÃO CONTROLE + TC" no Datasys) não é troca de chip pura: continua no escopo pela operação principal (desde 1.1.8).
+
 ### 6.2 Troca/transferência de titularidade
 
 São reconhecidos, entre outros, os termos/códigos:
@@ -226,6 +230,13 @@ Essas linhas também são removidas antes do cruzamento e não geram pendência 
 
 Além do protocolo/Siebel e dos vínculos alternativos anteriores, o motor tenta, nesta ordem e sempre com combinação única nas duas fontes e sem GSM/CPF/plano divergentes: **mesmo IMEI** (até 3 dias); **mesmo número de contrato** (≥ 6 dígitos, data livre); **GSM + tipo de operação (aparelho, acessório, fibra, plano) + plano**, com até 3 dias de diferença.
 
+Desde 1.1.8:
+
+- **Plano sem a versão do catálogo:** nos vínculos alternativos, "TIM BLACK A 6.0" (Datasys), "TIM Black A 9 0" (Thalles) e "TIM BLACK A" são o mesmo plano; o sufixo de oferta "-2" também é ignorado ("TIM Fibra 600M 24-2" = "TIM FIBRA 600M 24"). Planos de nome diferente ("TIM CONTROLE PLUS 2.0" × "TIM Controle A Plus 9 0") continuam diferentes.
+- **Mesmo cliente e mesmo tipo de operação** (último vínculo, `gsm_cpf_family_window`): GSM + CPF/CNPJ iguais, mesma família — *plano* (ativação, portabilidade, dependente, migração, troca de plano/upgrade), *produto na base* (troca/venda de aparelho, troca de acessório, acessório TIM, `fid_base`, "PF N/A Troca de Aparelho") ou *Fibra* — com até 3 dias de diferença, par único nas duas direções entre as linhas ainda livres e plano igual quando as duas fontes o trazem (ignorando a versão). Cobre o protocolo diferente entre os sistemas, por exemplo troca de acessório no Datasys × `fid_base` no Thalles.
+- **Fibra** (`cpf_fiber_window`): o Datasys não traz GSM na Fibra; vale CPF/CNPJ + família Fibra, com até 7 dias (o lançamento pode sair na instalação).
+- **Protocolo do Thalles no campo Contrato do Datasys:** se o "Contrato" de uma venda é o protocolo de um pacote do Thalles (e o protocolo/Siebel da venda não existe no Thalles), ele passa a ser a chave de vínculo (vínculo por protocolo).
+
 Depois dos vínculos, cada registro sem par recebe uma conclusão:
 
 | Situação | Resultado |
@@ -234,7 +245,10 @@ Depois dos vínculos, cada registro sem par recebe uma conclusão:
 | Pacote do Thalles abandonado (AbandonedAPP/AbandonedTIM) sem venda no Datasys | Fora do escopo — `pacote_abandonado` |
 | Pacote do Thalles com data fora do período do Datasys e sem venda do mesmo GSM/CPF | Fora do escopo — `fora_do_periodo` |
 | Pacote do Thalles sem nenhuma venda livre do mesmo GSM ou CPF/CNPJ | Erro — **Não lançada no Datasys** |
-| Venda do Datasys sem nenhum pacote livre do mesmo GSM ou CPF/CNPJ | Erro — **Sem pacote no Thalles** |
+| Venda do Datasys sem par em data **fora do período coberto pelo Thalles** importado (pela "Data de Criação" dos pacotes) | Pendente — **Fora do período do Thalles** (exportar o Thalles do mesmo período). A falta do contrato nesse relatório também não vira "Documentação não enviada". Desde 1.1.8 |
+| Venda do Datasys de operação não classificada (garantia/seguro, TIM Play…) sem pacote | Pendente — **Operação não classificada — análise manual**. Desde 1.1.8 |
+| Venda do Datasys sem pacote livre, mas o cliente (GSM/CPF) tem pacote até 3 dias da venda já vinculado a outra venda | Pendente — **Pacote do cliente vinculado a outra venda** (item lançado com protocolo próprio no mesmo atendimento ou lançamento repetido). Desde 1.1.8 |
+| Venda do Datasys sem nenhum pacote livre do mesmo GSM ou CPF/CNPJ (demais casos) | Erro — **Sem pacote no Thalles** |
 | Existe candidato do mesmo GSM/CPF do outro lado, mas sem vínculo seguro | Pendente de vínculo (revisão manual) |
 
 O Thalles não tem nome do cliente: registros só do Thalles usam o nome do Datasys com o mesmo CPF/CNPJ ou GSM.
@@ -242,6 +256,8 @@ O Thalles não tem nome do cliente: registros só do Thalles usam o nome do Data
 ### 6.2.2 Coluna "Contrato" do Datasys com número da linha ou protocolo (desde 1.1.2)
 
 No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da linha sem DDD (GSM 61998072597 → 98072597), o GSM completo ou o protocolo. Esse valor não é contrato CBCF: é desconsiderado como contrato (fica registrado no Cruzamento). Assim, a documentação de plano faturado não é reprovada por um "contrato" ausente no Thalles, e o CBCF pode usar o contrato único do GSM. Contratos que não coincidem com a linha nem com o protocolo continuam sendo exigidos e comparados pelo número completo.
+
+Desde 1.1.8 a verificação também usa as duas fontes já lidas: o "Contrato" igual a **um telefone do mesmo cliente** (GSM no Datasys ou no Thalles, ou "Fone Cliente"), inteiro ou sem DDD, é o telefone — comum na venda de **Fibra**, cujo pacote no Thalles traz esse telefone no MSISDN e o "Número do Contrato" vazio. Exceção: número que também aparece como "Número do Contrato" no Thalles continua sendo contrato. O "Contrato" igual ao **protocolo de um pacote do Thalles** é usado como chave de vínculo (seção 6.2.3).
 
 **Regra de preservação:** se uma troca de chip ou titularidade compartilhar o mesmo protocolo com uma operação ainda elegível, somente a linha fora do escopo é retirada. Uma venda de aparelho ou acessório TIM continua sendo auditada como produto; uma ativação/migração somente de plano Express ou Fit continua excluída.
 
@@ -468,6 +484,7 @@ A regra protege o caso em que o Datasys registra o número provisório e o contr
 A comparação de plano é executada somente quando a própria linha é uma operação de plano ainda elegível. Linhas de aparelho/acessório são avaliadas como produto e não têm o plano associado comparado como se fosse o item vendido.
 
 - Todos os planos distintos aplicáveis precisam coincidir.
+- Desde 1.1.8, plano que difere só na versão do catálogo ("TIM BLACK A 6.0" × "TIM Black A 9 0") não é divergência: o cruzamento registra "plano: confere (versão diferente)".
 - Ausência de plano em uma fonte resulta em “sem dados”.
 - Plano preenchido isoladamente não é prova suficiente de que duas linhas representam a mesma transação.
 

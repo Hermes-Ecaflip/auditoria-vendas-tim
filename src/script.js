@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.7";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.1.8";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -334,23 +334,35 @@
     const cbcfPending = state.results.filter(row => row.cbcfRequired &&
       !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
     const cbcfRequired = state.results.filter(row => row.cbcfRequired).length;
-    return { total: state.results.length, pending, rejected, released, cbcfPending, cbcfRequired };
+    // Consultáveis: vendas que o Both pode consultar agora (vínculo Datasys×Thalles, Green, GSM e data).
+    // As demais que exigem CBCF aguardam a resolução do vínculo e não contam como consulta parada.
+    const queryable = window.TelecelAuditMatch.filterEligibleCbcfSales(state.results);
+    const cbcfQueryable = queryable.length;
+    const cbcfConsulted = queryable.filter(row => (row.cbcfSaleCheck?.status && row.cbcfSaleCheck.status !== "pending") ||
+      Boolean(state.cbcfByGsm[digits(row.gsm)])).length;
+    const cbcfConfirmed = state.results.filter(row => row.cbcfRequired && row.cbcfSaleCheck?.status === "fidelity_active_on_sale_date").length;
+    return { total: state.results.length, pending, rejected, released, cbcfPending, cbcfRequired, cbcfQueryable, cbcfConsulted,
+      cbcfConfirmed, cbcfWaitingLink: Math.max(0, cbcfRequired - cbcfQueryable) };
   }
   // Progresso exibido: conciliação (vendas auditadas) separada das consultas CBCF.
   // Nunca mostra 100% como se o CBCF estivesse concluído quando ainda há vendas sem vigência avaliada.
   function renderProgress(agentProgress) {
     const counts = auditProgressCounts();
-    const required = counts.cbcfRequired, evaluated = required - counts.cbcfPending;
+    const queryable = counts.cbcfQueryable, consulted = counts.cbcfConsulted;
     const run = state.cbcfRun || null;
     const running = Boolean(agentProgress?.running || run?.running);
-    const pct = required ? Math.round(evaluated / required * 100) : 100;
+    // 100% = todas as vendas consultáveis já passaram pelo CBCF. Vendas que exigem CBCF mas ainda
+    // não têm vínculo ficam fora da barra e aparecem como "aguardam vínculo" (não é consulta travada).
+    const pct = queryable ? Math.round(consulted / queryable * 100) : 100;
     const set = (selector, text) => { const node = $(selector); if (node) node.textContent = text; };
     if ($("#audit-progress")) $("#audit-progress").hidden = !counts.total;
-    set("#audit-percent", !counts.total ? "0%" : required
-      ? pct + "% das vendas que exigem CBCF com vigência avaliada"
+    set("#audit-percent", !counts.total ? "0%" : counts.cbcfRequired
+      ? pct + "% das consultas CBCF possíveis concluídas"
       : "Conciliação concluída · nenhuma venda exige CBCF");
     if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = (counts.total ? pct : 0) + "%";
-    set("#progress-processed", counts.total + " vendas auditadas · CBCF: " + evaluated + " de " + required + " vendas avaliadas" +
+    set("#progress-processed", counts.total + " vendas auditadas · CBCF: " + consulted + " de " + queryable + " vendas consultáveis consultadas · " +
+      counts.cbcfConfirmed + " com vigência confirmada" +
+      (counts.cbcfWaitingLink ? " · " + counts.cbcfWaitingLink + " aguardam vínculo Datasys×Thalles antes do CBCF" : "") +
       (run && run.totalGsms ? " · " + run.doneGsms + " de " + run.totalGsms + " GSMs consultados" : ""));
     set("#progress-pending", counts.pending + " pendentes para revisão");
     set("#progress-errors", counts.rejected + " com erro");
@@ -783,7 +795,7 @@
         " linhas auditáveis · Thales " + summary.thallesEligible + " registros elegíveis em " + thallesFile.sheets.length + " aba(s) · " +
         state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão" +
         (ignoredText ? ". Fora do escopo (não contam): " + ignoredText : "") + ".";
-      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, planos Express/Controle Fit, aparelho pré da aba Diversos, acessórios de terceiros, alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales). Plano Dependente é auditado (deve constar no Datasys e no Thales, com contrato), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. Ativação, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem fidelização no CBCF; aparelho vendido na base exige só o contrato no Thales. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, planos Express/Controle Fit, aparelho pré da aba Diversos, acessórios de terceiros, alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales), exceto venda em data que o Thales importado não cobre (pendente: Fora do período do Thalles). Plano Dependente é auditado (deve constar no Datasys e no Thales, com contrato), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. Ativação, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem fidelização no CBCF; aparelho vendido na base exige só o contrato no Thales. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
@@ -800,26 +812,39 @@
 
 
   // Gera e baixa a planilha Excel.
+  // A mensagem da exportação aparece junto dos botões de exportar (e no status da importação).
+  function exportStatus(message) {
+    [$("#export-status"), $("#import-status")].forEach(node => { if (node) node.textContent = message; });
+  }
   async function saveWorkbook(workbook, filename) {
-    const status = $("#import-status");
-    try {
-      const api = window.pywebview && window.pywebview.api;
-      if (api && typeof api.save_file === "function") {
+    exportStatus("Gerando o relatório Excel...");
+    const api = window.pywebview && window.pywebview.api;
+    let nativeFailure = "";
+    if (api && typeof api.save_file === "function") {
+      try {
         const base64 = XLSX.write(workbook, { bookType: "xlsx", type: "base64", compression: true });
         const result = await api.save_file(filename, base64);
         if (result && result.cancelled) {
-          if (status) status.textContent = "Exportação cancelada. Nenhum arquivo foi salvo.";
+          exportStatus("Exportação cancelada. Nenhum arquivo foi salvo.");
           return false;
         }
-        if (!result || result.saved !== true) throw new Error(result?.message || "O Windows não confirmou o salvamento do relatório.");
-        if (status) status.textContent = "Relatório salvo em: " + (result.path || result.name || filename);
-        return true;
+        if (result && result.saved === true) {
+          exportStatus("Relatório salvo em: " + (result.path || result.name || filename));
+          return true;
+        }
+        nativeFailure = result?.message || "O Windows não confirmou o salvamento do relatório.";
+      } catch (error) {
+        nativeFailure = error?.message || String(error);
       }
+    }
+    // Sem a janela "Salvar como" (ou se ela falhar), usa o download do navegador (pasta Downloads).
+    try {
       XLSX.writeFile(workbook, filename, { compression: true });
-      if (status) status.textContent = "Download do relatório iniciado pelo navegador.";
+      exportStatus((nativeFailure ? "Não foi possível abrir a janela Salvar como (" + nativeFailure + "). " : "") +
+        "Download do relatório iniciado: " + filename + " (pasta Downloads).");
       return true;
     } catch (error) {
-      if (status) status.textContent = "Falha ao exportar relatório: " + (error?.message || String(error));
+      exportStatus("Falha ao exportar relatório: " + (nativeFailure ? nativeFailure + "; " : "") + (error?.message || String(error)));
       return false;
     }
   }
@@ -859,10 +884,10 @@
   // Seleciona e executa o tipo de exportação solicitado.
   async function exportExcel(mode) {
     try { await ensureXlsx(); }
-    catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
-    if (!state.results.length) { $("#import-status").textContent = "Importe os relatórios antes de exportar a auditoria."; return; }
+    catch (error) { exportStatus("Não foi possível preparar o Excel: " + error.message); return; }
+    if (!state.results.length) { exportStatus("Importe os relatórios antes de exportar a auditoria."); return; }
     const report = Report.buildFullReport({ results: state.results, mode, cbcfByGsm: state.cbcfByGsm });
-    if (!report.rows.length) { $("#import-status").textContent = "Não há vendas nessa categoria para exportar."; return; }
+    if (!report.rows.length) { exportStatus("Não há vendas nessa categoria para exportar."); return; }
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, salesSheet(report.headers, report.rows, report.source), report.sheetName);
     addExcelUserGuide(workbook);
@@ -871,9 +896,9 @@
   // Monta o relatório detalhado com evidências das duas fontes (Resumo + 7 abas + Instruções).
   async function exportTwoSourceReport() {
     try { await ensureXlsx(); }
-    catch (error) { $("#import-status").textContent = "Não foi possível preparar o Excel: " + error.message; return; }
+    catch (error) { exportStatus("Não foi possível preparar o Excel: " + error.message); return; }
     if (!state.analyzed || !state.results.length) {
-      $("#import-status").textContent = "Conclua a conferência dos relatórios Datasys e Thales antes de exportar.";
+      exportStatus("Conclua a conferência dos relatórios Datasys e Thales antes de exportar.");
       return;
     }
     const report = Report.buildTwoSourceReport({ results: state.results, duplicateRecords: state.duplicateRecords,

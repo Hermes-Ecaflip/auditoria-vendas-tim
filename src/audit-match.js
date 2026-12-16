@@ -57,7 +57,8 @@
       const value = onlyDigits(row?.cpfCnpjKey || row?.cpfCnpj || rawValue(row, ["CPF", "CNPJ", "CPF Cliente", "CNPJ Cliente"]));
       return value.length === 11 || value.length === 14 ? value : "";
     };
-    const planOf = row => normalizeHeader(row?.planKey || row?.plan || rawValue(row, ["Nome do Plano", "Nome Plano", "Plano Habilitação", "Plano Contratado"]));
+    // Plano sem a versão do catálogo ("TIM BLACK A 6.0" no Datasys e "TIM Black A 9 0" no Thalles são o mesmo plano).
+    const planOf = row => planBaseKey(row?.plan || rawValue(row, ["Nome do Plano", "Nome Plano", "Plano Habilitação", "Plano Contratado"]) || row?.planKey);
     const dateOf = row => parseDateOnly(row?.saleDateISO || row?.saleDate || row?.date || rawValue(row, ["Data da Transação", "Data Pedido", "Data Venda"]));
     const transactionOf = row => onlyDigits(row?.transactionKey || row?.transactionId || rawValue(row, ["Protocolo", "Número Ordem Siebel"]));
     const datasysTransactions = new Set(datasys.map(transactionOf).filter(Boolean));
@@ -156,6 +157,54 @@
       const gsm = gsmOf(row), plan = planOf(row);
       return gsm && plan ? [gsm, familyOf(row), plan].join("|") : "";
     }, "gsm_operation_plan_window", false, false, 3);
+
+    // Prioridade 6: mesmo cliente e mesmo tipo de operação (linkFamily), datas com até 3 dias.
+    // Cobre protocolo diferente entre os sistemas, plano ausente em uma fonte e plano com outra
+    // versão no Datasys (ex.: troca de acessório no Datasys × fid_base no Thalles). O par precisa ser único nas
+    // duas direções entre as linhas ainda livres; GSM e CPF/CNPJ não podem divergir.
+    // Móvel: GSM + CPF/CNPJ obrigatórios, até 3 dias. Fibra (sem GSM no Datasys): CPF/CNPJ, até 7 dias.
+    const familyKey = row => {
+      const family = linkFamily(row), doc = docOf(row);
+      if (!family || !doc) return "";
+      if (family === "fibra") return [doc, family].join("|");
+      const gsm = gsmOf(row);
+      return gsm ? [gsm, doc, family].join("|") : "";
+    };
+    const freeDatasys = new Map(), freeThalles = new Map();
+    const collect = (rows, target, isFree) => rows.forEach((row, index) => {
+      if (!isFree(row, index)) return;
+      const key = familyKey(row);
+      if (!key) return;
+      if (!target.has(key)) target.set(key, []);
+      target.get(key).push({ row, index });
+    });
+    collect(datasys, freeDatasys, (row, index) => !matches.has(index) && !reservedDatasys(row));
+    collect(thalles, freeThalles, (row, index) => !usedThalles.has(index) && !reservedThalles(row));
+    // Fibra: o lançamento no Datasys pode sair na instalação, alguns dias depois do pacote (até 7 dias).
+    const near = (a, b) => Boolean(dateOf(a.row) && dateOf(b.row)) &&
+      datesCompatible(dateOf(a.row), dateOf(b.row), linkFamily(a.row) === "fibra" ? 7 : 3);
+    for (const [key, leftRows] of freeDatasys) {
+      const rightRows = freeThalles.get(key) || [];
+      for (const left of leftRows) {
+        const options = rightRows.filter(right => !usedThalles.has(right.index) && near(left, right));
+        if (options.length !== 1) continue;
+        const right = options[0];
+        if (leftRows.filter(other => !matches.has(other.index) && near(other, right)).length !== 1) continue;
+        const leftGsm = gsmOf(left.row), rightGsm = gsmOf(right.row);
+        if (leftGsm && rightGsm && leftGsm !== rightGsm) continue;
+        // Plano: pode faltar em uma fonte ou mudar só a versão do catálogo; plano diferente não vincula.
+        const leftPlan = planOf(left.row), rightPlan = planOf(right.row);
+        if (leftPlan && rightPlan && leftPlan !== rightPlan) continue;
+        const leftTransaction = transactionOf(left.row), rightTransaction = transactionOf(right.row);
+        matches.set(left.index, {
+          row: right.row, index: right.index,
+          matchMethod: key.endsWith("|fibra") ? "cpf_fiber_window" : "gsm_cpf_family_window",
+          transactionConflict: Boolean(leftTransaction && rightTransaction && leftTransaction !== rightTransaction),
+          evidence: { gsm: Boolean(leftGsm && rightGsm), document: true, plan: false, date: true }
+        });
+        usedThalles.add(right.index);
+      }
+    }
     return matches;
   }
 
@@ -259,6 +308,33 @@
   }
   function targetPlanText(row) {
     return normalizeHeader(row?.planKey || targetPlanRaw(row));
+  }
+
+  // Plano sem o número de versão do catálogo nem o sufixo de oferta:
+  // "TIM BLACK A 6.0", "TIM Black A 9 0" e "TIM BLACK A" → "timblacka"; "TIM Fibra 600M 24-2" → "timfibra600m24".
+  function planBaseKey(value) {
+    let text = plainText(String(value ?? "").trim().replace(/-\d+\s*$/, ""));
+    while (/\s\d{1,2}\s\d$/.test(text)) text = text.replace(/\s\d{1,2}\s\d$/, "");
+    return text.replace(/\s+/g, "");
+  }
+  // Dois nomes de plano que diferem só na versão do catálogo.
+  function samePlanIgnoringVersion(left, right) {
+    const a = planBaseKey(left), b = planBaseKey(right);
+    return Boolean(a && b && a === b);
+  }
+
+  // Família da operação para o vínculo alternativo por cliente (Datasys × Thalles):
+  // "fibra" (ativação/troca/fidelização de Fibra), "plano" (ativação, portabilidade, dependente,
+  // migração, troca de plano/upgrade) e "produto_base" (aparelho ou acessório TIM vendido na base,
+  // fid_base e "PF N/A Troca de Aparelho" no Thalles). Garantia/seguro e outros: sem família.
+  function linkFamily(row) {
+    const op = operationText(row);
+    if (/fibra/.test(op) || /fibra/.test(targetPlanText(row))) return "fibra";
+    if (/seguro|garantia/.test(op)) return "";
+    if (operationKinds(row).any) return "plano";
+    if (/fidbase|trocadeaparelho|vendadeaparelho|trocadeacessorio|vendadeacessorio|acessoriostim/.test(op) ||
+      isDeviceSale(row) || isTimAccessorySale(row)) return "produto_base";
+    return "";
   }
 
   // ------------------------------------------------------------
@@ -428,6 +504,9 @@
   // ------------------------------------------------------------
   // Reconhece operações de troca ou substituição de chip/SIM.
   function isChipSwapOperation(row) {
+    // Operação combinada (ex.: "migr_pre_cont_fat;trc_chip", "MIGRAÇÃO CONTROLE + TC") é a venda
+    // principal com troca de chip: continua no escopo pela ativação/migração/troca de plano.
+    if (operationKinds(row).any) return false;
     const operations = [row?.operation, row?.modality, row?.orderType].map(normalizeHeader);
     return operations.some(operation =>
       operation.includes("trocadechip") ||
@@ -865,6 +944,27 @@
     }
 
     const transactionMatched = item.transactionMatched === true;
+    if (!transactionMatched && item.unmatchedConclusion === "fora_periodo_thalles") {
+      const period = item.thallesPeriod || {};
+      const br = iso => /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "?";
+      return {
+        reason: appendLineInfo("Venda de " + br(item.saleDate) + " fora do período coberto pelo relatório Thalles importado (" +
+          br(period.start) + " a " + br(period.end) + "). Não há pacote do mesmo GSM ou CPF/CNPJ nesse relatório, mas o pacote pode estar em outro período."),
+        action: "Exportar o relatório de pacotes do Thalles cobrindo a data desta venda (mesmo período do Datasys) e reprocessar a auditoria."
+      };
+    }
+    if (!transactionMatched && item.unmatchedConclusion === "pacote_vinculado_outra_venda") {
+      return {
+        reason: appendLineInfo("Nenhum pacote livre no Thalles para esta venda, mas o cliente tem pacote na mesma data (até 3 dias) já vinculado a outra venda do Datasys. Pode ser item lançado com protocolo próprio junto da venda principal ou lançamento repetido."),
+        action: "Conferir no Datasys se esta venda faz parte da venda principal do cliente (mesmo atendimento) ou se foi lançada em duplicidade; se for uma venda separada, solicitar o pacote/documentação no Thalles."
+      };
+    }
+    if (!transactionMatched && item.unmatchedConclusion === "nao_classificada_sem_pacote") {
+      return {
+        reason: appendLineInfo("Operação sem regra de auditoria definida (ex.: garantia/seguro, serviço digital) e sem pacote do mesmo GSM ou CPF/CNPJ no Thalles."),
+        action: "Analisar manualmente se esta operação exige pacote no Thalles; se exigir, informar a regra para inclusão na auditoria."
+      };
+    }
     if (!transactionMatched) {
       if (gsm.length < 10 || gsm.length > 13) {
         return {
@@ -967,6 +1067,6 @@
     isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
     itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS,
-    normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader
+    normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader, planBaseKey, samePlanIgnoringVersion, linkFamily
   };
 });
