@@ -548,12 +548,16 @@ test("X1", "Excel completo: Resumo + 7 abas + Instruções, colunas exigidas, fi
     "Registros exclusivos Thales", "Duplicidades", "Instruções"]);
   const headers = XLSX.utils.sheet_to_json(read.Sheets["Vendas conferidas"], { header: 1 })[0];
   for (const column of ["Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor", "Operação",
-    "Plano", "Protocolo / ordem Siebel", "IMEI do aparelho", "Serial do acessório", "Situação", "Motivo / evidência", "Ação recomendada",
+    "Plano", "Protocolo / ordem Siebel", "ID do pacote Thalles", "IMEI do aparelho", "Serial do acessório", "Situação", "Motivo / evidência", "Ação recomendada",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Ação na planilha", "Observação do usuário"]) {
     assert.ok(headers.includes(column), "coluna ausente: " + column);
   }
   const guide = XLSX.utils.sheet_to_json(read.Sheets["Instruções"], { header: 1 }).flat().join(" ");
   ["Manter", "Ocultar", "Excluir"].forEach(word => assert.ok(guide.includes(word)));
+  // ID do pacote Thalles de cada venda vinculada (coluna própria).
+  const rowsRead = XLSX.utils.sheet_to_json(read.Sheets["Vendas conferidas"], { header: 1 });
+  const packageColumn = rowsRead[0].indexOf("ID do pacote Thalles");
+  assert.ok(rowsRead.slice(1).every(row => /^PKG/.test(String(row[packageColumn] || ""))), JSON.stringify(rowsRead.slice(1).map(row => row[packageColumn])));
   const full = Report.buildFullReport({ results: audit.results, mode: "errors" });
   assert.equal(full.rows.length, Engine.summarizeResults(audit.results).error);
 });

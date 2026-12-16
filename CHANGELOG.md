@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.1.7 — 16/12/2026
+
+- **Relatório:** nova coluna **"ID do pacote Thalles"** (ao lado de "Protocolo / ordem Siebel") em todas as abas de vendas e no relatório completo. Venda com mais de um pacote lista todos, separados por " | "; venda sem pacote vinculado fica em branco.
+- **Tela:** o detalhe da venda mostra "ID DO PACOTE THALES", e cada linha Thales de origem mostra o ID do pacote e o protocolo separados.
+- Sem mudança de regras.
+
 ## 1.1.6 — 15/12/2026
 
 - **CBCF com várias contas do cliente:** quando a busca do GSM cai na tela "Buscar Clientes" (vários códigos de cliente, sem telefone nem contrato na lista), o robô agora abre cada conta (até 10, só leitura) e associa a venda à conta que mostra o número do contrato, ou à única conta de Fibra (venda de Fibra) ou à conta móvel do GSM (plano, aparelho, acessório). Antes ele tratava os códigos de cliente como contratos, não achava o número e acusava "Fidelidade não criada" numa Fibra fidelizada.
