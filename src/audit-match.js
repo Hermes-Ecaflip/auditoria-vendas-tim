@@ -589,7 +589,15 @@
     return /garantiaseseguros?|garantiaeseguros?|garantiaestendida|segurodeaparelho|seguroaparelho|seguromovel/.test(op);
   }
 
+  // Devolução (Tipo Pedido = "Devolução"): fora da auditoria (regra oficial 2.9). Não procura pacote no
+  // Thalles, não gera erro de documentação e nunca conta como venda aprovada; aparece só nos ignorados.
+  function isReturnOrder(row) {
+    return [row?.orderType, rawField(row, ["Tipo Pedido", "Tipo de Pedido"]), row?.operation, row?.modality]
+      .some(value => normalizeHeader(value).includes("devolucao"));
+  }
+
   function scopeExclusionReason(row) {
+    if (isReturnOrder(row)) return "devolucao";
     if (isThallesAttemptWithoutPackage(row)) {
       return isIdentityFailureStatus(row.status) ? "tentativa_identidade_reprovada" : "tentativa_sem_pacote";
     }
@@ -606,6 +614,11 @@
     return "";
   }
 
+  // Regras oficiais 2.2 e 2.3: plano Express/Controle Fit e aparelho pré-pago da aba Diversos contam como
+  // venda, sem Thalles e sem CBCF. A linha do Datasys vira venda "só Datasys"; o pacote do Thalles, se houver,
+  // não é exigido nem contado de novo.
+  const DATASYS_ONLY_SALE_REASONS = ["plano_express_fit", "aparelho_pre_diversos"];
+
   // Centraliza as operações que não pertencem ao escopo da auditoria (troca de chip,
   // titularidade e ativação/migração Express/Fit sem produto).
   function isNonAuditableOperation(row) {
@@ -613,6 +626,7 @@
   }
 
   const SCOPE_REASON_LABELS = {
+    devolucao: "Devolução (fora da auditoria; não conta como venda)",
     troca_chip: "Troca de chip",
     troca_titularidade: "Troca/transferência de titularidade",
     tentativa_sem_pacote: "Tentativa no Thalles sem pacote de venda (sem operação, GSM e plano)",
@@ -622,8 +636,8 @@
     fora_do_periodo: "Pacote do Thalles com data fora do período do Datasys",
     esim: "eSIM / troca de tecnologia eSIM",
     plano_dependente: "Plano dependente",
-    plano_express_fit: "Plano Express ou Controle Fit",
-    aparelho_pre_diversos: "Aparelho pré-pago vendido na aba Diversos",
+    plano_express_fit: "Pacote Thalles de plano Express/Controle Fit (a venda conta pelo Datasys; Thalles e CBCF não exigidos)",
+    aparelho_pre_diversos: "Pacote Thalles de aparelho pré-pago da aba Diversos (a venda conta pelo Datasys; Thalles e CBCF não exigidos)",
     pre_pago: "Pré-pago puro",
     acessorio_terceiro: "Acessório de terceiro",
     garantia_seguro: "Garantia/seguro (empresa parceira: não vai ao Thalles nem gera fidelidade na TIM)",
@@ -659,15 +673,28 @@
         planCbcfTransactions.add(key);
       }
     });
+    // Protocolos de produto com qualquer operação de plano (ativação, migração, troca, portabilidade).
+    // Produto sem essa operação é "vendido na base" (regra 2.13).
+    const planOperationTransactions = new Set();
+    [...datasys, ...thalles].forEach(row => {
+      const key = transactionOf(row);
+      if (key && productTransactions.has(key) && !reasonOf(row) && !isDeviceOrAccessorySale(row) && isPlanSaleOperation(row)) {
+        planOperationTransactions.add(key);
+      }
+    });
     [...datasys, ...thalles].forEach(row => {
       const key = transactionOf(row);
       if (key && planCbcfTransactions.has(key) && isDeviceOrAccessorySale(row)) {
         try { row.associatedPlanRequiresCbcf = true; } catch (_) {}
       }
+      if (key && planOperationTransactions.has(key) && isDeviceOrAccessorySale(row)) {
+        try { row.productWithPlanOperation = true; } catch (_) {}
+      }
     });
-    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "garantia_seguro", "aparelho_pre_diversos",
+    const alwaysExcluded = new Set(["devolucao", "troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "garantia_seguro", "aparelho_pre_diversos",
       "tentativa_sem_pacote", "tentativa_identidade_reprovada", "alteracao_cadastral"]);
     const ignoredDatasys = [];
+    const datasysOnly = [];
     const ignoredThalles = [];
     const keptDatasys = [];
     const keptThalles = [];
@@ -679,6 +706,16 @@
     };
     datasys.forEach(row => {
       const reason = reasonOf(row);
+      if (reason && DATASYS_ONLY_SALE_REASONS.includes(reason)) {
+        const key = transactionOf(row);
+        // Plano Express/Fit no protocolo de um aparelho/acessório TIM: a venda é o produto (não conta duas vezes).
+        if (reason === "plano_express_fit" && key && productTransactions.has(key)) return ignore(ignoredDatasys, row, "associado_a_produto");
+        try {
+          row.datasysOnlyReason = reason;
+          row.sharedOrderWithProduct = Boolean(key && productTransactions.has(key));
+        } catch (_) {}
+        return datasysOnly.push(row);
+      }
       if (reason) return ignore(ignoredDatasys, row, reason);
       const key = transactionOf(row);
       if (key && productTransactions.has(key) && !isDeviceOrAccessorySale(row) && !isFiberSale(row)) {
@@ -701,6 +738,7 @@
     return {
       datasys: keptDatasys,
       thalles: keptThalles,
+      datasysOnly,
       ignoredDatasys,
       ignoredThalles,
       ignoredReasons,
@@ -723,7 +761,7 @@
 
   // Impede que operações fora do escopo apareçam nos resultados restaurados.
   function filterNonAuditableAuditResults(rows) {
-    return (Array.isArray(rows) ? rows : []).filter(row => row?.productSale === true
+    return (Array.isArray(rows) ? rows : []).filter(row => row?.auditPath === "datasys_only" || row?.productSale === true
       ? !(isChipSwapOperation(row) || isOwnershipTransferOperation(row))
       : !isNonAuditableOperation(row));
   }
@@ -819,7 +857,8 @@
   function customerDocumentValues(raw, headers) {
     const documents = [...new Set(headers.map(header => String(raw[header] ?? "").replace(/\D/g, ""))
       .filter(value => value.length === 11 || value.length === 14))];
-    return { key: documents.length === 1 ? documents[0] : "", ambiguous: documents.length > 1 };
+    // hasCnpj: algum documento do cliente tem 14 dígitos (regra 2.17: venda para CNPJ não é venda normal de CPF).
+    return { key: documents.length === 1 ? documents[0] : "", ambiguous: documents.length > 1, hasCnpj: documents.some(value => value.length === 14) };
   }
 
   // Converte datas para AAAA-MM-DD, sem horário. Aceita data nativa (Date ou número serial do
@@ -895,12 +934,31 @@
     });
   }
 
-  // Reconhece o status que indica que a fidelidade não foi criada.
+  // Status da avaliação CBCF por venda (both-local/audit_helpers.py), regras oficiais 2.6–2.8:
+  // aprova só fidelização com motivo compatível iniciada em até 15 dias (dia da venda = dia 1);
+  // erro só com ausência comprovada depois de consulta completa (GSM e CPF).
+  const CBCF_APPROVAL_STATUSES = ["fidelity_in_window"];
+  const CBCF_ERROR_STATUSES = ["no_contract_found", "no_fidelity_rows", "no_fidelity_in_window"];
+  const CBCF_FINAL_STATUSES = [...CBCF_APPROVAL_STATUSES, ...CBCF_ERROR_STATUSES];
+  // Status de versões anteriores (regra antiga: vigência na data da venda): não aprovam nem reprovam.
+  const CBCF_LEGACY_STATUSES = ["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"];
+  // Pendências que uma nova consulta pode resolver (falha técnica, leitura incompleta, janela aberta, versão antiga).
+  const CBCF_RETRY_STATUSES = ["pending", "cbcf_not_queried", "cbcf_lookup_error", "person_search_incomplete",
+    "search_result_unrecognized", "fidelity_read_incomplete", "fidelity_window_open", ...CBCF_LEGACY_STATUSES];
+  const cbcfStatusOf = status => String(status || "").toLowerCase();
+  function isCbcfApprovalStatus(status) { return CBCF_APPROVAL_STATUSES.includes(cbcfStatusOf(status)); }
+  function isCbcfFinalStatus(status) { return CBCF_FINAL_STATUSES.includes(cbcfStatusOf(status)); }
+  // A venda precisa (de nova) consulta CBCF: nunca consultada ou pendência que a consulta pode resolver.
+  function cbcfNeedsQuery(row) {
+    const status = cbcfStatusOf(row?.cbcfSaleCheck?.status);
+    return !status || CBCF_RETRY_STATUSES.includes(status);
+  }
+
+  // Reconhece o status que indica que a fidelidade não foi criada (ausência comprovada).
   function isFidelityNotCreatedStatus(status) {
     // "Contrato não localizado" (contract_not_matched) não prova falta de fidelização: o número do relatório
-    // pode não ser o contrato CBCF. Fica pendente para conferência; erro só com contrato achado sem vigência.
-    return ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date"]
-      .includes(String(status || "").toLowerCase());
+    // pode não ser o contrato CBCF. Fica pendente; erro só com consulta completa e ausência comprovada.
+    return CBCF_ERROR_STATUSES.includes(cbcfStatusOf(status));
   }
 
   // Gera a descrição legível do resultado e do motivo da auditoria.
@@ -926,6 +984,34 @@
           ? " nos campos: " + item.duplicateConflictFields.join(", ") : "") + "."
       : "";
 
+    if (item.cnpjSale) {
+      return {
+        reason: appendLineInfo("Venda registrada para CNPJ. A loja informa que não vende para CNPJ; o registro não é tratado como venda normal de CPF (regra 2.17)." + duplicateNote),
+        action: "Investigar o registro e aguardar a classificação da gerência (ignorado, pendente ou erro). Nada foi descartado."
+      };
+    }
+    if (item.auditPath === "datasys_only") {
+      const kind = item.datasysOnlyReason === "aparelho_pre_diversos"
+        ? "Aparelho pré-pago vendido na aba Diversos (regra 2.3)"
+        : "Plano Express/Controle Fit (regra 2.2)";
+      if (item.possibleDuplicate) {
+        return {
+          reason: appendLineInfo(kind + ". Há outro lançamento com o mesmo GSM, operação, plano e data em protocolo diferente: possível venda repetida."),
+          action: "Comparar pedido, protocolo, produto, cliente, data e hora. Nenhum registro foi descartado; a eliminação depende da confirmação da gerência."
+        };
+      }
+      if (item.sharedOrderWithProduct) {
+        return {
+          reason: appendLineInfo(kind + ". O mesmo pedido tem outro produto auditado; a contagem do conjunto aguarda definição da gerência."),
+          action: "Conferir o pedido e aguardar a regra de contagem de aparelho + acessório no mesmo pedido."
+        };
+      }
+      return {
+        reason: appendLineInfo(kind + ": lançada no Datasys e contada como venda. Thalles e CBCF não são exigidos; a falta deles não é erro."),
+        action: "Nenhuma ação pendente."
+      };
+    }
+
     if (errors.length) {
       const documentationMissing = errors.some(error => normalizeHeader(error).includes("documentacaonaoenviada"));
       return {
@@ -935,16 +1021,25 @@
           : item.unmatchedConclusion === "nao_lancada_datasys"
           ? "Solicitar à loja o lançamento da venda no Datasys (ou justificar o pacote do Thalles sem venda) e reprocessar."
           : documentationMissing
-          ? "Solicitar à loja o envio da documentação do contrato no Thalles. Após a inclusão, reprocessar a venda e conferir novamente o número do contrato."
+          ? "Solicitar à loja o envio da documentação no Thalles. Após o envio e a aprovação (status green), reprocessar a venda."
+          : errors.some(error => normalizeHeader(error).includes("pacotereprovadonothalles"))
+          ? "Conferir no Thalles o motivo da reprovação do pacote e regularizar a validação da venda."
           : "Corrigir a divergência indicada e conferir novamente os campos correspondentes nos relatórios de origem."
       };
     }
 
-    if (isFidelityNotCreatedStatus(checkStatus) || item.cbcf === "no") {
+    if (item.cbcfRequired && isFidelityNotCreatedStatus(checkStatus) && !item.productBundle) {
       const detail = checkLabel || "Nenhuma fidelização foi localizada para o contrato da venda.";
+      const headline = {
+        no_contract_found: "Erro de fidelidade — sem contrato no CBCF depois da busca completa por GSM e CPF",
+        no_fidelity_rows: "Erro de fidelidade — Fidelidade não criada no contrato da venda",
+        no_fidelity_in_window: "Erro de fidelidade — Fidelidade não criada em até 15 dias da venda (dia da venda = dia 1)"
+      }[checkStatus] || "Erro de fidelidade — Fidelidade não criada";
       return {
-        reason: appendLineInfo("Erro de fidelidade — Fidelidade não criada. " + detail + duplicateNote),
-        action: "Solicitar à loja/área responsável a criação ou regularização da fidelização no CBCF. Conferir GSM e número de contrato exato e repetir a consulta após a correção."
+        reason: appendLineInfo(headline + ". Consulta CBCF completa: " + detail + duplicateNote),
+        action: checkStatus === "no_contract_found"
+          ? "Conferir com a loja se a venda foi efetivada na TIM (nenhum contrato para o GSM e o CPF do cliente) e solicitar a criação ou regularização da fidelização no CBCF. Repetir a consulta após a correção."
+          : "Solicitar à loja/área responsável a criação ou regularização da fidelização no CBCF. Conferir GSM, CPF e contrato da venda e repetir a consulta após a correção."
       };
     }
 
@@ -955,7 +1050,20 @@
       };
     }
 
+    if (item.possibleDuplicate) {
+      return {
+        reason: appendLineInfo("Possível venda repetida: outro lançamento tem o mesmo GSM, operação, plano, tipo de produto e data, com protocolo diferente. Nenhum registro foi descartado." + duplicateNote),
+        action: "Comparar pedido, protocolo, produto, operação, cliente, linha, data e hora. Se for repetição comprovada, a gerência decide; vendas legítimas do mesmo CPF/GSM continuam separadas."
+      };
+    }
+
     const transactionMatched = item.transactionMatched === true;
+    if (!transactionMatched && item.unmatchedConclusion === "sem_pacote_produto_base") {
+      return {
+        reason: appendLineInfo("Produto vendido na base (aparelho ou acessório TIM, sem operação de plano) sem pacote do mesmo GSM ou CPF/CNPJ no Thalles. A exigência do Thalles para produto da base aguarda confirmação da gerência (regra 2.13), por isso não é erro."),
+        action: "Conferir se há pacote no Thalles para a venda e aguardar a definição da gerência sobre a exigência do Thalles para produtos da base."
+      };
+    }
     if (!transactionMatched && item.unmatchedConclusion === "fora_periodo_thalles") {
       const period = item.thallesPeriod || {};
       const br = iso => /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "?";
@@ -1005,27 +1113,55 @@
 
     if (item.greenConfirmed !== true) {
       return {
-        reason: appendLineInfo("Vínculo encontrado, mas a venda ainda não tem status Green/Liberado confirmado no Thalles." +
+        reason: appendLineInfo("Pacote localizado, mas não aprovado no Thalles (a existência do pacote não aprova a venda)." +
           (statuses ? " Status registrado: " + statuses + "." : " O status do Thalles está vazio ou não foi informado.") + duplicateNote),
         action: "Conferir a validação da venda no Thalles e identificar o motivo do status atual. Só considerar Liberado após confirmação explícita do status Green."
       };
     }
 
-    if (item.cbcfRequired && !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(checkStatus) && item.cbcf !== "yes") {
+    if (item.documentNotSentGreen) {
+      return {
+        reason: appendLineInfo("Pacote aprovado (green), mas o histórico do Thalles registra documentação não enviada e não registra a liberação do documento. Sem documentação enviada o pacote não comprova a venda (regra 2.4)." + duplicateNote),
+        action: "Conferir no Thalles se a documentação foi enviada depois do registro de não envio; se não foi, solicitar o envio à loja."
+      };
+    }
+    if (item.documentationMissing) {
+      return {
+        reason: appendLineInfo("Pacote aprovado (green), mas o número do contrato do Datasys (" + (item.expectedContractNumber || "não informado") +
+          ") não consta no relatório Thalles. Número de contrato ausente não é erro por si só (regra 2.4)." + duplicateNote),
+        action: "Conferir no Thalles se a documentação do contrato foi enviada e se o número foi registrado no pacote."
+      };
+    }
+    if (item.planNamingDiffers) {
+      return {
+        reason: appendLineInfo("Venda de dependente vinculada pelo protocolo, mas o nome do plano difere entre Datasys e Thalles. Diferença de nomenclatura não reprova sozinha (regra 2.1)." + duplicateNote),
+        action: "Conferir se o plano do Thalles corresponde ao plano dependente lançado no Datasys."
+      };
+    }
+
+    if (item.cbcfRequired && !isCbcfApprovalStatus(checkStatus)) {
       const statusActions = {
         sale_contract_missing: "Obter o número do contrato e conferir se ele pertence ao GSM e à venda.",
-        contract_not_matched: "Abrir no CBCF os contratos/contas do GSM, localizar o da venda (linha móvel ou Fibra) e conferir a fidelização na data da venda.",
+        contract_not_matched: "Abrir no CBCF os contratos/contas do GSM, localizar o da venda (linha móvel ou Fibra) e conferir se a fidelização começou em até 15 dias da venda, com motivo compatível.",
         ambiguous_contract_match: "Revisar os contratos encontrados e identificar o contrato exato da venda.",
         contract_type_mismatch: "Conferir no CBCF o contrato do tipo da venda (Fibra ou linha móvel) e informar o número exato do contrato.",
-        contract_not_found_in_client_pages: "Abrir no CBCF cada código de cliente listado para o GSM, localizar a conta da venda (Fibra ou linha móvel) e conferir a fidelização na data da venda.",
+        contract_not_found_in_client_pages: "Abrir no CBCF cada código de cliente listado para o GSM, localizar a conta da venda (Fibra ou linha móvel) e conferir se a fidelização começou em até 15 dias da venda, com motivo compatível.",
         sale_document_ambiguous: "Corrigir/confirmar o CPF ou CNPJ do cliente na origem antes da consulta.",
         sale_transaction_unmatched: "Resolver o vínculo Datasys/Thalles antes de avaliar a fidelização.",
         sale_date_missing: "Completar a data da venda no relatório de origem.",
         sale_date_ambiguous: "Confirmar a data correta da venda entre as fontes.",
-        no_contract_found: "Consultar novamente o CBCF com GSM e contrato corretos; registrar se não houver contrato.",
+        no_contract_found: "Consultar novamente o CBCF com GSM, CPF e contrato corretos; registrar se não houver contrato.",
+        person_search_missing: "Completar o CPF/CNPJ do cliente na origem e repetir a consulta: sem contrato pelo GSM, a busca pelo CPF é obrigatória.",
+        person_records_unlinked: "Abrir no CBCF os cadastros do CPF/CNPJ, localizar o contrato da venda (considerar número portado ou provisório) e conferir a fidelização.",
+        fidelity_reason_unverified: "Conferir no CBCF se o motivo da fidelização corresponde ao produto/operação vendido.",
+        fidelity_window_open: "Consultar o CBCF de novo depois do 15º dia contado a partir da data da venda.",
+        search_result_unrecognized: "Repetir a consulta e conferir a tela do CBCF; a ausência só vale com mensagem explícita.",
+        person_search_incomplete: "Repetir a busca pelo CPF/CNPJ no CBCF.",
+        fidelity_active_on_sale_date: "Repetir a consulta CBCF: o resultado gravado usa a regra anterior (vigência na data da venda).",
+        no_fidelity_on_sale_date: "Repetir a consulta CBCF: o resultado gravado usa a regra anterior (vigência na data da venda).",
         cbcf_lookup_error: "Repetir a consulta CBCF e verificar o erro de acesso/leitura.",
         fidelity_read_incomplete: "Abrir e conferir as abas de fidelizações correntes e terminadas no CBCF.",
-        period_indeterminate: "Conferir as datas de início e término da fidelização no CBCF."
+        period_indeterminate: "Conferir no CBCF a data de início e o motivo de cada fidelização do contrato."
       };
       const statusReasons = {
         sale_contract_missing: "Número do contrato ausente nos relatórios.",
@@ -1038,12 +1174,20 @@
         sale_date_missing: "Data da venda ausente.",
         sale_date_ambiguous: "Mais de uma data possível para a venda.",
         no_contract_found: "Nenhum contrato encontrado no CBCF.",
+        person_search_missing: "Nenhum contrato pelo GSM e a busca obrigatória pelo CPF/CNPJ não foi feita.",
+        person_records_unlinked: "O CPF/CNPJ tem cadastro no CBCF, mas nenhum contrato foi associado com segurança à venda.",
+        fidelity_reason_unverified: "Há fidelização iniciada no prazo, mas o motivo não comprova o produto/operação vendido.",
+        fidelity_window_open: "A janela de 15 dias para a fidelização ainda não terminou na data da consulta.",
+        search_result_unrecognized: "O CBCF não exibiu mensagem explícita de ausência.",
+        person_search_incomplete: "A busca pelo CPF/CNPJ não foi concluída.",
+        fidelity_active_on_sale_date: "Resultado CBCF gravado por versão anterior (regra antiga); precisa de nova consulta.",
+        no_fidelity_on_sale_date: "Resultado CBCF gravado por versão anterior (regra antiga); precisa de nova consulta.",
         cbcf_lookup_error: "Ocorreu erro durante a consulta CBCF.",
         fidelity_read_incomplete: "A leitura das abas de fidelização do CBCF não foi concluída.",
-        period_indeterminate: "As datas disponíveis não permitem confirmar a vigência."
+        period_indeterminate: "A data de início de alguma fidelização não foi reconhecida; não é possível confirmar a janela de 15 dias."
       };
-      const reason = statusReasons[checkStatus] || checkLabel || "A consulta CBCF ainda não confirmou a fidelização na data da venda.";
-      const action = statusActions[checkStatus] || "Consultar o CBCF com operador autorizado e conferir contrato, GSM e vigência na data da venda.";
+      const reason = statusReasons[checkStatus] || checkLabel || "A consulta CBCF ainda não confirmou fidelização compatível iniciada em até 15 dias da venda.";
+      const action = statusActions[checkStatus] || "Consultar o CBCF com operador autorizado e conferir contrato, GSM, CPF, data de início e motivo da fidelização.";
       return { reason: appendLineInfo("Validação CBCF pendente: " + reason + duplicateNote), action };
     }
 
@@ -1054,8 +1198,17 @@
       };
     }
 
+    if (item.productBundle) {
+      return {
+        reason: appendLineInfo("Aparelho e acessório TIM no mesmo pedido. A gerência ainda não definiu se o conjunto é uma venda ou se há produto principal (regra 2.12); o registro conta uma vez e lista todos os produtos." + duplicateNote),
+        action: "Aguardar a definição da gerência sobre a contagem de aparelho + acessório no mesmo pedido."
+      };
+    }
+
     return {
-      reason: appendLineInfo("Vínculo e validações concluídos com os dados disponíveis; status Liberado." + duplicateNote),
+      reason: appendLineInfo("Vínculo e validações concluídos com os dados disponíveis; status Liberado." +
+        (item.planNamingNote ? " Plano dependente com nomenclatura diferente entre Datasys e Thalles; correspondência comprovada pelo protocolo e pelo GSM ou CPF/CNPJ (regra 2.1)." : "") +
+        duplicateNote),
       action: "Nenhuma ação pendente. Manter os relatórios e as evidências da auditoria arquivados."
     };
   }
@@ -1078,7 +1231,9 @@
     isPrepaidDiversosDevice, isWarrantyInsuranceSale, planOperationRequiresCbcf,
     isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
-    itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS,
+    itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS, isReturnOrder,
+    DATASYS_ONLY_SALE_REASONS, CBCF_APPROVAL_STATUSES, CBCF_ERROR_STATUSES, CBCF_FINAL_STATUSES, CBCF_LEGACY_STATUSES,
+    CBCF_RETRY_STATUSES, isCbcfApprovalStatus, isCbcfFinalStatus, cbcfNeedsQuery, isDependentText,
     normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader, planBaseKey, samePlanIgnoringVersion, linkFamily
   };
 });

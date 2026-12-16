@@ -53,7 +53,7 @@
     window.clearTimeout(themeTransitionTimer);
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "", gsm: "", protocol: "", operation: "", origin: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1 };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "", gsm: "", protocol: "", operation: "", origin: "" }, auditId: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
   // ============================================================
   // 2. CONEXÃO COM A API CENTRAL E AUTENTICAÇÃO
   // ============================================================
@@ -180,6 +180,8 @@
   // Monta o objeto completo que representa a auditoria atual.
   function auditRecord() {
     const createdAt = state.auditCreatedAt || new Date().toISOString();
+    // Grava em cada venda o resultado exibido agora: o histórico continua igual mesmo após mudança de regras.
+    Engine.freezeResultStates(state.results, state.cbcfByGsm);
     const duplicates = state.duplicateRecords.map(item => {
       const row = item.original || {};
       return { source: item.source, sourceSheet: item.sourceSheet, sourceRow: item.sourceRow,
@@ -187,10 +189,12 @@
         protocol: row.transactionId || row.saleId || "", operation: row.operation || row.modality || "",
         status: row.status || "" };
     });
-    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates };
+    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates, ignoredList: state.ignoredList || [] };
   }
   // Salva o estado atual da auditoria no armazenamento local.
   async function persistAudit() {
+    // Auditoria do histórico gerada com regras anteriores: somente leitura (não regrava nem sincroniza).
+    if (state.readOnlyHistory) return;
     if (!auditStore || !state.auditId || !state.results.length) return;
     try { await auditStore.save(auditRecord()); await refreshAuditHistory(false); }
     catch (error) { console.warn("Não foi possível salvar o checkpoint local da auditoria.", error); }
@@ -226,6 +230,7 @@
       cbcfRequired: counts.cbcfRequired,
       cbcfPending: counts.cbcfPending,
       errors: rows.filter(row => row.cbcfSaleCheck?.status === "cbcf_lookup_error").length,
+      ignored: (state.ignoredList || []).length,
       rulesVersion: Engine.RULES_VERSION
     };
     const base = { status: state.auditStatus, total_sales: rows.length, duration_seconds: auditRecord().durationSeconds, summary };
@@ -317,22 +322,21 @@
   }
   // Verifica se ainda existem registros que podem ser processados.
   function hasResumableAuditRows() {
-    // Só é retomável uma venda que passou pelos critérios para consulta CBCF.
+    // Só é retomável uma venda que passou pelos critérios para consulta CBCF e ainda não tem decisão
+    // final (nunca consultada, falha técnica, leitura incompleta ou janela de 15 dias ainda aberta).
     // Linhas sem liberação, vínculo, data ou referência contratual ficam para revisão,
     // não devem deixar a auditoria aparentando estar interrompida.
-    return window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).some(row => {
-      const gsm = digits(row.gsm), check = row.cbcfSaleCheck?.status;
-      return !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(check)
-        && !["completed", "no_contract_found"].includes(state.cbcfByGsm[gsm]?.status);
-    });
+    if (state.readOnlyHistory) return false;
+    const M = window.TelecelAuditMatch;
+    return M.filterEligibleCbcfSales(state.results).some(row => M.cbcfNeedsQuery(row));
   }
   // Calcula os totais de registros por etapa da auditoria.
   function auditProgressCounts() {
     const pending = state.results.filter(row => categoryOf(row) === "pending").length;
     const rejected = state.results.filter(row => categoryOf(row) === "error").length;
     const released = state.results.filter(row => categoryOf(row) === "released").length;
-    const cbcfPending = state.results.filter(row => row.cbcfRequired &&
-      !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)).length;
+    const M = window.TelecelAuditMatch;
+    const cbcfPending = state.results.filter(row => row.cbcfRequired && !M.isCbcfFinalStatus(row.cbcfSaleCheck?.status)).length;
     const cbcfRequired = state.results.filter(row => row.cbcfRequired).length;
     // Consultáveis: vendas que o Both pode consultar agora (vínculo Datasys×Thalles, Green, GSM e data).
     // As demais que exigem CBCF aguardam a resolução do vínculo e não contam como consulta parada.
@@ -340,12 +344,12 @@
     const cbcfQueryable = queryable.length;
     const cbcfConsulted = queryable.filter(row => (row.cbcfSaleCheck?.status && row.cbcfSaleCheck.status !== "pending") ||
       Boolean(state.cbcfByGsm[digits(row.gsm)])).length;
-    const cbcfConfirmed = state.results.filter(row => row.cbcfRequired && row.cbcfSaleCheck?.status === "fidelity_active_on_sale_date").length;
+    const cbcfConfirmed = state.results.filter(row => row.cbcfRequired && M.isCbcfApprovalStatus(row.cbcfSaleCheck?.status)).length;
     return { total: state.results.length, pending, rejected, released, cbcfPending, cbcfRequired, cbcfQueryable, cbcfConsulted,
       cbcfConfirmed, cbcfWaitingLink: Math.max(0, cbcfRequired - cbcfQueryable) };
   }
   // Progresso exibido: conciliação (vendas auditadas) separada das consultas CBCF.
-  // Nunca mostra 100% como se o CBCF estivesse concluído quando ainda há vendas sem vigência avaliada.
+  // Nunca mostra 100% como se o CBCF estivesse concluído quando ainda há vendas sem decisão CBCF final.
   function renderProgress(agentProgress) {
     const counts = auditProgressCounts();
     const queryable = counts.cbcfQueryable, consulted = counts.cbcfConsulted;
@@ -361,7 +365,7 @@
       : "Conciliação concluída · nenhuma venda exige CBCF");
     if ($("#audit-progress-bar")) $("#audit-progress-bar").style.width = (counts.total ? pct : 0) + "%";
     set("#progress-processed", counts.total + " vendas auditadas · CBCF: " + consulted + " de " + queryable + " vendas consultáveis consultadas · " +
-      counts.cbcfConfirmed + " com vigência confirmada" +
+      counts.cbcfConfirmed + " com fidelização compatível em até 15 dias" +
       (counts.cbcfWaitingLink ? " · " + counts.cbcfWaitingLink + " aguardam vínculo Datasys×Thalles antes do CBCF" : "") +
       (run && run.totalGsms ? " · " + run.doneGsms + " de " + run.totalGsms + " GSMs consultados" : ""));
     set("#progress-pending", counts.pending + " pendentes para revisão");
@@ -384,60 +388,9 @@
     if (pendingReview) {
       return "Conciliação e consultas encerradas. " + pendingReview +
         " registro(s) continuam pendentes para revisão manual; " + pendingCbcf +
-        " venda(s) ainda não têm vigência CBCF confirmada.";
+        " venda(s) ainda não têm decisão CBCF final.";
     }
     return "Conciliação e validações concluídas. Não há registros pendentes.";
-  }
-  // Reaproveita consultas CBCF já salvas para evitar consultas repetidas.
-  function reconcileCachedCbcf() {
-    const gsmCounts = new Map();
-    state.results.forEach(row => {
-      const gsm = digits(row.gsm);
-      if (gsm.length >= 10 && gsm.length <= 13) gsmCounts.set(gsm, (gsmCounts.get(gsm) || 0) + 1);
-    });
-    state.results.forEach(row => {
-      const gsm = digits(row.gsm), evidence = state.cbcfByGsm[gsm];
-      if (!row.cbcfRequired || row.transactionMatched !== true || !evidence || row.contract || row.contractAmbiguous || row.saleDateAmbiguous ||
-          gsmCounts.get(gsm) !== 1 || !row.saleDate) return;
-      if (["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)) return;
-      if (Number(evidence.contractsAvailable) !== 1 || !Array.isArray(evidence.contracts) || evidence.contracts.length !== 1) return;
-      const contract = evidence.contracts[0];
-      if (!contract || contract.status !== "completed") return;
-      const fidelityRows = ["current", "terminated"].flatMap(tab => {
-        const tables = Array.isArray(contract.fidelities?.[tab]) ? contract.fidelities[tab] : [];
-        return tables.flatMap(table => Array.isArray(table.rows) ? table.rows : []);
-      });
-      if (!fidelityRows.length) return;
-      const normHeader = value => normalize(value);
-      const periods = fidelityRows.map(record => {
-        let start = "", end = "";
-        Object.entries(record || {}).forEach(([key, value]) => {
-          const normalized = normHeader(key);
-          if (["criacao", "datacriacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"].includes(normalized)) start = parseDateOnly(value);
-          if (["expiracao", "dataexpiracao", "datadeexpiracao", "fim", "datafim", "fimvigencia"].includes(normalized)) end = parseDateOnly(value);
-        });
-        return { start, end };
-      });
-      if (periods.some(period => !period.start || !period.end)) return;
-      const active = periods.some(period => row.saleDate >= period.start && row.saleDate <= period.end);
-      const status = active ? "fidelity_active_on_sale_date" : "no_fidelity_on_sale_date";
-      row.cbcfSaleCheck = {
-        status,
-        label: active
-          ? "Vigência confirmada: GSM e venda únicos, com um único contrato CBCF localizado"
-          : "Sem vigência na data: GSM e venda únicos, com um único contrato CBCF localizado",
-        associationMethod: "unique_gsm_single_sale"
-      };
-      row.cbcf = active ? "yes" : "no";
-      row.cbcfSnapshot = {
-        ...(row.cbcfSnapshot || {}), status: row.cbcf,
-        label: row.cbcfSaleCheck.label, saleCheckStatus: status,
-        associationMethod: "unique_gsm_single_sale"
-      };
-      row.cbcfBatch = evidence;
-      contract.associationMethod = "unique_gsm_single_sale";
-      contract.matchedSaleIds = [String(row.id)];
-    });
   }
   // Restaura uma auditoria salva e reconstrói seu estado na interface.
   async function restoreAudit(id) {
@@ -459,24 +412,30 @@
       audit = Engine.migrateAuditRecord(audit);
       state.auditId = audit.id; state.auditCreatedAt = audit.createdAt; state.auditStatus = audit.status === "running" ? "paused" : (audit.status || "paused");
       state.auditRevision = Number(audit.revision || 1);
-      state.results = window.TelecelAuditMatch.filterNonAuditableAuditResults(audit.results);
+      // Regras anteriores: mostra o que foi gravado (sem refiltrar nem reavaliar) e bloqueia gravação e consultas.
+      state.readOnlyHistory = audit.rulesOutdated === true;
+      state.cbcfBatchId = null; state.cbcfRun = null;
+      state.results = state.readOnlyHistory ? audit.results : window.TelecelAuditMatch.filterNonAuditableAuditResults(audit.results);
+      state.ignoredList = Array.isArray(audit.ignoredList) ? audit.ignoredList : [];
       state.sourceSummary = audit.sourceSummary || {};
       state.duplicateRecords = (Array.isArray(audit.duplicateRecords) ? audit.duplicateRecords : [])
         .filter(item => !window.TelecelAuditMatch.isNonAuditableOperation(item));
       state.cbcfByGsm = audit.cbcfByGsm || {};
-      reconcileCachedCbcf();
       state.analyzed = state.results.length > 0; state.datasysFile = null; state.thallesFile = null;
       state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null;
       $("#sales-search").value = "";
       $("#import-status").textContent = (record ? "Auditoria local restaurada" : "Auditoria central restaurada") +
         (audit.files?.length ? " (" + audit.files.join(" + ") + ")" : "") + ". Resultados carregados do histórico." +
-        (audit.rulesOutdated ? " Atenção: auditoria gerada com regras anteriores (" + audit.rulesVersion + "); reimporte os relatórios para reprocessar com as regras atuais." : "");
+        (audit.rulesOutdated ? " Somente leitura: auditoria gerada com regras anteriores (" + audit.rulesVersion + "). Os resultados mostrados são os gravados na época" +
+          (audit.frozenStatesMissing ? "; " + audit.frozenStatesMissing + " venda(s) sem resultado gravado aparecem recalculadas apenas para exibição" : "") +
+          ". Para aplicar as regras atuais, reimporte os relatórios (gera uma nova auditoria; esta continua no histórico)." : "");
       renderProgress();
-      updateDashboard(); await persistAudit(); await refreshAuditHistory();
+      // Abrir uma auditoria não a regrava: o histórico só muda quando há nova consulta ou retomada.
+      updateDashboard(); await refreshAuditHistory();
     } catch (error) { console.warn("Não foi possível restaurar a auditoria local.", error); }
   }
   $("#audit-history")?.addEventListener("change", event => { if (event.target.value) restoreAudit(event.target.value); });
-  $("#resume-audit")?.addEventListener("click", async () => { if (!state.analyzed) return; state.auditStatus = "running"; await persistAudit(); await startAuditBot(); });
+  $("#resume-audit")?.addEventListener("click", async () => { if (!state.analyzed || state.readOnlyHistory) return; state.auditStatus = "running"; await persistAudit(); await startAuditBot(); });
   // ============================================================
   // 2. LEITURA DOS RELATÓRIOS — o motor da auditoria fica em audit-engine.js
   // ============================================================
@@ -504,7 +463,11 @@
     state.pendingRows = [];
     state.results = [];
     state.cbcfByGsm = {};
+    state.ignoredList = [];
     state.auditId = null;
+    state.cbcfBatchId = null;
+    state.cbcfRun = null;
+    state.readOnlyHistory = false;
     state.auditStatus = "idle";
     state.auditCreatedAt = null;
     const historySelect = $("#audit-history"); if (historySelect) historySelect.value = "";
@@ -557,11 +520,6 @@
   function categoryOf(row) {
     return Engine.categoryOf(row, state.cbcfByGsm);
   }
-  function isTerminalAuditResult(row) {
-    const check = row.cbcfSaleCheck?.status;
-    return resultState(row).released || categoryOf(row) === "error" ||
-      ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date", "cbcf_lookup_error"].includes(check);
-  }
   // Aplica os filtros escolhidos pelo usuário aos resultados.
   function filteredResults() {
     return state.results.filter(row =>
@@ -605,7 +563,7 @@
     const contracts=Array.isArray(batch?.contracts)?batch.contracts:[];
     const personSearches=Array.isArray(batch?.personSearches)?batch.personSearches:[];
     if(!contracts.length&&!personSearches.length) return "";
-    const personHistory=personSearches.length?'<div class="person-history"><b>Histórico pesquisado por CPF/CNPJ</b>'+personSearches.map(search=>'<p>'+escapeHtml(search.documentMasked||"Documento ocultado")+' · '+(search.status==="completed"?Number(search.clientCount||0)+" cadastro(s)":"Busca não concluída")+(search.relatedGsms?.length?" · GSMs relacionados: "+search.relatedGsms.map(escapeHtml).join(", "):"")+'</p></div>').join(""):"";
+    const personHistory=personSearches.length?'<div class="person-history"><b>Histórico pesquisado por CPF/CNPJ</b>'+personSearches.map(search=>'<p>'+escapeHtml(search.documentMasked||"Documento ocultado")+(search.purpose==="fibra"?" · busca da Fibra":"")+' · '+(search.status==="completed"?Number(search.clientCount||0)+" cadastro(s)":"Busca não concluída")+(search.relatedGsms?.length?" · GSMs relacionados: "+search.relatedGsms.map(escapeHtml).join(", "):"")+'</p></div>').join(""):"";
     return '<section class="detail-contracts"><h6>Contratos e fidelizações</h6>'+personHistory+contracts.map(contract=>{
       const linked=Array.isArray(contract.matchedSaleIds)&&contract.matchedSaleIds.map(String).includes(String(sale.id));
       const fidelity=contract.fidelities&&typeof contract.fidelities==="object"?contract.fidelities:{};
@@ -620,7 +578,10 @@
       const byFiber = contract.associationMethod === "unique_fiber_row";
       const byLine = contract.associationMethod === "unique_line_contract";
       const byPage = contract.associationMethod === "exact_contract_in_page";
-      const linkMessage = linked && inferred
+      const byDocument = contract.associationMethod === "unique_fiber_row_by_document";
+      const linkMessage = linked && byDocument
+        ? "Associação pelo CPF/CNPJ: a busca pelo documento do cliente encontrou uma única conta de Fibra no CBCF. Contrato móvel não comprova Fibra."
+        : linked && inferred
         ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
         : linked && byPhone
         ? "Associação pelo telefone: o cadastro tem vários contratos e somente esta linha da lista do CBCF tem o telefone igual ao GSM da venda. O número do contrato não constava nos relatórios."
@@ -714,6 +675,9 @@
       field("PLANO", selected.plan || "Não informado")+
       field(serialLabel(selected).toUpperCase(), selected.imei || "Não informado")+
       field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText)+
+      (selected.cbcfRequired && Report.cbcfDecisionEvidence(selected) ? field("EVIDÊNCIA CBCF", Report.cbcfDecisionEvidence(selected)) : '')+
+      (selected.cbcfRequired && batch ? field("BUSCAS CBCF REALIZADAS", Report.cbcfSearchesSummary(batch)) : '')+
+      ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · ")) : '')+
       (errors.length ? field("DIVERGÊNCIAS IDENTIFICADAS", errors.join(" · "), "detail-errors") : '')+
       '</div>'+sourceDetails+renderContractDetails(batch,selected);
   }
@@ -724,7 +688,10 @@
     const released = state.results.filter(row => resultState(row).released).length;
     const pending = total - errors - released;
     const percent = value => total ? Math.round(value / total * 100) : 0;
-    setMetric("#metric-total", String(total), state.analyzed ? "Vendas auditadas (exclusões não contam)" : "Aguardando relatórios");
+    const ignoredCount = (state.ignoredList || []).length ||
+      Object.values(state.sourceSummary?.ignoredReasons || {}).reduce((sum, value) => sum + Number(value || 0), 0);
+    setMetric("#metric-total", String(total), state.analyzed
+      ? "Vendas auditadas · " + ignoredCount + " linha(s) ignorada(s) fora dos totais" : "Aguardando relatórios");
     setMetric("#metric-release", percent(released) + "%", released + " vendas aprovadas");
     setMetric("#metric-errors", percent(errors) + "%", errors + " vendas com erro");
     setMetric("#metric-pending", String(pending), "Pendentes: faltam dados, liberação Thalles ou consulta CBCF");
@@ -753,7 +720,9 @@
     const stateLabel = $("#table-state");
     if (stateLabel) {
       const auditLabels = { running: "AUDITORIA EM ANDAMENTO", paused: "AUDITORIA PAUSADA", review: "REVISÃO NECESSÁRIA", complete: "AUDITORIA CONCLUÍDA" };
-      stateLabel.textContent = state.analyzed ? (auditLabels[state.auditStatus] || "DADOS IMPORTADOS") : "AGUARDANDO ARQUIVOS";
+      stateLabel.textContent = !state.analyzed ? "AGUARDANDO ARQUIVOS"
+        : state.readOnlyHistory ? "HISTÓRICO · REGRAS ANTERIORES (SOMENTE LEITURA)"
+        : (auditLabels[state.auditStatus] || "DADOS IMPORTADOS");
     }
     const count = $("#sidebar-error-count");
     if (count) count.textContent = String(errors);
@@ -784,8 +753,10 @@
       state.pendingRows = [];
       state.results = audit.results;
       state.duplicateRecords = audit.duplicateRecords;
+      state.ignoredList = Array.isArray(audit.ignoredList) ? audit.ignoredList : [];
       state.sourceSummary = { ...summary, datasysSheet: datasysFile.sheets[0].sheetName };
       state.cbcfByGsm = {};
+      state.cbcfBatchId = null; state.cbcfRun = null; state.readOnlyHistory = false;
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running"; state.auditRevision = 1;
       const labels = { ...window.TelecelAuditMatch.SCOPE_REASON_LABELS, loja_nao_identificada: "sem nome de loja" };
@@ -793,9 +764,15 @@
         .map(([reason, count]) => count + " " + (labels[reason] || reason).toLowerCase()).join(" · ");
       $("#import-status").textContent = "Leitura local concluída: Datasys " + summary.datasys + " de " + summary.datasysRead +
         " linhas auditáveis · Thales " + summary.thallesEligible + " registros elegíveis em " + thallesFile.sheets.length + " aba(s) · " +
-        state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão" +
-        (ignoredText ? ". Fora do escopo (não contam): " + ignoredText : "") + ".";
-      $("#mapping-hint").textContent = (ignoredText ? "Fora do escopo nesta importação (não contam nos totais): " + ignoredText + ". " : "") + "Trocas de chip, trocas de titularidade, eSIM, pré-pago puro, planos Express/Controle Fit, aparelho pré da aba Diversos, acessórios de terceiros, garantia/seguro (empresa parceira), alterações cadastrais e tentativas do Thales que não viraram pacote (sem operação, GSM e plano) ficam fora do escopo e não entram nos totais. Quando a coluna Contrato do Datasys traz o número da linha ou o protocolo, o valor não é usado como contrato. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales), exceto venda em data que o Thales importado não cobre (pendente: Fora do período do Thalles). Plano Dependente é auditado (deve constar no Datasys e no Thales, com contrato), mas não é consultado no CBCF porque não gera fidelidade. Quando a venda tem aparelho ou acessório TIM, conta somente o produto. Ativação, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem fidelização no CBCF; aparelho vendido na base exige só o contrato no Thales. O Thales é lido em todas as abas compatíveis e cópias do mesmo ID de pacote são separadas sem apagar as linhas originais. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+        state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão · " +
+        state.ignoredList.length + " linha(s) ignorada(s), listadas na aba Ignorados do Excel" +
+        (ignoredText ? ". Fora da auditoria (não contam): " + ignoredText : "") + ".";
+      $("#mapping-hint").textContent = (ignoredText ? "Fora da auditoria nesta importação (não contam nos totais): " + ignoredText + ". " : "") +
+        "Regras oficiais da gerência (PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md). Ficam fora da auditoria e aparecem só na aba Ignorados do Excel: devoluções, trocas de chip e de titularidade isoladas, eSIM, pré-pago puro, acessórios de terceiros, garantia/seguro, alterações cadastrais e tentativas do Thales que não viraram pacote. " +
+        "Planos Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thales e sem CBCF. Dependentes são conferidos no Datasys e no Thales, sem CBCF; nome de plano diferente fica pendente para conferência. " +
+        "O pacote do Thales só comprova a venda quando está aprovado (green); pacote reprovado ou com documentação não enviada registrada é erro; pacote não aprovado fica pendente. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales), exceto venda em data que o Thales importado não cobre. " +
+        "Ativação, portabilidade, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem no CBCF fidelização com motivo compatível iniciada em até 15 dias corridos (o dia da venda é o dia 1). Sem contrato só vira erro depois da busca completa por GSM e CPF; falha técnica fica pendente. " +
+        "Produto vendido na base sem pacote, aparelho + acessório no mesmo pedido, possíveis vendas repetidas e vendas para CNPJ ficam pendentes até a definição da gerência. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
@@ -902,7 +879,7 @@
       return;
     }
     const report = Report.buildTwoSourceReport({ results: state.results, duplicateRecords: state.duplicateRecords,
-      sourceSummary: state.sourceSummary, cbcfByGsm: state.cbcfByGsm });
+      ignoredList: state.ignoredList, sourceSummary: state.sourceSummary, cbcfByGsm: state.cbcfByGsm });
     const workbook = XLSX.utils.book_new();
     report.sheets.forEach(item => {
       const sheet = item.kind === "summary"
@@ -966,7 +943,8 @@
     }
     if (bothInspectButton) bothInspectButton.disabled = !running;
     if (bothFidelityInspectButton) bothFidelityInspectButton.disabled = !authenticated;
-    if (bothBatchButton) bothBatchButton.disabled = !authenticated || !state.analyzed || !state.results.some(row => digits(row.gsm).length >= 10);
+    if (bothBatchButton) bothBatchButton.disabled = !authenticated || !state.analyzed || state.readOnlyHistory || Boolean(state.cbcfRun?.running) ||
+      !state.results.some(row => digits(row.gsm).length >= 10);
     if (bothDetail && data) bothDetail.textContent = data.message || "Status recebido do agente local.";
     if (bothConnectButton) bothConnectButton.textContent = running ? "Reabrir portal CBCF" : "Conectar Both ao CBCF";
   }
@@ -980,6 +958,7 @@
   }
   // Inicia o serviço local que controla o navegador CBCF.
   async function startAuditBot() {
+    if (state.readOnlyHistory) return;
     const centralConfigured = Boolean((centralUrlInput?.value || centralApiBase).trim());
     if (centralConfigured && (!centralToken || !centralShopId)) {
       state.auditStatus = "paused";
@@ -1034,8 +1013,20 @@
     }
   });
   // Executa as consultas CBCF em lote para as vendas elegíveis.
+  // Etapa 5: cada lote leva auditId + batchId. A resposta só altera a auditoria e o lote que a pediram
+  // (Engine.applyCbcfBatchResponse); resposta atrasada de outra auditoria ou lote é descartada.
   async function runBothBatch() {
-    const sales = window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).map(row => ({
+    const M = window.TelecelAuditMatch;
+    if (state.readOnlyHistory) {
+      if (bothBatchResult) bothBatchResult.textContent = "Auditoria do histórico aberta somente para leitura (regras anteriores). Reimporte os relatórios para consultar o CBCF com as regras atuais.";
+      return;
+    }
+    if (state.cbcfRun?.running) {
+      if (bothBatchResult) bothBatchResult.textContent = "Já existe uma consulta CBCF em andamento nesta auditoria. Aguarde o término.";
+      return;
+    }
+    const eligible = M.filterEligibleCbcfSales(state.results);
+    const saleFor = row => ({
         saleId: String(row.id || ""),
         gsm: digits(row.gsm),
         portedGsm: digits(row.portedGsm || ""),
@@ -1049,13 +1040,15 @@
         saleDate: String(row.saleDate || ""),
         saleDateAmbiguous: row.saleDateAmbiguous === true,
         saleKind: String(row.eligibleKind || "")
-      }));
-    const completedGsms = new Set(Object.entries(state.cbcfByGsm).filter(([,value]) => ["completed","no_contract_found"].includes(value.status)).map(([gsm]) => gsm));
-    const gsms = [...new Set(sales.map(sale => sale.gsm))].filter(gsm => !completedGsms.has(gsm));
+      });
+    // GSMs com alguma venda sem decisão CBCF final (nunca consultada, falha técnica, leitura incompleta,
+    // janela aberta ou resultado de versão anterior). Todas as vendas elegíveis do GSM vão ao agente, para
+    // o vínculo considerar o GSM inteiro, mas a resposta só altera as vendas que precisavam de consulta.
+    const gsms = [...new Set(eligible.filter(row => M.cbcfNeedsQuery(row)).map(row => digits(row.gsm)))];
     if (!gsms.length) {
       const counts = auditProgressCounts();
-      const message = sales.length
-        ? "Consultas CBCF elegíveis encerradas. " + counts.cbcfPending + " venda(s) ainda não têm vigência confirmada; " + counts.pending + " registro(s) permanecem pendentes no total."
+      const message = eligible.length
+        ? "Consultas CBCF elegíveis encerradas. " + counts.cbcfPending + " venda(s) ainda não têm decisão CBCF final; " + counts.pending + " registro(s) permanecem pendentes no total."
         : "Nenhuma venda atende aos critérios de consulta CBCF. " + counts.pending + " registro(s) permanecem pendentes para revisão manual.";
       if (bothBatchResult) bothBatchResult.textContent = message;
       if ($("#import-status")) $("#import-status").textContent = message;
@@ -1065,25 +1058,37 @@
       return;
     }
     if (!bothAuthenticated) throw new Error("Autenticação CBCF pendente.");
+    const auditId = state.auditId;
+    const batchId = makeAuditId();
+    state.cbcfBatchId = batchId;
+    const isCurrent = () => Boolean(auditId) && state.auditId === auditId && state.cbcfBatchId === batchId;
     bothBatchButton.disabled = true;
     bothBatchButton.textContent = "Consultando...";
     renderRows();
     updateMascot(true, "CONSULTANDO FIDELIZAÇÕES...");
-    state.cbcfRun = { running: true, totalGsms: gsms.length, doneGsms: 0 };
+    state.cbcfRun = { running: true, totalGsms: gsms.length, doneGsms: 0, auditId, batchId };
     let totals = { requested: gsms.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
+    let discarded = "";
     try {
       const chunks = [];
       const chunkSize = 5;
       for (let i = 0; i < gsms.length; i += chunkSize) chunks.push(gsms.slice(i, i + chunkSize));
-      const pendingQuerySales = sales.filter(sale => gsms.includes(sale.gsm));
-      let processedOffset = Math.max(0, state.results.length - pendingQuerySales.length);
+      const pendingQueryCount = eligible.filter(row => gsms.includes(digits(row.gsm))).length;
+      let processedOffset = Math.max(0, state.results.length - pendingQueryCount);
       for (let i = 0; i < chunks.length; i++) {
+        if (!isCurrent()) { discarded = "stale_request"; break; }
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + Math.min((i + 1) * chunkSize, gsms.length) + " de " + gsms.length + " GSMs enviados.";
-        const chunkSales = sales.filter(sale => chunks[i].includes(sale.gsm));
+        const chunkRows = eligible.filter(row => chunks[i].includes(digits(row.gsm)));
+        const chunkSales = chunkRows.map(saleFor);
+        const saleIds = chunkRows.filter(row => M.cbcfNeedsQuery(row)).map(row => String(row.id));
         const response = await bothRequest("/api/cbcf/batch-fidelities", {
           method: "POST",
-          body: JSON.stringify({ gsms: chunks[i], sales: chunkSales, totalSales: state.results.length, processedOffset })
+          body: JSON.stringify({ gsms: chunks[i], sales: chunkSales, totalSales: state.results.length, processedOffset, auditId, batchId })
         });
+        const outcome = Engine.applyCbcfBatchResponse(
+          { auditId: state.auditId, batchId: state.cbcfBatchId, results: state.results, cbcfByGsm: state.cbcfByGsm },
+          response, { auditId, batchId, gsms: chunks[i], saleIds });
+        if (!outcome.applied) { discarded = outcome.reason; break; }
         const attemptedGsms = new Set();
         (Array.isArray(response.results) ? response.results : []).forEach(item => {
           if (Number(item.errorCode) === 401) return;
@@ -1097,98 +1102,41 @@
         state.cbcfRun.doneGsms += attemptedGsms.size;
         const part = response.summary || {};
         ["contractsRead", "fidelityRows", "noContracts", "errors"].forEach(key => totals[key] += Number(part[key] || 0));
-        (Array.isArray(response.results) ? response.results : []).forEach(item => {
-          const sourceIndex = Number(Array.isArray(item.sourceIndexes) && item.sourceIndexes.length
-            ? item.sourceIndexes[0]
-            : item.item);
-          const gsm = Number.isInteger(sourceIndex) && sourceIndex >= 1 ? chunks[i][sourceIndex - 1] : "";
-          if (!gsm) return;
-          const contracts = Array.isArray(item.contracts) ? item.contracts : [];
-          const fidelityRows = contracts.reduce((sum, contract) => {
-            const fidelities = contract && contract.fidelities && typeof contract.fidelities === "object" ? contract.fidelities : {};
-            return sum + ["current", "terminated"].reduce((tabSum, tab) => {
-              const tables = Array.isArray(fidelities[tab]) ? fidelities[tab] : [];
-              return tabSum + tables.reduce((tableSum, table) =>
-                tableSum + (Array.isArray(table.rows) ? table.rows.length : 0), 0);
-            }, 0);
-          }, 0);
-          const readErrors = contracts.reduce((sum, contract) =>
-            sum + (Array.isArray(contract.fidelityReadErrors) ? contract.fidelityReadErrors.length : 0)
-              + (contract && contract.status === "error" ? 1 : 0), 0);
-          const fidelityActions = contracts.flatMap(contract =>
-            Array.isArray(contract.fidelityActions) ? contract.fidelityActions : []);
-          const actionRows = fidelityActions.length;
-          const actionControls = fidelityActions.reduce((sum, action) =>
-            sum + (Array.isArray(action.controls) ? action.controls.length : 0), 0);
-          const actionLabels = [...new Set(fidelityActions.flatMap(action =>
-            (Array.isArray(action.controls) ? action.controls : [])
-              .map(control => String(control.label || control.title || control.ariaLabel || "").trim())
-              .filter(Boolean)))].slice(0, 8);
-          const evidence = {
-            status: String(item.status || "partial"),
-            contractsAvailable: Number(item.contractsAvailable || contracts.length || 0),
-            contractsRead: contracts.length,
-            contractsOmitted: Number(item.contractsOmitted || 0),
-            fidelityRows,
-            readErrors,
-            personSearches: Array.isArray(item.personSearches) ? item.personSearches : [],
-            actionRows,
-            actionControls,
-            actionLabels,
-            contractTypes: [...new Set(contracts.map(contract => String(contract.contractType || "unknown")))],
-            contracts
-          };
-          state.cbcfByGsm[gsm] = evidence;
-          state.results.forEach(row => {
-            if (digits(row.gsm) === gsm) row.cbcfBatch = evidence;
-          });
-        });
-        (Array.isArray(response.saleChecks) ? response.saleChecks : []).forEach(check => {
-          const row = state.results.find(item => String(item.id) === String(check.saleId));
-          if (row) {
-            row.cbcfSaleCheck = {
-              status: String(check.status || "pending"),
-              label: String(check.label || "Vínculo contratual não confirmado")
-            };
-            if (check.status === "fidelity_active_on_sale_date") row.cbcf = "yes";
-            else if (check.status === "no_fidelity_on_sale_date") row.cbcf = "no";
-            row.cbcfSnapshot = {
-              ...(row.cbcfSnapshot || {}),
-              status: row.cbcf,
-              label: row.cbcfSaleCheck.label,
-              saleCheckStatus: row.cbcfSaleCheck.status
-            };
-          }
-        });
         updateDashboard();
         await persistAudit();
       }
-      const evaluatedSales = state.results.filter(row =>
-        row.cbcfSaleCheck && ["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck.status)
-      );
-      const activeAtSale = evaluatedSales.filter(row => row.cbcfSaleCheck.status === "fidelity_active_on_sale_date").length;
-      const noActiveAtSale = evaluatedSales.filter(row => row.cbcfSaleCheck.status === "no_fidelity_on_sale_date").length;
-      const pendingSaleChecks = state.results.filter(row =>
-        row.cbcfRequired && (!row.cbcfSaleCheck || !["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck.status))
-      ).length;
+      if (discarded) {
+        // Nada da resposta descartada foi aplicado. Se a auditoria aberta mudou, ela não é tocada aqui.
+        if (!isCurrent()) return;
+        state.auditStatus = "paused"; await persistAudit(); updateResumeButton(); renderProgress();
+        if (bothBatchResult) bothBatchResult.textContent = "Consulta CBCF interrompida: a resposta do agente não corresponde a este lote e foi descartada. Nenhuma venda foi alterada por ela; retome a consulta.";
+        updateMascot(false, "CONSULTA CBCF INTERROMPIDA");
+        return;
+      }
+      const required = state.results.filter(row => row.cbcfRequired);
+      const approvedInWindow = required.filter(row => M.isCbcfApprovalStatus(row.cbcfSaleCheck?.status)).length;
+      const provenMissing = required.filter(row => M.isFidelityNotCreatedStatus(row.cbcfSaleCheck?.status)).length;
+      const pendingSaleChecks = required.filter(row => !M.isCbcfFinalStatus(row.cbcfSaleCheck?.status)).length;
       const counts = auditProgressCounts();
-      if (bothBatchResult) bothBatchResult.textContent = "Consultas CBCF encerradas: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado por data: " + activeAtSale + " com fidelização ativa · " + noActiveAtSale + " sem vigência listada · " + pendingSaleChecks + " pendentes ou inconclusivas. No total, " + counts.pending + " registros continuam pendentes para revisão. Nenhuma venda é liberada automaticamente.";
+      if (bothBatchResult) bothBatchResult.textContent = "Consultas CBCF encerradas: " + totals.requested + " GSMs · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado por venda: " + approvedInWindow + " com fidelização compatível iniciada em até 15 dias · " + provenMissing + " sem fidelização comprovada (consulta completa) · " + pendingSaleChecks + " pendentes ou inconclusivas. No total, " + counts.pending + " registros continuam pendentes para revisão. Nenhuma venda é aprovada sem evidência.";
       $("#import-status").textContent = counts.pending
         ? "Consultas CBCF encerradas; " + counts.pending + " registros continuam pendentes para revisão."
         : "Análise concluída. CBCF consultado para " + totals.requested + " GSMs únicos; " + totals.errors + " falha(s) técnica(s).";
       updateMascot(false, "CONSULTA CBCF CONCLUÍDA — VALIDAR VÍNCULOS");
+      state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
       updateDashboard();
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
-      state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
       renderProgress();
     } catch (error) {
+      if (!isCurrent()) return;
       state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
       state.auditStatus = "paused"; await persistAudit(); updateResumeButton(); renderProgress();
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
       updateMascot(false, "CONSULTA CBCF INTERROMPIDA");
     } finally {
+      if (state.cbcfRun?.batchId === batchId) state.cbcfRun = { ...state.cbcfRun, running: false };
       updateResumeButton();
-      bothBatchButton.disabled = !bothAuthenticated || !state.analyzed || !state.results.some(row => digits(row.gsm).length >= 10);
+      bothBatchButton.disabled = !bothAuthenticated || !state.analyzed || state.readOnlyHistory || !state.results.some(row => digits(row.gsm).length >= 10);
       bothBatchButton.textContent = "Consultar fidelizações em lote";
     }
   }

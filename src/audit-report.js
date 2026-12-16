@@ -34,13 +34,47 @@
   const SALE_HEADERS = [
     "ID auditoria", "Situação", "Resultado detalhado", "Motivo / evidência", "Ação recomendada",
     "Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor",
-    "Operação", "Operação principal", "Plano", "Protocolo / ordem Siebel", "ID do pacote Thalles", "Data da venda",
+    "Operação", "Operação principal", "Plano", "Produto(s) do pedido", "Protocolo / ordem Siebel", "ID do pacote Thalles", "Data da venda",
     "IMEI do aparelho", "Serial do acessório", "ICCID",
     "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
-    "Documentação exigida", "CBCF exigido", "Situação CBCF", "Origem", "Método do vínculo",
+    "Documentação exigida", "CBCF exigido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)", "Buscas CBCF realizadas",
+    "Origem", "Método do vínculo",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
     "Ação na planilha", "Observação do usuário"
   ];
+
+  const BR_DATE = iso => /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "";
+  const ASSOCIATION_LABELS = {
+    exact_contract: "número do contrato exato", exact_contract_in_page: "número do contrato na conta aberta",
+    unique_gsm_single_sale: "único contrato do GSM", unique_portability_gsm_single_sale: "único contrato do GSM portado",
+    unique_phone_row: "única linha do telefone", unique_line_contract: "contrato único da linha",
+    unique_fiber_row: "única conta de Fibra", unique_fiber_row_by_document: "única conta de Fibra do CPF/CNPJ"
+  };
+  // Evidência usada na decisão CBCF: tipo e forma de associação do contrato, início e motivo da fidelização.
+  function cbcfDecisionEvidence(result) {
+    const evidence = result.cbcfSaleCheck?.evidence;
+    if (!evidence || typeof evidence !== "object") return "";
+    const parts = [];
+    if (evidence.contractType) parts.push("contrato " + ({ fiber: "Fibra", mobile: "móvel" }[evidence.contractType] || "tipo não identificado") +
+      (evidence.associationMethod ? " (" + (ASSOCIATION_LABELS[evidence.associationMethod] || evidence.associationMethod) + ")" : ""));
+    if (evidence.windowStart && evidence.windowEnd) parts.push("janela " + BR_DATE(evidence.windowStart) + " a " + BR_DATE(evidence.windowEnd));
+    if (evidence.fidelityStart) parts.push("início " + BR_DATE(evidence.fidelityStart) + (evidence.fidelityDay ? " (dia " + evidence.fidelityDay + ")" : ""));
+    if (evidence.fidelityReason) parts.push("motivo: " + evidence.fidelityReason);
+    if (evidence.latestFidelityStart) parts.push("fidelização mais recente: " + BR_DATE(evidence.latestFidelityStart) +
+      (evidence.latestFidelityReason ? " (" + evidence.latestFidelityReason + ")" : ""));
+    if (evidence.consultedOn) parts.push("consulta em " + BR_DATE(evidence.consultedOn));
+    return parts.join("; ");
+  }
+  // Buscas realizadas no CBCF para a venda (GSM e CPF/CNPJ), sem documentos nem números.
+  function cbcfSearchesSummary(batch) {
+    if (!batch) return "";
+    const parts = ["GSM: " + Number(batch.contractsAvailable || 0) + " contrato(s)/conta(s) listado(s), " + Number(batch.contractsRead || 0) + " lido(s)"];
+    (Array.isArray(batch.personSearches) ? batch.personSearches : []).forEach(search => {
+      parts.push("CPF/CNPJ" + (search.purpose === "fibra" ? " (Fibra)" : "") + ": " +
+        (search.status === "completed" ? "concluída, " + Number(search.clientCount || 0) + " cadastro(s)" : "não concluída"));
+    });
+    return parts.join("; ");
+  }
 
   // ID do pacote de cada linha Thalles vinculada à venda (vários pacotes separados por " | ").
   function packageIdsOf(result) {
@@ -76,6 +110,7 @@
       result.operation || "",
       result.primaryOperation || "",
       result.plan || "",
+      (result.products || []).join(" | "),
       result.protocol || result.groupTransaction || "",
       packageIds,
       result.saleDate || (result.saleDateAmbiguous ? "Ambígua" : ""),
@@ -90,6 +125,8 @@
       (result.documentationTypes || []).join(", ") || "Não exigida",
       result.cbcfRequired ? "Sim" : "Não",
       result.cbcfRequired ? (result.cbcfSaleCheck?.label || "Aguardando consulta CBCF") : "Não aplicável",
+      result.cbcfRequired ? cbcfDecisionEvidence(result) : "",
+      result.cbcfRequired ? cbcfSearchesSummary(cbcfEvidence(result, context.cbcfByGsm)) : "",
       result.source || "",
       result.mergeMethod || "sem vínculo",
       (result.sourceRows?.datasys || []).join(", ") + ((result.sourceRows?.datasysAssociated || []).length
@@ -115,8 +152,17 @@
 
   const IGNORED_LABELS = () => ({ ...Match().SCOPE_REASON_LABELS, loja_nao_identificada: "Loja não identificada (sem nome de loja válido)" });
 
+  // Linhas fora da auditoria (devoluções, trocas de chip, pacotes de outro período...). Sem nome, CPF ou telefone.
+  const IGNORED_HEADERS = ["Fonte", "Aba", "Linha", "Pedido", "Protocolo", "ID do pacote", "Data", "Operação", "Produto / plano",
+    "Status Thalles", "Motivo", "Descrição do motivo"];
+  function ignoredRow(item) {
+    return [item.source || "", item.sheet || "", item.row || "", item.order || "", item.protocol || "", item.packageId || "",
+      BR_DATE(item.date) || item.date || "", item.operation || "", item.product || "", item.status ? statusLabel(item.status) : "",
+      item.reason || "", item.reasonLabel || ""];
+  }
+
   // Relatório de conferência completo: Resumo + 7 abas de auditoria + Instruções.
-  function buildTwoSourceReport({ results, duplicateRecords = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt }) {
+  function buildTwoSourceReport({ results, duplicateRecords = [], ignoredList = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt }) {
     const E = Engine();
     const rows = Array.isArray(results) ? results : [];
     const summary = E.summarizeResults(rows, cbcfByGsm);
@@ -140,11 +186,14 @@
       ["Pendentes (não é reprovação)", summary.pending],
       ["Vínculos Datasys × Thalles confirmados", linked.length],
       ["Vendas que exigem CBCF", summary.cbcfRequired],
-      ["Vendas com vigência CBCF avaliada", summary.cbcfConfirmed],
+      ["Vendas com fidelização CBCF avaliada (decisão final)", summary.cbcfConfirmed],
       ["Vendas com CBCF ainda pendente", summary.cbcfPending],
       ["Exclusivos Datasys", exclusiveDatasys.length],
       ["Exclusivos Thalles", exclusiveThalles.length],
       ["Linhas repetidas preservadas", duplicateRecords.length],
+      ["Vendas só Datasys (Express/Controle Fit, aparelho pré da aba Diversos)", rows.filter(row => row.auditPath === "datasys_only").length],
+      ["Possíveis vendas repetidas (pendentes, nada descartado)", rows.filter(row => row.possibleDuplicate).length],
+      ["Vendas para CNPJ (pendentes de classificação)", rows.filter(row => row.cnpjSale).length],
       ["Linhas Datasys lidas", sourceSummary.datasysRead ?? sourceSummary.datasys ?? 0],
       ["Linhas Datasys auditáveis", sourceSummary.datasys ?? 0],
       ["Linhas Thalles lidas em todas as abas", sourceSummary.thallesRows ?? 0],
@@ -160,7 +209,8 @@
       { name: "Pendências", headers: SALE_HEADERS, rows: sales(pending), source: pending, kind: "sales" },
       { name: "Registros exclusivos Datasys", headers: SALE_HEADERS, rows: sales(exclusiveDatasys), source: exclusiveDatasys, kind: "sales" },
       { name: "Registros exclusivos Thales", headers: SALE_HEADERS, rows: sales(exclusiveThalles), source: exclusiveThalles, kind: "sales" },
-      { name: "Duplicidades", headers: DUPLICATE_HEADERS, rows: duplicateRecords.map(duplicateRow), kind: "duplicates" }
+      { name: "Duplicidades", headers: DUPLICATE_HEADERS, rows: duplicateRecords.map(duplicateRow), kind: "duplicates" },
+      { name: "Ignorados", headers: IGNORED_HEADERS, rows: (Array.isArray(ignoredList) ? ignoredList : []).map(ignoredRow), kind: "ignored" }
     ];
     return { sheets, summary, guide: userGuideRows() };
   }
@@ -195,7 +245,10 @@
     return [
       ["PERSONALIZAÇÃO DO RELATÓRIO"],
       ["Coluna", "Como usar"],
-      ["Situação", "Aprovado (verde): venda conferida sem impedimento. Erro (vermelho): divergência comprovada. Pendente (laranja): falta informação; não é reprovação."],
+      ["Situação", "Aprovado (verde): venda conferida sem impedimento. Erro (vermelho): divergência comprovada. Pendente (laranja): falta informação ou confirmação; não é reprovação."],
+      ["Ignorados", "Linhas fora da auditoria (devolução, troca de chip isolada, pacote de outro período...). Não entram nos totais e aparecem só na aba Ignorados, com o motivo."],
+      ["Evidência CBCF", "Contrato associado, janela de 15 dias corridos (dia da venda = dia 1), início e motivo da fidelização usada na decisão e data da consulta."],
+      ["Buscas CBCF realizadas", "Contratos listados pelo GSM e buscas por CPF/CNPJ feitas pelo agente local. Sem busca completa por CPF, contrato ausente fica pendente."],
       ["Ação na planilha", "Em cada venda, altere o valor padrão Manter para Ocultar ou Excluir."],
       ["Manter", "Mantém o registro no relatório."],
       ["Ocultar", "Use o filtro da coluna Ação na planilha para desmarcar Ocultar. O registro permanece salvo no arquivo."],
@@ -206,5 +259,5 @@
     ];
   }
 
-  return { SALE_HEADERS, DUPLICATE_HEADERS, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
+  return { SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
 });

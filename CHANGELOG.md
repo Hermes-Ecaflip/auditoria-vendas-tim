@@ -1,5 +1,21 @@
 # Histórico de versões
 
+## Não lançado — regras oficiais da gerência (16/12/2026)
+
+Sem alteração de versão: aguarda revisão e autorização para commit. Matriz completa em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`.
+
+- **Quatro status distintos** (aprovado, erro, pendente, ignorado). Devolução ignorada e listada na nova aba **Ignorados**, que não entra nos totais.
+- **Express/Controle Fit** e **aparelho pré-pago da aba Diversos** contam como venda, sem Thalles e CBCF.
+- **Thalles:** pacote inexistente, não aprovado e documentação não enviada têm textos próprios. Um contrato ausente no pacote fica pendente, não é erro. Um pacote green com "documento não enviado" no histórico fica pendente.
+- **CBCF:** fidelização com motivo compatível iniciada em até 15 dias (o dia da venda é o dia 1). Fidelização antiga não comprova. "Sem contrato" só vira erro depois da busca completa por GSM e CPF. Janela aberta, motivo não comprovado e falha técnica ficam pendentes. Fibra busca a conta de Fibra pelo CPF. Resultados da regra antiga voltam para a consulta.
+- **Lote CBCF** com ID da auditoria e ID do lote: resposta atrasada ou de outra auditoria é descartada, e o agente recusa um segundo lote simultâneo (409).
+- **Histórico:** auditoria concluída mantém o resultado gravado. A gerada com regras anteriores abre somente para leitura.
+- **Dependente** com nome de plano diferente é aprovado quando o protocolo e o GSM ou o CPF comprovam a correspondência.
+- **Vendas repetidas:** fica a cópia comprovada mais recente, e a repetição sem prova fica pendente. **CNPJ** fica pendente.
+- **Relatório e tela:** colunas Produto(s) do pedido, Evidência CBCF e Buscas CBCF realizadas.
+- **Testes:** `tests/test_regras_gerencia.js` (31 cenários) e `tests/test_regras_gerencia_cbcf.py` (20 testes), com dados fictícios.
+- **Segurança:** valores de relatórios reais em testes, comentários e documentos foram trocados por fictícios. O histórico Git não foi alterado.
+
 ## 1.1.9 — 16/12/2026
 
 Decisões do responsável (16/12/2026):
@@ -69,7 +85,7 @@ Regras enviadas pela gerência:
 
 Correções a partir de uma auditoria real (96 registros, 22 com erro e 52 pendentes antes da correção):
 
-- **Contrato do Datasys:** quando a coluna "Contrato" traz o número da linha sem DDD (ex.: GSM 61998072597 → 98072597) ou o protocolo, o valor não é mais usado como contrato. Antes isso gerava "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e "Contrato exato não localizado no CBCF". O valor original aparece no campo Cruzamento.
+- **Contrato do Datasys:** quando a coluna "Contrato" traz o número da linha sem DDD (ex.: GSM 61944019823 → 44019823) ou o protocolo, o valor não é mais usado como contrato. Antes isso gerava "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e "Contrato exato não localizado no CBCF". O valor original aparece no campo Cruzamento.
 - **Tentativas do Thalles sem pacote** (sem operação, GSM e plano: AbandonedAPP, Pending, NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND…) saem das vendas e aparecem no resumo "Fora do escopo", separadas entre abandonadas e com identidade reprovada.
 - **Alteração cadastral / perfil de fatura** (`alt_cadastro`, `alt_pfl_fatura`) sai das vendas.
 - **Vínculos alternativos novos:** mesmo IMEI (troca de aparelho × `fid_base` com protocolos diferentes), mesmo número de contrato (Fibra × pacote "Contrato de Permanência") e GSM + tipo de operação + plano com até 3 dias de diferença (upgrade lançado no Datasys depois do pacote).

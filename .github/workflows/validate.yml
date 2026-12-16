@@ -47,6 +47,8 @@ jobs:
         run: node tests/test_excel_export.js
       - name: Pipeline integration tests (36 mandatory cases, import, volume)
         run: node tests/test_audit_pipeline.js
+      - name: Official management rules tests (T01-T28, dados fictícios)
+        run: node tests/test_regras_gerencia.js
       - name: Install Chromium for UI smoke test
         run: python -m playwright install --with-deps chromium
       - name: UI smoke test (CBCF simulated)

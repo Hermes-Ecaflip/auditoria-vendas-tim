@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 
@@ -143,7 +143,7 @@ def can_infer_unique_gsm_contract(sales_count: int, contracts_count: int, sale: 
 
 
 # A lista de contratos do CBCF traz uma linha por contrato: Telefone | Código do Contrato | Status
-# (ex.: "(61) 99662-7347 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
+# (ex.: "(61) 91023-3954 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
 # Quando o relatório não traz o número do contrato e o cadastro tem vários contratos, o contrato da
 # venda é a ÚNICA linha cujo telefone é exatamente o GSM da venda. Nenhuma ou mais de uma: sem vínculo.
 # Só aceita a célula formatada como telefone, com DDD entre parênteses; um número de contrato
@@ -340,23 +340,149 @@ def has_explicit_no_result_message(text: Any) -> bool:
     return any(re.search(pattern, normalized) for pattern in patterns)
 
 
-FINAL_CBCF_STATUSES = {"fidelity_active_on_sale_date", "no_fidelity_on_sale_date"}
+# ------------------------------------------------------------
+# Regras oficiais da gerência para a fidelização (PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md, seção 4)
+# ------------------------------------------------------------
+# Janela: a fidelização precisa começar em até 15 dias corridos contando a data da venda como dia 1
+# (venda no dia 10 → aceita início do dia 10 ao dia 24). Início antes da venda é fidelização anterior.
+FIDELITY_WINDOW_DAYS = 15
+
+# Status finais: aprovam (fidelity_in_window) ou comprovam a ausência depois de consulta completa.
+FINAL_CBCF_STATUSES = {"fidelity_in_window", "no_fidelity_in_window", "no_fidelity_rows", "no_contract_found"}
+# Status de versões anteriores (regra antiga: vigência na data da venda). Não aprovam nem reprovam.
+LEGACY_CBCF_STATUSES = {"fidelity_active_on_sale_date", "no_fidelity_on_sale_date"}
+
+# Famílias de motivo (tabela PROVISÓRIA, a validar com os motivos reais do CBCF — homologação H17).
+_REASON_FAMILIES = (
+    ("fibra", re.compile(r"fibra|fiber|ultrafibra|banda\s*larga")),
+    ("acessorio", re.compile(r"acessori")),
+    ("aparelho", re.compile(r"aparelho|smartphone|celular|subsidi")),
+    ("plano", re.compile(r"plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b")),
+)
+# Motivos aceitos por tipo de venda. Para venda móvel, motivo de Fibra nunca é compatível.
+_COMPATIBLE_FAMILIES = {
+    "plano": {"plano"},
+    "aparelho": {"aparelho", "plano"},
+    "acessorio_tim": {"acessorio"},
+    "fibra": {"fibra"},
+}
 
 
-def _check(sale: dict[str, Any], status: str, label: str) -> dict[str, Any]:
-    return {"saleId": sale["saleId"], "status": status, "label": label}
+def fidelity_window_bounds(sale_date: date) -> tuple[date, date]:
+    """Primeiro e último dia aceitos para o início da fidelização (inclusive)."""
+    return sale_date, sale_date + timedelta(days=FIDELITY_WINDOW_DAYS - 1)
+
+
+def fidelity_reason_text(row: dict[str, Any]) -> str:
+    """Motivo e categoria da linha de fidelização, juntos, para classificar a compatibilidade."""
+    parts = []
+    for key, value in row.items():
+        if normalized_header(key) in {"motivo", "categoria", "tipodebeneficio", "tipobeneficio"}:
+            parts.append(re.sub(r"\s+", " ", str(value or "")).strip())
+    return " ".join(part for part in parts if part)[:160]
+
+
+def reason_families(text: Any) -> set[str]:
+    plain = _plain(text)
+    return {family for family, pattern in _REASON_FAMILIES if pattern.search(plain)}
+
+
+def reason_compatible(sale_kind: Any, row: dict[str, Any]) -> bool | None:
+    """True/False pela tabela provisória; None quando o motivo está vazio ou não é reconhecido."""
+    families = reason_families(fidelity_reason_text(row))
+    if not families:
+        return None
+    allowed = _COMPATIBLE_FAMILIES.get(str(sale_kind or ""))
+    if not allowed:
+        return None
+    if sale_kind in MOBILE_SALE_KINDS and "fibra" in families:
+        return False
+    return bool(families & allowed)
+
+
+def _format_date(value: date | None) -> str:
+    return value.strftime("%d/%m/%Y") if value else "data não reconhecida"
+
+
+def _check(sale: dict[str, Any], status: str, label: str, evidence: dict[str, Any] | None = None) -> dict[str, Any]:
+    item = {"saleId": sale["saleId"], "status": status, "label": label}
+    if evidence:
+        item["evidence"] = evidence
+    return item
+
+
+def _evaluate_fidelity_rows(
+    sale: dict[str, Any], sale_date: date, rows: list[dict[str, Any]], consulted_on: date, base_evidence: dict[str, Any]
+) -> tuple[str, str, dict[str, Any]]:
+    """Aplica a janela de 15 dias e a compatibilidade do motivo às linhas de fidelização de um contrato comprovado."""
+    window_start, window_end = fidelity_window_bounds(sale_date)
+    window_closed = consulted_on > window_end
+    evidence = {
+        **base_evidence,
+        "windowStart": window_start.isoformat(),
+        "windowEnd": window_end.isoformat(),
+        "consultedOn": consulted_on.isoformat(),
+    }
+    window_text = f"{_format_date(window_start)} a {_format_date(window_end)}"
+    starts = [fidelity_period(row)[0] for row in rows]
+    in_window = [(row, start) for row, start in zip(rows, starts) if start and window_start <= start <= window_end]
+    compatible = [(row, start) for row, start in in_window if reason_compatible(sale.get("saleKind"), row) is True]
+    if compatible:
+        row, start = min(compatible, key=lambda item: item[1])
+        day = (start - window_start).days + 1
+        reason = fidelity_reason(row) or fidelity_reason_text(row)
+        evidence.update(fidelityStart=start.isoformat(), fidelityReason=reason, fidelityDay=day)
+        return (
+            "fidelity_in_window",
+            f"Fidelização compatível iniciada em {_format_date(start)} (dia {day} de {FIDELITY_WINDOW_DAYS}; motivo: {reason})",
+            evidence,
+        )
+    if in_window:
+        reasons = list(dict.fromkeys(fidelity_reason_text(row) or "motivo vazio" for row, _ in in_window))
+        evidence.update(fidelityStart=in_window[0][1].isoformat(), fidelityReason="; ".join(reasons[:3]))
+        return (
+            "fidelity_reason_unverified",
+            "Fidelização iniciada no prazo, mas o motivo não comprova a operação vendida (motivo: "
+            + "; ".join(reasons[:3]) + "); conferir",
+            evidence,
+        )
+    if any(start is None for start in starts):
+        return "period_indeterminate", "Contrato identificado; data de início de alguma fidelização não foi reconhecida", evidence
+    if not window_closed:
+        return (
+            "fidelity_window_open",
+            f"Nenhuma fidelização iniciada ainda; a janela de {FIDELITY_WINDOW_DAYS} dias ({window_text}) "
+            f"não terminou na data da consulta ({_format_date(consulted_on)}). Consultar de novo depois do prazo",
+            evidence,
+        )
+    latest = max(((row, start) for row, start in zip(rows, starts) if start), key=lambda item: item[1], default=None)
+    detail = ""
+    if latest:
+        reason = fidelity_reason(latest[0]) or fidelity_reason_text(latest[0])
+        detail = f"; a mais recente começou em {_format_date(latest[1])}" + (f" (motivo: {reason})" if reason else "")
+        evidence.update(latestFidelityStart=latest[1].isoformat(), latestFidelityReason=reason)
+    return (
+        "no_fidelity_in_window",
+        f"Nenhuma fidelização iniciada entre {window_text} (15 dias a partir da venda){detail}",
+        evidence,
+    )
 
 
 def evaluate_sale_checks(
     expected_sales_by_gsm: dict[str, list[dict[str, Any]]],
     results_by_gsm: dict[str, dict[str, Any]],
+    consulted_on: date | None = None,
 ) -> list[dict[str, Any]]:
-    """Avalia cada venda contra a coleta CBCF do seu GSM.
+    """Avalia cada venda contra a coleta CBCF do seu GSM (regras oficiais da gerência).
 
-    Regras: GSM não consultado ou com falha fica pendente; "sem contrato" só é erro com
-    mensagem explícita do CBCF e pesquisa por CPF/CNPJ concluída; contrato exato
-    obrigatório (ou inferência única e segura); vigência inclusiva nas duas abas.
+    - Sem contrato pelo GSM: só é erro depois da busca por CPF/CNPJ concluída, com ausência
+      explícita no GSM e no CPF; sem CPF, com cadastro no CPF ou com falha → pendente.
+    - Contrato exato obrigatório (ou associação única e segura); Fibra nunca em contrato móvel.
+    - Fidelização: início em até 15 dias contando a venda como dia 1, com motivo compatível.
+      Fidelização anterior à venda não comprova. Janela ainda aberta → pendente.
+    - Falha técnica nunca é erro.
     """
+    consulted_on = consulted_on or date.today()
     sale_checks: list[dict[str, Any]] = []
     for gsm, sales_for_gsm in expected_sales_by_gsm.items():
         gsm_result = results_by_gsm.get(gsm)
@@ -382,20 +508,31 @@ def evaluate_sale_checks(
             if gsm_result.get("status") == "error":
                 sale_checks.append(_check(sale, "cbcf_lookup_error", "Falha técnica na consulta CBCF; requer nova tentativa"))
                 continue
-            if gsm_result.get("status") == "no_contract_found":
+            sale_matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
+            if gsm_result.get("status") == "no_contract_found" and not sale_matches:
                 person_searches = gsm_result.get("personSearches") or []
+                if not person_searches:
+                    sale_checks.append(_check(sale, "person_search_missing", "Nenhum contrato pelo GSM e a busca obrigatória pelo CPF/CNPJ não foi feita (documento ausente ou ambíguo na venda)"))
+                    continue
                 if any(search.get("status") != "completed" for search in person_searches):
                     sale_checks.append(_check(sale, "person_search_incomplete", "GSM sem contrato e pesquisa por CPF/CNPJ não concluída"))
                     continue
                 if gsm_result.get("noResultConfirmed") is not True:
                     sale_checks.append(_check(sale, "search_result_unrecognized", "Nenhum contrato visível, mas o CBCF não exibiu mensagem explícita de ausência; revisar"))
                     continue
-                sale_checks.append(_check(sale, "no_contract_found", "Nenhum contrato encontrado no CBCF para o GSM consultado"))
+                if any(int(search.get("clientCount") or 0) > 0 for search in person_searches):
+                    sale_checks.append(_check(sale, "person_records_unlinked", "O CPF/CNPJ tem cadastro no CBCF, mas nenhum contrato pôde ser associado com segurança à venda; conferir manualmente"))
+                    continue
+                if not all(search.get("noResultConfirmed") is True for search in person_searches):
+                    sale_checks.append(_check(sale, "search_result_unrecognized", "A busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                    continue
+                sale_checks.append(_check(sale, "no_contract_found", "Nenhum contrato no CBCF pelo GSM nem pelo CPF/CNPJ (ausência confirmada nas duas buscas)"))
                 continue
-            matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
+            matches = sale_matches
             if not expected_contract:
                 if not (len(matches) == 1 and matches[0].get("associationMethod") in {
-                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row", "unique_fiber_row", "unique_line_contract"
+                    "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row", "unique_fiber_row",
+                    "unique_line_contract", "unique_fiber_row_by_document",
                 }):
                     sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda"))
                     continue
@@ -412,14 +549,18 @@ def evaluate_sale_checks(
                 continue
             contract = matches[0]
             checks_before = len(sale_checks)
+            base_evidence = {
+                "associationMethod": contract.get("associationMethod", "exact_contract"),
+                "contractType": contract.get("contractType", "unknown"),
+            }
             if contract_type_mismatch(sale.get("saleKind"), contract.get("contractType")):
-                sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); conferir o contrato da venda"))
+                sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); contrato móvel não comprova Fibra", base_evidence))
                 continue
             if contract.get("status") != "completed":
-                sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta"))
+                sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta", base_evidence))
                 continue
             if not sale_date:
-                sale_checks.append(_check(sale, "sale_date_missing", "Contrato identificado; data da venda não foi reconhecida"))
+                sale_checks.append(_check(sale, "sale_date_missing", "Contrato identificado; data da venda não foi reconhecida", base_evidence))
                 continue
             fidelity_data = contract.get("fidelities", {})
             fidelity_rows: list[dict[str, Any]] = []
@@ -431,23 +572,16 @@ def evaluate_sale_checks(
                             fidelity_rows.extend(row for row in table["rows"] if isinstance(row, dict))
             if not fidelity_rows:
                 empty = contract.get("fidelityTabsEmptyConfirmed") or {}
-                if empty.get("current") is True and empty.get("terminated") is True:
-                    sale_checks.append(_check(sale, "no_fidelity_rows", "Contrato identificado; nenhuma linha de fidelização nas abas Correntes e Terminadas"))
+                window_start, window_end = fidelity_window_bounds(sale_date)
+                if not (empty.get("current") is True and empty.get("terminated") is True):
+                    sale_checks.append(_check(sale, "fidelity_read_incomplete", "Abas de fidelização sem linhas e sem mensagem explícita de vazio", base_evidence))
+                elif consulted_on <= window_end:
+                    sale_checks.append(_check(sale, "fidelity_window_open", f"Nenhuma fidelização ainda; a janela de {FIDELITY_WINDOW_DAYS} dias ({_format_date(window_start)} a {_format_date(window_end)}) não terminou na data da consulta", base_evidence))
                 else:
-                    sale_checks.append(_check(sale, "fidelity_read_incomplete", "Abas de fidelização sem linhas e sem mensagem explícita de vazio"))
+                    sale_checks.append(_check(sale, "no_fidelity_rows", "Contrato identificado; nenhuma linha de fidelização nas abas Correntes e Terminadas", base_evidence))
                 continue
-            periods = [fidelity_period(row) for row in fidelity_rows]
-            active_rows = [row for row, (start, end) in zip(fidelity_rows, periods) if start and end and start <= sale_date <= end]
-            if active_rows:
-                reasons = list(dict.fromkeys(filter(None, (fidelity_reason(row) for row in active_rows))))
-                label = "Há fidelização cuja vigência inclui a data da venda"
-                if reasons:
-                    label += " (motivo: " + "; ".join(reasons[:3]) + ")"
-                sale_checks.append(_check(sale, "fidelity_active_on_sale_date", label))
-            elif any(start is None or end is None for start, end in periods):
-                sale_checks.append(_check(sale, "period_indeterminate", "Contrato identificado; datas de vigência incompletas ou não reconhecidas"))
-            else:
-                sale_checks.append(_check(sale, "no_fidelity_on_sale_date", "Nenhuma vigência listada inclui a data da venda"))
+            status, label, evidence = _evaluate_fidelity_rows(sale, sale_date, fidelity_rows, consulted_on, base_evidence)
+            sale_checks.append(_check(sale, status, label, evidence))
             if expected_contract and len(sale_checks) > checks_before and contract.get("associationMethod") not in {
                 "exact_contract", "exact_contract_in_page", None
             }:

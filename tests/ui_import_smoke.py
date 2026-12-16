@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import html
 import json
 import os
+import re
 import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,6 +43,26 @@ def _write_xlsx(path: Path, rows: list[list[str]], sheet_name: str) -> None:
         workbook.writestr("xl/workbook.xml", f'''<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets></workbook>''')
         workbook.writestr("xl/_rels/workbook.xml.rels", '''<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>''')
         workbook.writestr("xl/worksheets/sheet1.xml", "".join(sheet))
+
+
+def _sheet_texts(report: zipfile.ZipFile) -> dict[str, list[str]]:
+    """Textos de cada aba do .xlsx exportado (strings compartilhadas e inline), pelo nome da aba."""
+    names = report.namelist()
+    shared: list[str] = []
+    if "xl/sharedStrings.xml" in names:
+        for item in re.findall(r"<si>(.*?)</si>", report.read("xl/sharedStrings.xml").decode("utf-8"), re.S):
+            shared.append(html.unescape("".join(re.findall(r"<t[^>]*>(.*?)</t>", item, re.S))))
+    rels = dict(re.findall(r'Id="([^"]+)"[^>]*Target="([^"]+)"', report.read("xl/_rels/workbook.xml.rels").decode("utf-8")))
+    rels.update({rid: target for target, rid in re.findall(r'Target="([^"]+)"[^>]*Id="([^"]+)"', report.read("xl/_rels/workbook.xml.rels").decode("utf-8"))})
+    result: dict[str, list[str]] = {}
+    for name, rid in re.findall(r'<sheet [^>]*name="([^"]+)"[^>]*r:id="([^"]+)"', report.read("xl/workbook.xml").decode("utf-8")):
+        target = rels[rid].lstrip("/")
+        xml = report.read(target if target.startswith("xl/") else "xl/" + target).decode("utf-8")
+        texts = [shared[int(index)] for index in re.findall(r'<c [^>]*t="s"[^>]*>\s*<v>(\d+)</v>', xml)]
+        texts += [html.unescape(value) for value in re.findall(r'<c [^>]*t="str"[^>]*>\s*<v>(.*?)</v>', xml, re.S)]
+        texts += [html.unescape("".join(re.findall(r"<t[^>]*>(.*?)</t>", cell, re.S))) for cell in re.findall(r"<is>(.*?)</is>", xml, re.S)]
+        result[html.unescape(name)] = texts
+    return result
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -85,6 +107,7 @@ async def run() -> None:
                 page = await browser.new_page()
                 page_errors: list[str] = []
                 sent_sales: list[dict] = []
+                sent_batches: list[tuple] = []
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
 
                 async def mock_cbcf(route):
@@ -94,14 +117,20 @@ async def run() -> None:
                     if url.endswith("/api/cbcf/start"):
                         return await route.fulfill(status=200, json={"ok": True})
                     if url.endswith("/api/cbcf/batch-fidelities"):
-                        # CBCF SIMULADO: não é homologação real. Devolve vigência ativa para as vendas enviadas.
+                        # CBCF SIMULADO: não é homologação real. Devolve fidelização compatível no dia 1 da janela de 15 dias
+                        # e ecoa auditId/batchId, como o agente local faz (respostas de outro lote são descartadas).
                         body = json.loads(route.request.post_data or "{}")
                         sent_sales.extend(body.get("sales", []))
-                        checks = [{"saleId": sale["saleId"], "status": "fidelity_active_on_sale_date",
-                                   "label": "Vigência simulada no teste"} for sale in body.get("sales", [])]
+                        sent_batches.append((body.get("auditId"), body.get("batchId")))
+                        evidence = {"windowStart": "2026-12-09", "windowEnd": "2026-12-23", "fidelityStart": "2026-12-09", "fidelityDay": 1,
+                                    "fidelityReason": "Fidelização de plano (simulada)", "contractType": "mobile", "associationMethod": "exact_contract"}
+                        checks = [{"saleId": sale["saleId"], "status": "fidelity_in_window", "evidence": evidence,
+                                   "label": "Fidelização simulada no teste (dia 1 de 15)"} for sale in body.get("sales", [])]
                         results = [{"item": index + 1, "sourceIndexes": [index + 1], "status": "completed", "contracts": []}
                                    for index, _ in enumerate(body.get("gsms", []))]
-                        return await route.fulfill(status=200, json={"ok": True, "results": results, "saleChecks": checks, "summary": {}})
+                        return await route.fulfill(status=200, json={"ok": True, "results": results, "saleChecks": checks, "summary": {},
+                                                                     "consultedOn": "2026-12-16", "auditId": body.get("auditId"),
+                                                                     "batchId": body.get("batchId")})
                     return await route.fulfill(status=200, json={"ok": True, "results": [], "saleChecks": [], "summary": {}})
 
                 await page.route("http://127.0.0.1:8765/**", mock_cbcf)
@@ -127,6 +156,8 @@ async def run() -> None:
                 # Só a ativação vinculada e Green vai ao CBCF (simulado), com o tipo da venda. O aparelho vendido
                 # na base exige só o contrato no Thalles (regra da gerência); vendas sem vínculo não são consultadas.
                 assert [(sale["gsm"], sale["saleKind"]) for sale in sent_sales] == [("61999990005", "plano")], sent_sales
+                # Cada lote leva a auditoria e um identificador próprio (proteção contra respostas atrasadas).
+                assert len(sent_batches) == 1 and all(sent_batches[0]), sent_batches
                 progress_text = await page.locator("#audit-percent").inner_text()
                 assert "CBCF" in progress_text and "registros analisados" not in progress_text, progress_text
                 # Só a venda consultável conta na barra: chega a 100% quando ela foi consultada.
@@ -177,13 +208,19 @@ async def run() -> None:
                 await download.save_as(report_path)
                 with zipfile.ZipFile(report_path) as report:
                     workbook_xml = report.read("xl/workbook.xml").decode("utf-8")
-                    assert workbook_xml.count("<sheet ") == 8, workbook_xml
+                    assert workbook_xml.count("<sheet ") == 9, workbook_xml
                     assert 'name="Instruções"' in workbook_xml, "Guia de uso do relatório não foi incluído"
+                    assert 'name="Ignorados"' in workbook_xml, "Aba de linhas ignoradas ausente"
                     summary_xml = report.read("xl/worksheets/sheet1.xml").decode("utf-8")
                     assert 'r="A1"' in summary_xml, "Resumo não começou com cabeçalhos"
                     assert "DOC CENTER" not in workbook_xml, "O relatório ainda inclui a fonte removida"
                     all_xml = "".join(report.read(name).decode("utf-8", errors="ignore") for name in report.namelist() if name.endswith(".xml"))
-                    assert "Troca de chip ignorada" not in all_xml and "troca_tit" not in all_xml, "Troca de chip vazou para o relatório"
+                    # A troca de chip isolada fica fora das vendas e dos totais: aparece só na aba Ignorados, sem nome do cliente.
+                    assert "Troca de chip ignorada" not in all_xml, "Nome de linha ignorada vazou para o relatório"
+                    texts_by_sheet = _sheet_texts(report)
+                    assert any("troca_tit" in text for text in texts_by_sheet["Ignorados"]), "Troca de chip não listada em Ignorados"
+                    leaked = [name for name, texts in texts_by_sheet.items() if name != "Ignorados" and any("troca_tit" in text for text in texts)]
+                    assert not leaked, f"Troca de chip vazou para: {leaked}"
                     shared = report.read("xl/sharedStrings.xml").decode("utf-8") if "xl/sharedStrings.xml" in report.namelist() else all_xml
                     for text in ("Aprovadas", "Pendentes (não é reprovação)", "Linhas Datasys de origem", "Cliente Fidelizado", "Ação na planilha"):
                         assert text in shared, text
@@ -200,9 +237,10 @@ async def run() -> None:
                 assert await page.locator("#export-status").is_visible(), "mensagem da exportação não está visível"
                 await page.evaluate("() => { delete window.pywebview; }")
                 assert not page_errors, page_errors
-                print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO; "
-                      "2 pendentes com candidato; 40 sem par concluídas como erro; troca de titularidade excluída; seleção preserva rolagem; celular sem rolagem horizontal; "
-                      "Resumo + 7 abas + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha.")
+                print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO "
+                      "(fidelização no dia 1 de 15, lote com auditId/batchId); 2 pendentes com candidato; 40 sem par concluídas como erro; "
+                      "troca de titularidade só na aba Ignorados; seleção preserva rolagem; celular sem rolagem horizontal; "
+                      "Resumo + 7 abas + Ignorados + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha.")
                 await browser.close()
         finally:
             server.shutdown()
