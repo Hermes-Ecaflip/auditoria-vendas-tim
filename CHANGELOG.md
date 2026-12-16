@@ -1,5 +1,21 @@
 # Histórico de versões
 
+## 1.1.8 — 16/12/2026
+
+Correções a partir do relatório real nº 2 (Datasys 03–29/11 × Thalles 10/11–10/12). Na base enviada, os erros caíram de 88 para 27 e o progresso do CBCF chega a 100%.
+
+- **Plano com outra versão no Datasys não é mais erro:** "TIM BLACK A 6.0" (Datasys) × "TIM Black A 9 0" (Thalles) no mesmo protocolo era "Plano diverge" → Reprovada. Agora é "plano: confere (versão diferente)".
+- **Venda fora do período do Thalles importado:** venda do Datasys sem par em data que o relatório Thalles não cobre (pela "Data de Criação" dos pacotes) fica **pendente "Fora do período do Thalles"**, não "Sem pacote no Thalles" nem "Documentação não enviada". Na base enviada eram 33 vendas de 03 a 09/11 com o Thalles começando em 10/11.
+- **Data do pacote Thalles:** com "Data da Transação" vazia (174 de 559 pacotes), usa "Data de Criação". Antes esses pacotes ficavam sem data e não vinculavam pelas regras com data.
+- **Fibra:** o "Contrato" do Datasys que é o telefone do cliente (o pacote de Fibra no Thalles traz esse telefone no MSISDN e o contrato vazio) não é mais tratado como contrato e não gera "Documentação não enviada".
+- **Protocolo no campo Contrato:** quando o "Contrato" do Datasys é o protocolo de um pacote do Thalles, a venda é vinculada por ele.
+- **Novo vínculo pelo cliente e tipo de operação** (GSM + CPF/CNPJ + plano/produto na base/Fibra, até 3 dias; Fibra até 7 dias; par único): cobre protocolos diferentes entre os sistemas, por exemplo troca de acessório no Datasys × `fid_base` no Thalles.
+- **Pacote combinado** "migração + troca de chip" (`migr_pre_cont_fat;trc_chip`) não é mais descartado como troca de chip.
+- **Sem erro onde não há certeza:** garantia/seguro e outras operações não classificadas sem pacote ficam em análise manual; venda sem pacote livre cujo cliente tem pacote no mesmo dia já vinculado a outra venda fica pendente ("Pacote do cliente vinculado a outra venda").
+- **Progresso:** a barra conta só as vendas que o Both consegue consultar no CBCF e chega a 100% quando todas foram consultadas. As que exigem CBCF mas ainda não têm vínculo Datasys×Thalles aparecem à parte ("aguardam vínculo"). Antes a barra parava em ~30% e parecia travada.
+- **Exportação no app Windows:** a ponte com o pywebview não expõe mais a janela ao JavaScript (podia travar o "Salvar como"); se a janela de salvar falhar, o relatório sai pelo download (pasta Downloads); a mensagem da exportação aparece ao lado dos botões.
+- Versão das regras `2026.12.16-r9`.
+
 ## 1.1.7 — 16/12/2026
 
 - **Relatório:** nova coluna **"ID do pacote Thalles"** (ao lado de "Protocolo / ordem Siebel") em todas as abas de vendas e no relatório completo. Venda com mais de um pacote lista todos, separados por " | "; venda sem pacote vinculado fica em branco.

@@ -129,6 +129,9 @@ async def run() -> None:
                 assert [(sale["gsm"], sale["saleKind"]) for sale in sent_sales] == [("61999990005", "plano")], sent_sales
                 progress_text = await page.locator("#audit-percent").inner_text()
                 assert "CBCF" in progress_text and "registros analisados" not in progress_text, progress_text
+                # Só a venda consultável conta na barra: chega a 100% quando ela foi consultada.
+                assert progress_text.startswith("100%"), progress_text
+                assert "1 de 1 vendas consultáveis consultadas" in await page.locator("#progress-processed").inner_text()
                 # Selecionar uma venda não recria a lista nem perde a rolagem.
                 await page.locator('button[data-view="conferencia"]').first.click()
                 await page.set_viewport_size({"width": 1280, "height": 800})
@@ -186,10 +189,20 @@ async def run() -> None:
                         assert text in shared, text
                     assert "168454" in all_xml and "C47A12" in all_xml, "Cores de situação ausentes"
                     assert "autoFilter" in all_xml, "Filtro automático ausente"
+                # Exportação no app desktop: se a janela "Salvar como" do pywebview falhar, o relatório
+                # sai pelo download do navegador e a mensagem aparece junto dos botões de exportar.
+                await page.evaluate("""() => { window.pywebview = { api: { save_file: async () => { throw new Error('ponte indisponível'); } } }; }""")
+                async with page.expect_download() as fallback_info:
+                    await page.locator("#export-full").click()
+                await (await fallback_info.value).save_as(test_data / "fallback.xlsx")
+                export_status = await page.locator("#export-status").inner_text()
+                assert "ponte indisponível" in export_status and "Download do relatório iniciado" in export_status, export_status
+                assert await page.locator("#export-status").is_visible(), "mensagem da exportação não está visível"
+                await page.evaluate("() => { delete window.pywebview; }")
                 assert not page_errors, page_errors
                 print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO; "
                       "2 pendentes com candidato; 40 sem par concluídas como erro; troca de titularidade excluída; seleção preserva rolagem; celular sem rolagem horizontal; "
-                      "Resumo + 7 abas + Instruções com cores e filtros.")
+                      "Resumo + 7 abas + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha.")
                 await browser.close()
         finally:
             server.shutdown()

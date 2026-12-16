@@ -39,7 +39,12 @@ class DesktopApi:
     """Expose the native Windows Save As dialog to the packaged WebView2 UI."""
 
     def __init__(self) -> None:
-        self.window = None
+        # Atributo com "_": o pywebview expõe ao JavaScript todo atributo público do js_api,
+        # inclusive objetos aninhados. Expor a própria janela pode travar a ponte e o save_file.
+        self._window = None
+
+    def set_window(self, window) -> None:
+        self._window = window
 
     # Recebe um arquivo gerado pela interface e grava-o no computador.
     def save_file(self, filename: str, base64_content: str) -> dict[str, object]:
@@ -56,25 +61,30 @@ class DesktopApi:
         if not content or len(content) > 100 * 1024 * 1024:
             raise ValueError("O relatório está vazio ou excede o limite de 100 MB.")
 
-        window = self.window or webview.active_window()
+        window = self._window or webview.active_window()
         if window is None:
             return {"saved": False, "cancelled": True}
         file_dialog_enum = getattr(webview, "FileDialog", None)
         save_dialog_type = file_dialog_enum.SAVE if file_dialog_enum else webview.SAVE_DIALOG
-        selected = window.create_file_dialog(
-            save_dialog_type,
-            save_filename=safe_name,
-            file_types=("Planilhas Excel (*.xlsx)",),
-        )
-        if isinstance(selected, (tuple, list)):
-            selected = selected[0] if selected else None
-        if not selected:
-            return {"saved": False, "cancelled": True}
-        target = Path(str(selected)).expanduser()
-        if target.suffix.lower() != ".xlsx":
-            target = target.with_suffix(".xlsx")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
+        try:
+            selected = window.create_file_dialog(
+                save_dialog_type,
+                save_filename=safe_name,
+                file_types=("Planilhas Excel (*.xlsx)",),
+            )
+            if isinstance(selected, (tuple, list)):
+                selected = selected[0] if selected else None
+            if not selected:
+                return {"saved": False, "cancelled": True}
+            target = Path(str(selected)).expanduser()
+            if target.suffix.lower() != ".xlsx":
+                target = target.with_suffix(".xlsx")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        except Exception as exc:  # noqa: BLE001 - a interface recebe a mensagem e oferece o download alternativo.
+            # Só o tipo do erro vai para o log: o caminho escolhido pode conter o nome do usuário.
+            logging.getLogger("telecel-both").error("Falha ao salvar relatório Excel: %s", type(exc).__name__)
+            return {"saved": False, "cancelled": False, "message": "O Windows não conseguiu salvar o arquivo (" + type(exc).__name__ + ")."}
         return {"saved": True, "name": target.name, "path": str(target)}
 
 
@@ -188,7 +198,7 @@ def main() -> int:
             background_color="#F7F8FA",
             js_api=desktop_api,
         )
-        desktop_api.window = app_window
+        desktop_api.set_window(app_window)
         shown_once = threading.Event()
         fallback_timer = None
 
