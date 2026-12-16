@@ -2,7 +2,7 @@
 
 **Projeto:** Auditoria de Vendas TIM — Grupo Telecel  
 **Escopo deste documento:** aplicação inteira, incluindo importação, conciliação Datasys/Thalles, validações, agente CBCF (Both), resultados, relatórios, armazenamento, sincronização central e aplicativo Windows.  
-**Base de leitura:** código da versão **1.1.8** (regras `2026.12.16-r9`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
+**Base de leitura:** código da versão **1.1.9** (regras `2026.12.16-r10`), branch `main`. Bugs corrigidos e limitações restantes estão em `docs/RELATORIO_AUDITORIA_TECNICA.md`; o que depende da TIM/gerência está em `docs/HOMOLOGACAO.md`.
 
 **Última revisão deste documento:** 14/12/2026.
 
@@ -246,7 +246,7 @@ Depois dos vínculos, cada registro sem par recebe uma conclusão:
 | Pacote do Thalles com data fora do período do Datasys e sem venda do mesmo GSM/CPF | Fora do escopo — `fora_do_periodo` |
 | Pacote do Thalles sem nenhuma venda livre do mesmo GSM ou CPF/CNPJ | Erro — **Não lançada no Datasys** |
 | Venda do Datasys sem par em data **fora do período coberto pelo Thalles** importado (pela "Data de Criação" dos pacotes) | Pendente — **Fora do período do Thalles** (exportar o Thalles do mesmo período). A falta do contrato nesse relatório também não vira "Documentação não enviada". Desde 1.1.8 |
-| Venda do Datasys de operação não classificada (garantia/seguro, TIM Play…) sem pacote | Pendente — **Operação não classificada — análise manual**. Desde 1.1.8 |
+| Venda do Datasys de operação não classificada (TIM Play…) sem pacote | Pendente — **Operação não classificada — análise manual**. Desde 1.1.8 |
 | Venda do Datasys sem pacote livre, mas o cliente (GSM/CPF) tem pacote até 3 dias da venda já vinculado a outra venda | Pendente — **Pacote do cliente vinculado a outra venda** (item lançado com protocolo próprio no mesmo atendimento ou lançamento repetido). Desde 1.1.8 |
 | Venda do Datasys sem nenhum pacote livre do mesmo GSM ou CPF/CNPJ (demais casos) | Erro — **Sem pacote no Thalles** |
 | Existe candidato do mesmo GSM/CPF do outro lado, mas sem vínculo seguro | Pendente de vínculo (revisão manual) |
@@ -286,6 +286,10 @@ O sistema também exclui chips de ativação pré-paga isolados sem IMEI.
 ### 6.6 Acessório de terceiros
 
 Um produto marcado como acessório, mas que não consta no catálogo TIM, é excluído dos registros de auditoria em ambas as fontes. Isso impede que o mesmo item excluído no Datasys reapareça como exclusivo do Thalles.
+
+### 6.6.1 Garantia e seguro (desde 1.1.9)
+
+Garantia/seguro é produto de empresa parceira, separada da TIM: consta no Datasys, mas não vai ao Thalles nem gera fidelidade na TIM (decisão do responsável, 16/12/2026). A linha é excluída da auditoria (motivo `garantia_seguro`) quando o item é da categoria seguro/garantia (grupo de estoque ou tipo de produto) ou a modalidade é "GARANTIAS E SEGUROS"/garantia estendida/seguro de aparelho. Troca de chip em garantia continua sendo troca de chip; aparelho e acessório TIM nunca são tratados como garantia.
 
 ### 6.7 Loja não identificada
 
@@ -484,7 +488,7 @@ A regra protege o caso em que o Datasys registra o número provisório e o contr
 A comparação de plano é executada somente quando a própria linha é uma operação de plano ainda elegível. Linhas de aparelho/acessório são avaliadas como produto e não têm o plano associado comparado como se fosse o item vendido.
 
 - Todos os planos distintos aplicáveis precisam coincidir.
-- Desde 1.1.8, plano que difere só na versão do catálogo ("TIM BLACK A 6.0" × "TIM Black A 9 0") não é divergência: o cruzamento registra "plano: confere (versão diferente)".
+- Desde 1.1.8, plano que difere só na versão do catálogo ("TIM BLACK A 6.0" × "TIM Black A 9 0") não é divergência: o cruzamento registra "plano: confere (versão diferente)". Confirmado pelo responsável em 16/12/2026: é só nomenclatura diferente no lançamento e a venda continua válida.
 - Ausência de plano em uma fonte resulta em “sem dados”.
 - Plano preenchido isoladamente não é prova suficiente de que duas linhas representam a mesma transação.
 

@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 1.1.9 — 16/12/2026
+
+Decisões do responsável (16/12/2026):
+
+- **Garantia/seguro fora da auditoria:** é produto de empresa parceira, separada da TIM; consta no Datasys, mas não vai ao Thalles nem gera fidelidade na TIM. Antes ficava como "Operação não classificada" ou "Sem pacote no Thalles". Motivo de exclusão `garantia_seguro`. Troca de chip em garantia continua sendo troca de chip.
+- **Plano com versão diferente** ("TIM BLACK A 6.0" × "TIM Black A 9 0") confirmado como válido: segue sem erro (comportamento da 1.1.8).
+- Versão das regras `2026.12.16-r10`.
+
 ## 1.1.8 — 16/12/2026
 
 Correções a partir do relatório real nº 2 (Datasys 03–29/11 × Thalles 10/11–10/12). Na base enviada, os erros caíram de 88 para 27 e o progresso do CBCF chega a 100%.

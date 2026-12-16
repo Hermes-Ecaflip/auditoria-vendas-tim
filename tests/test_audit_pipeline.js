@@ -313,7 +313,17 @@ test("N7", "Sem pacote livre, mas pacote do cliente no mesmo dia já comprova ou
      ["61990000150", "71428793860", "95111", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000950", "", "10/11/2026 10:00", "10112026"]]);
   const accessory = byCustomer(audit, "Mesmo atendimento").find(row => row.mergeMethod === "unmatched");
   assert.equal(Engine.resultState(accessory, {}).label, "Pacote do cliente vinculado a outra venda");
-  assert.equal(Engine.resultState(byCustomer(audit, "Seguro")[0], {}).label, "Operação não classificada — análise manual");
+  assert.equal(byCustomer(audit, "Seguro").length, 0, "garantia/seguro fica fora da auditoria");
+  assert.equal(audit.sourceSummary.ignoredReasons.garantia_seguro, 1);
+});
+test("N8", "Garantia/seguro (empresa parceira) fica fora da auditoria; troca de chip em garantia continua troca de chip", () => {
+  const Match = require("../src/audit-match.js");
+  const rows = Engine.convertSheet([DS2,
+    ["61990000120", "1-1", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "52998224725", "A", "", "", "SE", "SEGURO", "", ""],
+    ["61990000121", "1-2", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "52998224725", "B", "", "", "", "", "", ""],
+    ["61990000122", "1-3", "2026-11-12", "TROCA DE CHIP EM GARANTIA", "", "LOJA CENTRO", "52998224725", "C", "", "", "", "", "", ""],
+    ["61990000123", "1-4", "2026-11-12", "TROCA DE APARELHO", "TIM BLACK 2.0", "LOJA CENTRO", "52998224725", "D", "", "", "AP", "APARELHOS", "", "356938035643809"]], "Datasys", "rel").rows;
+  assert.deepEqual(rows.map(Match.scopeExclusionReason), ["garantia_seguro", "garantia_seguro", "troca_chip", ""]);
 });
 test("R10", "Dependente só no Datasys (sem nenhum pacote no Thalles) é erro 'Sem pacote no Thalles'", () => {
   const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });

@@ -579,6 +579,16 @@
     return /^alt(cadastro|pfl)/.test(op) || /alteracaocadastral|alteracaodeperfil/.test(op);
   }
 
+  // Garantia/seguro: produto de empresa parceira, separada da TIM. Consta no Datasys, mas não vai
+  // ao Thalles nem gera fidelidade na TIM (decisão do responsável, 16/12/2026).
+  function isWarrantyInsuranceSale(row) {
+    if (isDeviceSale(row) || isTimAccessorySale(row)) return false;
+    if (itemCategory(row) === "seguro/garantia") return true;
+    const op = operationText(row);
+    if (/trocadechip|trcchip|trocachip/.test(op)) return false;
+    return /garantiaseseguros?|garantiaeseguros?|garantiaestendida|segurodeaparelho|seguroaparelho|seguromovel/.test(op);
+  }
+
   function scopeExclusionReason(row) {
     if (isThallesAttemptWithoutPackage(row)) {
       return isIdentityFailureStatus(row.status) ? "tentativa_identidade_reprovada" : "tentativa_sem_pacote";
@@ -586,6 +596,7 @@
     if (isChipSwapOperation(row)) return "troca_chip";
     if (isRegistrationChangeOperation(row)) return "alteracao_cadastral";
     if (isOwnershipTransferOperation(row)) return "troca_titularidade";
+    if (isWarrantyInsuranceSale(row)) return "garantia_seguro";
     if (isThirdPartyAccessorySale(row)) return "acessorio_terceiro";
     if (isPrepaidDiversosDevice(row)) return "aparelho_pre_diversos";
     if (isDeviceOrAccessorySale(row)) return "";
@@ -615,6 +626,7 @@
     aparelho_pre_diversos: "Aparelho pré-pago vendido na aba Diversos",
     pre_pago: "Pré-pago puro",
     acessorio_terceiro: "Acessório de terceiro",
+    garantia_seguro: "Garantia/seguro (empresa parceira: não vai ao Thalles nem gera fidelidade na TIM)",
     associado_a_produto: "Plano associado a aparelho/acessório TIM (somente o produto é contado)"
   };
 
@@ -653,7 +665,7 @@
         try { row.associatedPlanRequiresCbcf = true; } catch (_) {}
       }
     });
-    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "aparelho_pre_diversos",
+    const alwaysExcluded = new Set(["troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "garantia_seguro", "aparelho_pre_diversos",
       "tentativa_sem_pacote", "tentativa_identidade_reprovada", "alteracao_cadastral"]);
     const ignoredDatasys = [];
     const ignoredThalles = [];
@@ -961,7 +973,7 @@
     }
     if (!transactionMatched && item.unmatchedConclusion === "nao_classificada_sem_pacote") {
       return {
-        reason: appendLineInfo("Operação sem regra de auditoria definida (ex.: garantia/seguro, serviço digital) e sem pacote do mesmo GSM ou CPF/CNPJ no Thalles."),
+        reason: appendLineInfo("Operação sem regra de auditoria definida (ex.: serviço digital) e sem pacote do mesmo GSM ou CPF/CNPJ no Thalles."),
         action: "Analisar manualmente se esta operação exige pacote no Thalles; se exigir, informar a regra para inclusão na auditoria."
       };
     }
@@ -1063,7 +1075,7 @@
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, isExpressOrFitPlan, isDependentPlan,
-    isPrepaidDiversosDevice, planOperationRequiresCbcf,
+    isPrepaidDiversosDevice, isWarrantyInsuranceSale, planOperationRequiresCbcf,
     isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
     itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS,
