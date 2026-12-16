@@ -35,7 +35,7 @@ assert.equal(parseDateOnly("20261208"), "2026-12-08");
 assert.equal(parseDateOnly("08/12/2026 00:00:00"), "2026-12-08");
 assert.equal(parseDateOnly("08/12/26"), "2026-12-08");
 assert.equal(parseDateOnly("31/11/2026"), "");
-assert.equal(classifySerialIdentifier("89550320000599702306", "aparelho"), "iccid");
+assert.equal(classifySerialIdentifier("89550356827581209594", "aparelho"), "iccid");
 assert.equal(classifySerialIdentifier("490154203237518", "aparelho"), "imei");
 assert.equal(classifySerialIdentifier("12345", "aparelho"), "unidentified");
 assert.equal(classifySerialIdentifier("CABO-USB-A1", "acessório"), "accessory_serial");
@@ -44,7 +44,11 @@ assert.equal(classifySerialIdentifier("89551122334455667788", "acessório"), "ic
 const documentHeaders = customerDocumentColumns(["CPF Vendedor", "CPF Cliente", "CNPJ", "Nome Cliente"]);
 assert.deepEqual(documentHeaders, ["CPF Cliente", "CNPJ"]);
 assert.deepEqual(customerDocumentValues({ "CPF Cliente": "12345678901", CNPJ: "" }, documentHeaders), {
-  key: "12345678901", ambiguous: false
+  key: "12345678901", ambiguous: false, hasCnpj: false
+});
+// Regra 2.17: documento de 14 dígitos marca venda para CNPJ (valor fictício).
+assert.deepEqual(customerDocumentValues({ "CPF Cliente": "", CNPJ: "12.345.678/0001-90" }, documentHeaders), {
+  key: "12345678000190", ambiguous: false, hasCnpj: true
 });
 
 const eligibleSale = { gsm: "61999990000", transactionMatched: true, greenConfirmed: true, cbcfRequired: true, contract: "12345", saleDate: "08122026" };
@@ -120,7 +124,7 @@ assert.deepEqual(chipWithMigration.datasys, [migration],
 assert.equal(chipWithMigration.ignoredCount, 1);
 assert.equal(chipWithMigration.ignoredPlanOperations, 0);
 
-const handset = { transactionKey: "9003", operation: "venda_aparelho", serialType: "imei", imeiKey: "353510849723706" };
+const handset = { transactionKey: "9003", operation: "venda_aparelho", serialType: "imei", imeiKey: "353723279124614" };
 const chipWithHandset = filterChipSwapRows([{ transactionKey: "9003", operation: "trc_chip" }], [handset]);
 assert.equal(chipWithHandset.datasys.length, 0,
   "A chip swap is not restored by a same-transaction device row.");
@@ -206,19 +210,19 @@ assert.equal(isPlanOnlyOperation({ operation: "trc_plano", plan: "TIM Controle" 
 assert.equal(isPlanOnlyOperation({
   operation: "ativ_pos_fat",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
-  imeiKey: "357066766589337"
+  imeiKey: "358012548334500"
 }), false, "A product row is retained even when its operation field contains a plan activation.");
 
 const planOnlyFilter = filterNonAuditableOperations([
   { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
-  { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" },
+  { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "358012548334500" },
   { transactionKey: "9021", operation: "migr_pre_pos_fat", plan: "TIM Black" },
   { transactionKey: "9022", operation: "trc_plano", plan: "TIM Black Dependente Família" },
   { transactionKey: "9023", operation: "ativ_pos_exp", plan: "TIM Black Express" },
   { transactionKey: "9024", operation: "migr_pre_pos_fit", plan: "TIM Controle Fit" }
 ], [
   { transactionKey: "9020", operation: "ativ_pos_fat", plan: "TIM Black" },
-  { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
+  { transactionKey: "9020", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "358012548334500" }
 ]);
 assert.deepEqual(planOnlyFilter.datasys.map(item => item.operation), ["venda_aparelho", "migr_pre_pos_fat", "trc_plano"]);
 assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"],
@@ -226,17 +230,23 @@ assert.deepEqual(planOnlyFilter.thalles.map(item => item.operation), ["ativ_pos_
 assert.equal(planOnlyFilter.thalles[0].productEvidenceOnly, true);
 assert.equal(planOnlyFilter.thalles[1].productEvidenceOnly, undefined);
 assert.equal(planOnlyFilter.ignoredReasons.associado_a_produto, 1, "The Datasys plan row is superseded by the device.");
-assert.equal(planOnlyFilter.ignoredPlanOperations, 3,
-  "Normal and dependent plan operations remain auditable; Express, Fit and the plan row superseded by a device are not counted.");
+assert.equal(planOnlyFilter.ignoredPlanOperations, 1,
+  "Normal and dependent plan operations remain auditable; only the plan row superseded by a device is not counted.");
+// Regra oficial 2.2: Express/Controle Fit contam como venda, sem Thalles e sem CBCF (caminho só Datasys).
+assert.deepEqual(planOnlyFilter.datasysOnly.map(item => item.operation), ["ativ_pos_exp", "migr_pre_pos_fit"]);
+assert.deepEqual(planOnlyFilter.datasysOnly.map(item => item.datasysOnlyReason), ["plano_express_fit", "plano_express_fit"]);
+assert.equal(planOnlyFilter.ignoredReasons.plano_express_fit, undefined, "Express/Fit no longer appear among ignored rows.");
 assert.deepEqual(filterNonAuditableAuditResults([
   { operation: "ativ_pos_fat" },
   { operation: "ativ_pos_exp", plan: "TIM Black Express" },
-  { operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }
-]).map(item => item.operation), ["ativ_pos_fat", "venda_aparelho"]);
+  { operation: "ativ_pos_exp", plan: "TIM Black Express", auditPath: "datasys_only" },
+  { operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "358012548334500" }
+]).map(item => item.operation + (item.auditPath ? ":" + item.auditPath : "")), ["ativ_pos_fat", "ativ_pos_exp:datasys_only", "venda_aparelho"],
+  "Express/Fit results only stay through the Datasys-only path.");
 
 const productInThallesSuppressesPlanInDatasys = filterNonAuditableOperations(
   [{ transactionKey: "9030", operation: "ativ_pos_fat", plan: "TIM Black" }],
-  [{ transactionKey: "9030", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "357066766589337" }]
+  [{ transactionKey: "9030", operation: "venda_aparelho", raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" }, imeiKey: "358012548334500" }]
 );
 assert.deepEqual(productInThallesSuppressesPlanInDatasys.datasys, [],
   "A product on either source suppresses the associated plan row across the same transaction.");
@@ -270,20 +280,20 @@ assert.equal(requiredThallesDocumentType(activatedTimAccessory), "Acessório TIM
 assert.equal(requiresCbcfForSale({
   operation: "fid_base",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
-  imeiKey: "357066766589337"
+  imeiKey: "358012548334500"
 }), false, "A device sold in the base (fid_base) needs only the Thalles contract (manager rule of 15/12/2026).");
 assert.equal(requiresCbcfForSale({
   operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
-  imeiKey: "357066766589337"
+  imeiKey: "358012548334500"
 }), true, "A device row whose operation is a plan activation requires the activation's CBCF fidelity.");
 assert.equal(requiresCbcfForSale({
   operation: "ativ_pos_fat",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
-  imeiKey: "357066766589337"
+  imeiKey: "358012548334500"
 }), true, "A device sold with a plan activation requires CBCF fidelity (manager rule of 15/12/2026).");
 // Regras da gerência (15/12/2026).
-const baseDevice = { operation: "TROCA DE APARELHO", plan: "TIM CONTROLE 2.0", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" };
+const baseDevice = { operation: "TROCA DE APARELHO", plan: "TIM CONTROLE 2.0", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "358012548334500" };
 assert.equal(requiresCbcfForSale(baseDevice), false, "Aparelho vendido na base: só contrato Thalles.");
 assert.equal(requiresCbcfForSale({ ...baseDevice, associatedPlanRequiresCbcf: true }), true,
   "Aparelho no protocolo de uma troca de plano: contrato Thalles e fidelização CBCF.");
@@ -293,7 +303,7 @@ for (const op of ["UPGRADE PÓS-PÓS", "MIGRAÇÃO PRÉ-PÓS", "ATIVAÇÃO CONTR
 assert.equal(requiresCbcfForSale({ ...baseDevice, operation: "UPGRADE DEPENDENTE FAMILIA", plan: "TIM BLACK DEPENDENTE" }), false,
   "Aparelho com operação de Dependente: só contrato Thalles.");
 const deviceProtocol = filterNonAuditableOperations([
-  { transactionKey: "9040", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" },
+  { transactionKey: "9040", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "358012548334500" },
   { transactionKey: "9040", operation: "UPGRADE PÓS-PÓS", plan: "TIM BLACK A 6.0" },
   { transactionKey: "9041", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589338" },
   { transactionKey: "9042", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589339" },
@@ -301,8 +311,8 @@ const deviceProtocol = filterNonAuditableOperations([
 ], []);
 assert.deepEqual(deviceProtocol.datasys.map(row => [row.transactionKey, requiresCbcfForSale(row)]), [["9040", true], ["9041", false], ["9042", false]],
   "Troca de plano com aparelho exige CBCF; aparelho na base ou com plano Controle Fit, não.");
-const prepaidDevice = { operation: "ATIVAÇÃO PRÉ-PAGO", plan: "TIM PRÉ TOP", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" };
-const diversosDevice = { modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589337" };
+const prepaidDevice = { operation: "ATIVAÇÃO PRÉ-PAGO", plan: "TIM PRÉ TOP", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "358012548334500" };
+const diversosDevice = { modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "358012548334500" };
 for (const row of [prepaidDevice, diversosDevice, { ...baseDevice, operation: "Venda Diversos" }]) {
   assert.equal(scopeExclusionReason(row), "aparelho_pre_diversos", JSON.stringify(row.operation || row.modality));
   assert.equal(requiresCbcfForSale(row), false);
@@ -443,11 +453,11 @@ assert.equal(resolveSemanticHeader(["Nome Cliente", "Nome Vendedor", "Plano Habi
 assert.equal(resolveSemanticHeader(["Nome Cliente", "Nome Vendedor", "Plano Habilitação"], "plan"), "Plano Habilitação");
 
 const datasysSameDay = [
-  { gsmKey: "61991570561", cpfCnpjKey: "07164274193", transactionKey: "", planKey: "timblackdependente", saleDateISO: "2026-12-08", store: "PLANALTINA" },
-  { gsmKey: "61991570561", cpfCnpjKey: "07164274193", transactionKey: "", planKey: "timblackdependente", saleDateISO: "2026-12-10", store: "PLANALTINA" }
+  { gsmKey: "61950122132", cpfCnpjKey: "83760950809", transactionKey: "", planKey: "timblackdependente", saleDateISO: "2026-12-08", store: "PLANALTINA" },
+  { gsmKey: "61950122132", cpfCnpjKey: "83760950809", transactionKey: "", planKey: "timblackdependente", saleDateISO: "2026-12-10", store: "PLANALTINA" }
 ];
 const thallesSameDay = [{
-  gsmKey: "61991570561", cpfCnpjKey: "07164274193", transactionKey: "2026847389362",
+  gsmKey: "61950122132", cpfCnpjKey: "83760950809", transactionKey: "2091491029347",
   planKey: "timblackdependente", saleDateISO: "2026-12-08", storeCode: "CS60_MGBSBI_RV3063_A007",
   raw: { "Código da Loja": "CS60_MGBSBI_RV3063_A007" }
 }];
@@ -459,8 +469,8 @@ const inferredStores = inferThallesStoreNames(datasysSameDay, thallesSameDay, co
 assert.equal(inferredStores.get("CS60_MGBSBI_RV3063_A007"), "PLANALTINA");
 
 const safeNoPlanDate = buildFallbackMatches(
-  [{ gsmKey: "61992857170", cpfCnpjKey: "41811917100", transactionKey: "111" }],
-  [{ gsmKey: "61992857170", cpfCnpjKey: "41811917100", transactionKey: "222" }]
+  [{ gsmKey: "61971916176", cpfCnpjKey: "45236932696", transactionKey: "111" }],
+  [{ gsmKey: "61971916176", cpfCnpjKey: "45236932696", transactionKey: "222" }]
 );
 assert.equal(safeNoPlanDate.size, 0, "Conflicting transactions without corroborating plan/date must not merge.");
 
@@ -495,7 +505,7 @@ assert.equal(isThirdPartyAccessorySale({ source: "Thalles", raw: { "Tipo Produto
 assert.equal(isTimAccessorySale({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), false);
 assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), false);
 assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
-for (const status of ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date"]) {
+for (const status of ["no_fidelity_rows", "no_fidelity_in_window"]) {
   const diagnostic = describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status, label: "CBCF sem fidelização" } });
   assert.match(diagnostic.reason, /Erro de fidelidade — Fidelidade não criada/);
   assert.match(diagnostic.action, /criação ou regularização da fidelização/);
@@ -506,18 +516,24 @@ assert.equal(requiresCbcfForSale({ raw: { "Tipo Produto": "AC", "Cod Produto": "
 assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "9999999" } }), "");
 assert.equal(requiredThallesDocumentType({ raw: { "Tipo Produto": "AC", "Cod Produto": "4017240" } }), "Acessório TIM");
 
-// Missing CBCF contract/fidelity is a business failure, not an inconclusive audit.
-for (const status of ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date"]) {
+// Missing CBCF contract/fidelity proven by a complete query is a business failure, not an inconclusive audit.
+for (const status of ["no_contract_found", "no_fidelity_rows", "no_fidelity_in_window"]) {
   const diagnostic = describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status, label: "CBCF sem fidelização" } });
-  assert.match(diagnostic.reason, /Erro de fidelidade — Fidelidade não criada/);
+  assert.match(diagnostic.reason, /Erro de fidelidade/);
+  assert.match(diagnostic.reason, /Consulta CBCF completa/);
   assert.match(diagnostic.action, /criação ou regularização da fidelização/);
 }
+assert.match(describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status: "no_contract_found", label: "x" } }).reason, /busca completa por GSM e CPF/);
+assert.match(describeAuditResult({ cbcfRequired: true, cbcfSaleCheck: { status: "no_fidelity_in_window", label: "x" } }).reason, /15 dias/);
 
-for (const status of ["no_contract_found", "no_fidelity_rows", "no_fidelity_on_sale_date"]) {
+for (const status of ["no_contract_found", "no_fidelity_rows", "no_fidelity_in_window"]) {
   assert.equal(isFidelityNotCreatedStatus(status), true);
 }
-for (const status of ["contract_not_matched", "contract_not_found_in_client_pages", "fidelity_read_incomplete", "period_indeterminate", "sale_date_missing", "ambiguous_contract_match"]) {
-  assert.equal(isFidelityNotCreatedStatus(status), false);
+// Resultado da regra antiga (vigência na data da venda) não aprova nem reprova: precisa de nova consulta.
+for (const status of ["contract_not_matched", "contract_not_found_in_client_pages", "fidelity_read_incomplete", "period_indeterminate", "sale_date_missing", "ambiguous_contract_match",
+  "fidelity_active_on_sale_date", "no_fidelity_on_sale_date", "person_search_missing", "person_search_incomplete", "person_records_unlinked",
+  "search_result_unrecognized", "fidelity_reason_unverified", "fidelity_window_open", "cbcf_lookup_error"]) {
+  assert.equal(isFidelityNotCreatedStatus(status), false, status + " must not be an error");
 }
 
 // eSIM só por token: "Controle Simples" não é eSIM; "Troca de SIM" é troca de chip.

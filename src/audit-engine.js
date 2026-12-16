@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.16-r10";
+  const RULES_VERSION = "2026.12.16-r11";
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
@@ -240,12 +240,13 @@
       const document = M.customerDocumentValues(raw, documentColumns);
       item.cpfCnpjKey = document.key;
       item.cpfCnpjAmbiguous = document.ambiguous;
+      item.cnpjSale = document.hasCnpj === true;
       item.cpfCnpj = item.cpfCnpjKey;
       item.portedGsmKey = canonicalGsm(item.portedGsm);
       item.transactionKey = digits(item.transactionId);
       item.contractKey = digits(item.contract);
       // No Datasys real, a coluna "Contrato" costuma trazer o número da linha sem DDD
-      // (ex.: GSM 61998072597 → 98072597) ou o protocolo. Isso não é contrato CBCF:
+      // (ex.: GSM 11987654321 → 87654321, valores fictícios) ou o protocolo. Isso não é contrato CBCF:
       // é desconsiderado para não gerar "Documentação não enviada" nem bloquear a
       // inferência de contrato único no CBCF. O valor original fica registrado.
       if (source === "Datasys" && item.contractKey) {
@@ -314,17 +315,34 @@
   // ------------------------------------------------------------
   // Status Thalles que indicam falha comprovada. Status vazio, em análise ou desconhecido
   // não é erro: permanece pendente.
+  // Histórico do Thalles registrando documento não enviado (ex.: "documento do … não enviado").
+  function historyShowsDocumentNotSent(row) {
+    const history = Match().rawField(row, ["Histórico de Alterações", "Historico de Alteracoes", "Histórico"]);
+    const text = String(history || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    return /document/.test(text) && /nao\s+enviad/.test(text);
+  }
+  // "Documento liberado" no histórico: a documentação foi aceita depois de um eventual não envio.
+  function historyShowsDocumentReleased(row) {
+    const history = Match().rawField(row, ["Histórico de Alterações", "Historico de Alteracoes", "Histórico"]);
+    return /documento\s+liberad/.test(String(history || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase());
+  }
   function thallesValidationFailures(rows) {
     const failureCodes = ["red", "black", "cpfnotfound", "cpfnotmatch", "notsameperson", "notfacematch", "notcpfface"];
-    const failedStatuses = [...new Set(rows.map(row => clean(row.status)).filter(status => {
+    const failedRows = rows.filter(row => {
+      const status = clean(row.status);
       if (!status) return false;
       const code = normalize(status);
       const text = status.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
       if (/\b(sem|nao|nenhum[a]?)\s+(erro|falha|divergencia|reprovac)/.test(text)) return false;
       return /(^|[^a-z])(cancelad[oa]?|reprovad[oa]?|negad[oa]?|recusad[oa]?|invalid[oa]?|divergente|erro|falha)([^a-z]|$)/.test(text)
         || failureCodes.includes(code) || failureCodes.some(item => code.startsWith(item) && item.length > 5);
-    }))];
-    return failedStatuses.map(status => "Falha de validação Thalles: " + status);
+    });
+    const documentStatuses = [...new Set(failedRows.filter(historyShowsDocumentNotSent).map(row => clean(row.status)))];
+    const otherStatuses = [...new Set(failedRows.filter(row => !historyShowsDocumentNotSent(row)).map(row => clean(row.status)))];
+    return [
+      ...documentStatuses.map(status => "Documentação não enviada (registrada no Thalles; pacote " + status + ")"),
+      ...otherStatuses.map(status => "Pacote reprovado no Thalles: status " + status)
+    ];
   }
   const isGreen = row => normalize(row?.status).includes("green");
 
@@ -454,14 +472,25 @@
     const errors = [];
     let documentation = { required: false, types: [], contract: "", found: false, missing: false, ambiguous: false };
     if (dsRows.length) {
+      // Regra 2.4: o número do contrato do Datasys ausente no Thalles não é erro por si só (no relatório
+      // exportado o campo vem vazio na maioria dos pacotes green). Fica pendente para conferência;
+      // "Documentação não enviada" só com registro explícito no Thalles (thallesValidationFailures).
       documentation = M.evaluateThallesDocumentation(dsRows, thallesContracts || thallesUniverse || thRows);
-      if (documentation.missing) {
-        errors.push("Documentação não enviada — " + documentation.types.join(", ") + ": contrato " + documentation.contract + " não localizado no relatório Thalles.");
-      }
     }
+    // Regra 2.1: dependente vinculado com nome de plano diferente entre as fontes não é reprovado só por isso.
+    // Vínculo pelo protocolo/Ordem Siebel com GSM ou CPF/CNPJ iguais nas duas fontes comprova a correspondência:
+    // a venda segue o fluxo normal e o detalhe registra a diferença de nomenclatura. Sem essa prova, fica pendente.
+    const dependentGroup = dsRows.some(M.isDependentPlan);
+    const protocolLinked = ["transaction", "transaction_group"].includes(mergeMethod);
+    const sharedDocument = dsRows.some(row => row.cpfCnpjKey && thRows.some(other => other.cpfCnpjKey === row.cpfCnpjKey));
+    let planNamingDiffers = false, planNamingNote = false;
     if (fieldChecks && transactionMatched) {
       if (fieldChecks.gsmStatus === "diverge") errors.push("GSM diverge entre Datasys e Thalles");
-      if (fieldChecks.planStatus === "diverge") errors.push("Plano diverge entre Datasys e Thalles");
+      if (fieldChecks.planStatus === "diverge" && dependentGroup) {
+        if (protocolLinked && fieldChecks.gsmStatus !== "diverge" && (fieldChecks.gsmStatus === "confere" || sharedDocument)) planNamingNote = true;
+        else planNamingDiffers = true;
+      }
+      else if (fieldChecks.planStatus === "diverge") errors.push("Plano diverge entre Datasys e Thalles");
       if (fieldChecks.deviceSerialStatus === "diverge") errors.push("IMEI do aparelho diverge entre Datasys e Thalles");
       if (fieldChecks.accessorySerialStatus === "diverge") errors.push("Serial do acessório TIM diverge entre Datasys e Thalles");
     }
@@ -484,6 +513,15 @@
     const displayRow = gsmRows[0] || primaryRows[0] || {};
     const other = thRows[0] || null;
     const products = primaryRows.filter(row => !row.productEvidenceOnly && M.isDeviceOrAccessorySale(row));
+    const productCategories = new Set(products.map(row => row.itemCategory || M.itemCategory(row)));
+    // Regra 2.12: aparelho + acessório TIM no mesmo pedido conta uma vez, sem interpretação definitiva.
+    const productBundle = productCategories.has("aparelho") && productCategories.has("acessorio_tim");
+    // Regra 2.13: produto vendido na base = aparelho/acessório TIM sem operação de plano no protocolo.
+    const baseProduct = products.length > 0 && products.every(row => !row.productWithPlanOperation && !M.isPlanSaleOperation(row) &&
+      !M.isPrepaidDiversosDevice(row));
+    // Produtos do pedido: as linhas do Datasys (com descrição); só o Thalles quando a venda não está no Datasys.
+    const productList = uniqueValues((dsRows.length ? dsRows : thRows).filter(row => !row.productEvidenceOnly && M.isDeviceOrAccessorySale(row)), row =>
+      [row.itemCategory || M.itemCategory(row), clean(row.productDescription) || clean(row.productCode)].filter(Boolean).join(": "));
     const eligibleKind = eligibleKindOf(primaryRows);
     const cbcfRequired = M.groupRequiresCbcf(primaryRows);
     const thallesStatuses = thRows.reduce((acc, row) => {
@@ -525,12 +563,20 @@
       contractReportedAsLine: uniqueValues(dsRows, item => item.contractNotContract ? digits(item.contractReported) : ""),
       cpfCnpj: documentValues.length === 1 ? documentValues[0] : "",
       cpfCnpjAmbiguous: documentValues.length > 1 || linkedRows.some(item => item.cpfCnpjAmbiguous),
+      // Regra 2.17: a loja não vende para CNPJ; o registro não é tratado como venda normal de CPF.
+      cnpjSale: linkedRows.some(item => item.cnpjSale === true) || documentValues.some(value => value.length === 14),
       saleDate: saleDates.length === 1 ? saleDates[0] : "",
       saleDateAmbiguous: saleDates.length > 1,
       customer: firstNamed(primaryRows, "customer", "") || firstNamed(thRows, "customer", "Cliente não identificado"),
       seller: firstNamed(primaryRows, "seller", "") || firstNamed(thRows, "seller", "Não identificado"),
       store: firstNamed(primaryRows, "store", "") || firstNamed(thRows, "store", "Não identificada"),
       imei: products.map(item => item.imeiKey || item.accessorySerial).find(Boolean) || primaryRows.map(item => clean(item.imei)).find(Boolean) || "",
+      iccid: uniqueValues(linkedRows, item => item.iccidKey).join(", "),
+      products: productList,
+      productBundle,
+      baseProduct,
+      planNamingDiffers,
+      planNamingNote,
       serialType: products.map(item => item.serialType).find(type => type && type !== "unidentified") ||
         primaryRows.map(item => item.serialType).find(type => type && type !== "unidentified") || "unidentified",
       plan: firstNamed(primaryRows, "plan", "") || (other && other.plan) || "",
@@ -558,6 +604,9 @@
       groupTransaction: (dsRows[0] || thRows[0] || {}).transactionKey && (dsRows.length + thRows.length) > 1 ? (dsRows[0] || thRows[0]).transactionKey : "",
       cbcfRequired,
       greenConfirmed: thRows.length > 0 && thallesGreenCount === thRows.length,
+      // Regra 2.4: pacote green cujo histórico registra documentação não enviada (sem "Documento liberado")
+      // não comprova a venda; fica pendente para conferência (não é aprovado nem reprovado).
+      documentNotSentGreen: thRows.some(row => normalize(row.status).includes("green") && historyShowsDocumentNotSent(row) && !historyShowsDocumentReleased(row)),
       cbcf: cbcfRequired ? "pending" : "na",
       cbcfSaleCheck: cbcfRequired ? { status: "pending", label: "Aguardando consulta CBCF" } : { status: "not_required", label: "CBCF não exigido para esta venda" },
       source
@@ -687,38 +736,76 @@
     cbcf_lookup_error: "Erro na consulta CBCF",
     search_result_unrecognized: "Resultado da pesquisa CBCF não reconhecido",
     person_search_incomplete: "Pesquisa por CPF/CNPJ não concluída",
+    person_search_missing: "Sem contrato pelo GSM; busca por CPF não feita",
+    person_records_unlinked: "CPF com cadastro; contrato da venda não comprovado",
     fidelity_read_incomplete: "Leitura CBCF incompleta",
-    period_indeterminate: "Vigência inconclusiva"
+    period_indeterminate: "Início da fidelização não reconhecido",
+    fidelity_reason_unverified: "Fidelização no prazo; motivo não comprovado",
+    fidelity_window_open: "Janela de 15 dias da fidelização ainda aberta",
+    fidelity_active_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
+    no_fidelity_on_sale_date: "Resultado CBCF de versão anterior — reconsultar"
+  };
+  const CBCF_ERROR_LABELS = {
+    no_contract_found: "Erro de fidelidade — sem contrato no CBCF (GSM e CPF)",
+    no_fidelity_rows: "Erro de fidelidade — Fidelidade não criada",
+    no_fidelity_in_window: "Erro de fidelidade — não criada em até 15 dias"
+  };
+  const DATASYS_ONLY_LABELS = {
+    plano_express_fit: "Aprovada — Express/Controle Fit (sem Thalles e CBCF)",
+    aparelho_pre_diversos: "Aprovada — aparelho pré da aba Diversos (sem Thalles e CBCF)"
   };
 
-  // Resultado visível de uma venda. A ordem das verificações define a precedência.
+  // Resultado visível de uma venda (regras oficiais da gerência, PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md).
+  // A ordem das verificações define a precedência. APROVADO só com todos os requisitos comprovados;
+  // ERRO só com irregularidade comprovada; o resto é PENDENTE (pendente não é reprovação).
   function resultState(row, cbcfByGsm = {}) {
     const M = Match();
+    // Auditoria reaberta com regras anteriores: mostra o resultado gravado na época (histórico preservado).
+    if (row.useFrozenState && row.frozenState && row.frozenState.category) {
+      return { ...row.frozenState, frozen: true };
+    }
+    const pending = label => ({ label, className: "pending", released: false, category: "pending" });
+    // Regra 2.17: a loja não vende para CNPJ; nunca é tratado como venda normal de CPF.
+    if (row.cnpjSale) return pending("Venda para CNPJ — aguardando classificação da gerência");
+    // Regras 2.2 e 2.3: Express/Controle Fit e aparelho pré da aba Diversos contam sem Thalles e CBCF.
+    if (row.auditPath === "datasys_only") {
+      if (row.possibleDuplicate) return pending("Possível venda repetida — conferir");
+      if (row.sharedOrderWithProduct) return pending("Pedido com outro produto — contagem aguardando a gerência");
+      return { label: DATASYS_ONLY_LABELS[row.datasysOnlyReason] || "Aprovada na auditoria", className: "ok", released: true, category: "released" };
+    }
     if ((row.errors || []).length) {
-      const missingDocumentation = row.errors.some(error => normalize(error).includes("documentacaonaoenviada"));
+      const errorText = row.errors.map(normalize).join("|");
       const label = row.unmatchedConclusion === "nao_lancada_datasys" ? "Não lançada no Datasys"
         : row.unmatchedConclusion === "sem_pacote_thalles" ? "Sem pacote no Thalles"
-        : missingDocumentation ? "Documentação não enviada" : "Reprovada na auditoria";
+        : errorText.includes("documentacaonaoenviada") ? "Documentação não enviada"
+        : errorText.includes("pacotereprovadonothalles") ? "Pacote reprovado no Thalles" : "Reprovada na auditoria";
       return { label, className: "error", released: false, category: "error" };
     }
     const saleCheckStatus = row.cbcfSaleCheck?.status;
-    if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus)) {
-      return { label: saleCheckStatus === "no_fidelity_on_sale_date" ? "Erro de fidelidade — sem vigência na data da venda" : "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
+    // Ausência de fidelização comprovada (consulta completa). Aparelho + acessório no mesmo pedido não
+    // recebe erro de fidelidade enquanto a gerência não definir o produto principal (regra 2.12).
+    if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus) && !row.productBundle) {
+      return { label: CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
     }
-    const pending = label => ({ label, className: "pending", released: false, category: "pending" });
     if (row.duplicateConflict) return pending("Revisão manual de duplicidade");
+    if (row.possibleDuplicate) return pending("Possível venda repetida — conferir");
+    if (row.transactionMatched !== true && row.unmatchedConclusion === "sem_pacote_produto_base") return pending("Produto da base sem pacote no Thalles — regra a confirmar");
     if (row.transactionMatched !== true && row.unmatchedConclusion === "fora_periodo_thalles") return pending("Fora do período do Thalles");
     if (row.transactionMatched !== true && row.unmatchedConclusion === "pacote_vinculado_outra_venda") return pending("Pacote do cliente vinculado a outra venda");
     if (row.transactionMatched !== true && row.unmatchedConclusion === "nao_classificada_sem_pacote") return pending("Operação não classificada — análise manual");
     if (row.transactionMatched !== true) return pending(row.gsmMissing ? "Sem vínculo e sem GSM" : "Pendente de vínculo");
     if (row.gsmMissing || !digits(row.gsm)) return pending("GSM ausente");
-    if (row.greenConfirmed !== true) return pending("Aguardando liberação no Thalles");
+    // Regra 2.4: pacote localizado só comprova com status green.
+    if (row.greenConfirmed !== true) return pending("Pacote não aprovado no Thalles");
+    if (row.documentNotSentGreen) return pending("Pacote green com documentação não enviada no histórico — conferir");
     if (row.eligibleKind === "nao_classificada") return pending("Operação não classificada — análise manual");
+    if (row.documentationMissing) return pending("Contrato do Datasys não consta no Thalles");
+    if (row.planNamingDiffers) return pending("Plano com nome diferente (dependente) — conferir");
     if (row.documentationAmbiguous) return pending("Contrato ambíguo no Datasys");
     if (row.cpfCnpjAmbiguous) return pending("CPF/CNPJ ambíguo");
     if (row.saleDateAmbiguous) return pending("Data da venda ambígua");
     if (row.contractAmbiguous) return pending("Contrato ambíguo");
-    if (row.cbcfRequired && saleCheckStatus !== "fidelity_active_on_sale_date") {
+    if (row.cbcfRequired && !M.isCbcfApprovalStatus(saleCheckStatus)) {
       return pending(CBCF_PENDING_LABELS[saleCheckStatus] || "Aguardando CBCF");
     }
     const batch = row.cbcfBatch || cbcfByGsm[digits(row.gsm)];
@@ -726,6 +813,7 @@
       return pending("Histórico CPF/CNPJ pendente");
     }
     if (row.docCenterStatus && normalize(row.docCenterStatus) !== "liberado") return pending("Documentação pendente de revisão");
+    if (row.productBundle) return pending("Aparelho + acessório no mesmo pedido — contagem a definir");
     return { label: "Aprovada na auditoria", className: "ok", released: true, category: "released" };
   }
   function categoryOf(row, cbcfByGsm) {
@@ -739,7 +827,7 @@
       summary[categoryOf(row, cbcfByGsm)] += 1;
       if (row.cbcfRequired) {
         summary.cbcfRequired += 1;
-        if (["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"].includes(row.cbcfSaleCheck?.status)) summary.cbcfConfirmed += 1;
+        if (Match().isCbcfFinalStatus(row.cbcfSaleCheck?.status)) summary.cbcfConfirmed += 1;
         else summary.cbcfPending += 1;
       }
     });
@@ -797,8 +885,10 @@
     // Pacote do Thalles cujo lançamento no Datasys está fora do escopo segue a mesma exclusão.
     const ignoredByTransaction = new Map(), ignoredByGsmDate = new Map();
     ignoredDatasysRows.forEach(row => {
-      const reason = row.scopeExclusion;
-      if (!reason || reason === "associado_a_produto") return;
+      // Venda só Datasys (Express/Fit, pré Diversos): o pacote do Thalles, se houver, não é exigido nem contado.
+      const reason = row.scopeExclusion || row.datasysOnlyReason;
+      // Devolução não "puxa" pacote do Thalles: o pacote, se houver, é da venda original (regra 2.9).
+      if (!reason || reason === "associado_a_produto" || reason === "devolucao") return;
       if (row.transactionKey) ignoredByTransaction.set(row.transactionKey, reason);
       if (row.gsmKey && row.saleDateISO) ignoredByGsmDate.set(row.gsmKey + "|" + row.saleDateISO, reason);
     });
@@ -840,6 +930,11 @@
       .filter(Boolean).some(key => (linkedThallesDates.get(key) || []).some(other => Math.abs(dayOf(other) - dayOf(date)) <= 3)));
     const kept = [];
     const excluded = {};
+    const excludedRows = [];
+    const exclude = (reason, rows) => {
+      excluded[reason] = (excluded[reason] || 0) + 1;
+      rows.forEach(item => excludedRows.push({ row: item, reason }));
+    };
     results.forEach(row => {
       if (row.transactionMatched === true) return kept.push(row);
       const ds = row.__dsRows, th = row.__thRows;
@@ -855,18 +950,11 @@
       if (!ds.length && th.length) {
         const followReason = th.map(item => ignoredByTransaction.get(item.transactionKey) ||
           ignoredByGsmDate.get(item.gsmKey + "|" + item.saleDateISO)).find(Boolean);
-        if (followReason) {
-          excluded[followReason] = (excluded[followReason] || 0) + 1;
-          return;
-        }
-        if (th.every(item => /abandon/i.test(String(item.status || "")))) {
-          excluded.pacote_abandonado = (excluded.pacote_abandonado || 0) + 1;
-          return;
-        }
+        if (followReason) return exclude(followReason, th);
+        if (th.every(item => /abandon/i.test(String(item.status || "")))) return exclude("pacote_abandonado", th);
         const date = row.saleDate;
         if (date && periodStart && (date < periodStart || date > periodEnd) && !hasCandidate(th, freeDatasys)) {
-          excluded.fora_do_periodo = (excluded.fora_do_periodo || 0) + 1;
-          return;
+          return exclude("fora_do_periodo", th);
         }
         if (!hasCandidate(th, freeDatasys)) {
           row.unmatchedConclusion = "nao_lancada_datasys";
@@ -884,6 +972,10 @@
         // O cliente tem pacote no Thalles na mesma data, mas ele já comprova outra venda do Datasys
         // (ex.: acessório lançado com protocolo próprio junto da ativação, ou lançamento repetido).
         row.unmatchedConclusion = "pacote_vinculado_outra_venda";
+      } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles) && row.baseProduct) {
+        // Regra 2.13: a exigência do Thalles para produto vendido na base (aparelho ou acessório TIM sem
+        // operação de plano) não está definida. Sem pacote não é erro comprovado: fica pendente.
+        row.unmatchedConclusion = "sem_pacote_produto_base";
       } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles)) {
         const linkedTo = ds.map(item => matchedThallesGsm.get(item.gsmKey)).find(Boolean);
         row.unmatchedConclusion = "sem_pacote_thalles";
@@ -893,7 +985,73 @@
       kept.push(row);
     });
     results.forEach(row => { delete row.__dsRows; delete row.__thRows; });
-    return { kept, excluded, periodStart, periodEnd, thallesStart, thallesEnd };
+    return { kept, excluded, excludedRows, periodStart, periodEnd, thallesStart, thallesEnd };
+  }
+
+  // Regras 2.2 e 2.3: vendas que contam só pelo Datasys (Express/Controle Fit, aparelho pré da aba Diversos).
+  // Uma venda por protocolo; Thalles e CBCF não são exigidos e a falta deles não gera erro.
+  function buildDatasysOnlyResults(rows) {
+    const groups = new Map();
+    (rows || []).forEach((row, index) => {
+      const key = row.transactionKey ? "tx:" + row.transactionKey : "row:" + index;
+      if (!groups.has(key)) groups.set(key, { first: index, rows: [] });
+      groups.get(key).rows.push(row);
+    });
+    const labels = { plano_express_fit: "plano Express/Controle Fit (regra 2.2)", aparelho_pre_diversos: "aparelho pré-pago da aba Diversos (regra 2.3)" };
+    return [...groups.values()].map(group => {
+      const reason = group.rows[0].datasysOnlyReason;
+      const result = buildResult({
+        id: "s" + group.first, datasysRows: group.rows, thallesRows: [], mergeMethod: "datasys_only",
+        matchType: "Venda só Datasys — " + (labels[reason] || reason) + "; Thalles e CBCF não exigidos", source: "Datasys"
+      });
+      Object.assign(result, {
+        auditPath: "datasys_only", datasysOnlyReason: reason, provisional: false,
+        sharedOrderWithProduct: group.rows.some(row => row.sharedOrderWithProduct === true),
+        cbcfRequired: false, cbcf: "na", cbcfSaleCheck: { status: "not_required", label: "CBCF não exigido para " + (labels[reason] || "esta venda") },
+        documentationRequired: false, documentationMissing: false, documentationTypes: []
+      });
+      delete result.__dsRows; delete result.__thRows;
+      return result;
+    });
+  }
+
+  // Regra 2.16: registros do Datasys com o mesmo GSM, tipo, operação, plano, data e serial em protocolos
+  // diferentes são "possível venda repetida". Nada é eliminado sem prova: todos ficam pendentes para
+  // conferência. Vendas legítimas do mesmo CPF/GSM (operação, produto ou data diferentes) não são marcadas.
+  function markPossibleDuplicates(results) {
+    const groups = new Map();
+    results.forEach(row => {
+      if (row.source !== "Datasys") return;
+      const gsm = digits(row.gsm);
+      if (gsm.length < 10 || !row.saleDate) return;
+      const key = [gsm, row.eligibleKind, normalize(row.operation), normalize(row.plan), row.saleDate, normalize(row.imei)].join("|");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    });
+    groups.forEach(rows => {
+      const protocols = new Set(rows.map(row => row.groupTransaction || row.protocol || row.id));
+      if (rows.length < 2 || protocols.size < 2) return;
+      rows.forEach(row => {
+        row.possibleDuplicate = true;
+        row.possibleDuplicateOf = rows.filter(other => other !== row).map(other => other.id);
+      });
+    });
+  }
+
+  // Linha fora da auditoria, para a lista de ignorados (sem nome, CPF ou telefone do cliente).
+  function ignoredRowInfo(row, reason) {
+    const M = Match();
+    const thalles = row.source !== "Datasys";
+    return {
+      source: thalles ? "Thalles" : "Datasys", sheet: row.sourceSheet || "", row: row.sheetRow || row.sourceRow || "",
+      order: thalles ? "" : (row.saleId || ""), protocol: row.transactionId || "",
+      packageId: thalles ? Thales().valueByHeader(row, "ID DO PACOTE") : "",
+      date: row.saleDateISO || row.createdDateISO || "",
+      operation: row.operation || row.modality || row.orderType || "",
+      product: clean(row.productDescription) || clean(row.plan) || "",
+      status: thalles ? clean(row.status) : "",
+      reason, reasonLabel: M.SCOPE_REASON_LABELS[reason] || reason
+    };
   }
 
   // datasysSheet: { sheetName, matrix }; thallesSheets: [{ sheetName, matrix }]
@@ -915,8 +1073,8 @@
     }
     reconcileDatasysContracts(scope.datasys, thallesDeduped.rows);
     const comparisonAll = compareReports(scope.datasys, scope.thalles);
-    const conclusions = concludeUnmatched(comparisonAll, datasys.rows, scope.ignoredDatasys, thallesDeduped.rows);
-    const comparison = conclusions.kept;
+    const conclusions = concludeUnmatched(comparisonAll, datasys.rows, [...scope.ignoredDatasys, ...scope.datasysOnly], thallesDeduped.rows);
+    const comparison = [...conclusions.kept, ...buildDatasysOnlyResults(scope.datasysOnly)];
     // O Thalles não traz nome do cliente: busca no Datasys pelo mesmo CPF/CNPJ ou GSM.
     const nameByDocument = new Map(), nameByGsm = new Map();
     datasys.rows.forEach(row => {
@@ -951,6 +1109,15 @@
       const associated = associatedByTransaction.get(key);
       if (associated && row.sourceRows.datasys.length) row.sourceRows.datasysAssociated = associated;
     });
+    markPossibleDuplicates(results);
+    const ignoredList = [
+      ...scope.ignoredDatasys.map(row => ignoredRowInfo(row, row.scopeExclusion)),
+      ...scope.ignoredThalles.map(row => ignoredRowInfo(row, row.scopeExclusion)),
+      ...conclusions.excludedRows.map(item => ignoredRowInfo(item.row, item.reason)),
+      ...unnamed.map(row => ({ source: row.source || "", sheet: "", row: "", order: "", protocol: row.protocol || "", packageId: "",
+        date: row.saleDate || "", operation: row.operation || "", product: (row.products || []).join("; ") || row.plan || "", status: "",
+        reason: "loja_nao_identificada", reasonLabel: "Loja não identificada (código operacional, sem nome de loja)" }))
+    ];
     const ignoredThallesRows = new Set(scope.ignoredThalles.map(row => Number(row.sourceRow)));
     const duplicateRecords = [...thallesDeduped.duplicates, ...datasysCopies].filter(item => {
       const row = item.original || item;
@@ -977,10 +1144,14 @@
       thallesPeriod: { start: conclusions.thallesStart, end: conclusions.thallesEnd },
       datasysOutsideThallesPeriod: results.filter(row => row.unmatchedConclusion === "fora_periodo_thalles").length,
       datasysCopies: datasysCopies.length,
-      thallesDuplicates: thallesDeduped.duplicates.length
+      thallesDuplicates: thallesDeduped.duplicates.length,
+      datasysOnlySales: results.filter(row => row.auditPath === "datasys_only").length,
+      possibleDuplicates: results.filter(row => row.possibleDuplicate).length,
+      ignoredListed: ignoredList.length
     };
     return {
       results,
+      ignoredList,
       datasysRows: scope.datasys,
       thallesRows: scope.thalles,
       duplicateRecords,
@@ -1131,13 +1302,100 @@
     }
     audit.rulesVersion = audit.rulesVersion || (audit.sourceSummary && audit.sourceSummary.rulesVersion) || "anterior";
     audit.rulesOutdated = audit.rulesVersion !== RULES_VERSION;
+    // Histórico preservado: auditoria gerada com regras anteriores mostra o resultado gravado na época.
+    // Registros antigos sem esse resultado gravado são recalculados (e a tela avisa a versão das regras).
+    audit.results = audit.results.map(row => {
+      const frozen = row && row.frozenState && row.frozenState.category;
+      return audit.rulesOutdated && frozen ? { ...row, useFrozenState: true } : { ...row, useFrozenState: false };
+    });
+    audit.frozenStatesMissing = audit.rulesOutdated ? audit.results.filter(row => !row.useFrozenState).length : 0;
     return audit;
+  }
+
+  // Grava em cada venda o resultado exibido agora (rótulo, categoria e versão das regras). Ao reabrir uma
+  // auditoria depois de uma mudança de regras, esse resultado é mostrado em vez de ser recalculado.
+  function freezeResultStates(results, cbcfByGsm = {}) {
+    (Array.isArray(results) ? results : []).forEach(row => {
+      if (!row || row.useFrozenState) return;
+      const state = resultState(row, cbcfByGsm);
+      row.frozenState = { label: state.label, className: state.className, released: state.released, category: state.category, rulesVersion: RULES_VERSION };
+    });
+    return results;
+  }
+
+  // Evidência CBCF de um GSM, como a interface guarda (sem número de contrato nem dados cadastrais).
+  function cbcfEvidenceFromItem(item) {
+    const contracts = Array.isArray(item.contracts) ? item.contracts : [];
+    const fidelityRows = contracts.reduce((sum, contract) => {
+      const fidelities = contract && contract.fidelities && typeof contract.fidelities === "object" ? contract.fidelities : {};
+      return sum + ["current", "terminated"].reduce((tabSum, tab) => {
+        const tables = Array.isArray(fidelities[tab]) ? fidelities[tab] : [];
+        return tabSum + tables.reduce((tableSum, table) => tableSum + (Array.isArray(table.rows) ? table.rows.length : 0), 0);
+      }, 0);
+    }, 0);
+    const readErrors = contracts.reduce((sum, contract) =>
+      sum + (Array.isArray(contract.fidelityReadErrors) ? contract.fidelityReadErrors.length : 0) + (contract && contract.status === "error" ? 1 : 0), 0);
+    const fidelityActions = contracts.flatMap(contract => Array.isArray(contract.fidelityActions) ? contract.fidelityActions : []);
+    return {
+      status: String(item.status || "partial"),
+      contractsAvailable: Number(item.contractsAvailable || contracts.length || 0),
+      contractsRead: contracts.length,
+      contractsOmitted: Number(item.contractsOmitted || 0),
+      fidelityRows,
+      readErrors,
+      personSearches: Array.isArray(item.personSearches) ? item.personSearches : [],
+      actionRows: fidelityActions.length,
+      actionControls: fidelityActions.reduce((sum, action) => sum + (Array.isArray(action.controls) ? action.controls.length : 0), 0),
+      actionLabels: [...new Set(fidelityActions.flatMap(action => (Array.isArray(action.controls) ? action.controls : [])
+        .map(control => String(control.label || control.title || control.ariaLabel || "").trim()).filter(Boolean)))].slice(0, 8),
+      contractTypes: [...new Set(contracts.map(contract => String(contract.contractType || "unknown")))],
+      contracts
+    };
+  }
+
+  // Etapa 5 — proteção contra respostas atrasadas: a resposta de um lote CBCF só altera a auditoria e o
+  // lote que a pediram, e só as vendas enviadas nesse lote. Resposta de outra auditoria, de lote antigo
+  // (fora de ordem) ou com identificadores diferentes é descartada sem alterar nada.
+  // target: { auditId, batchId, results, cbcfByGsm } (estado atual); request: { auditId, batchId, gsms, saleIds }.
+  function applyCbcfBatchResponse(target, response, request) {
+    if (!target || !response || !request || !request.auditId || !request.batchId) return { applied: false, reason: "invalid" };
+    if (target.auditId !== request.auditId || target.batchId !== request.batchId) return { applied: false, reason: "stale_request" };
+    if ((response.auditId && response.auditId !== request.auditId) || (response.batchId && response.batchId !== request.batchId)) {
+      return { applied: false, reason: "mismatched_response" };
+    }
+    const gsms = Array.isArray(request.gsms) ? request.gsms : [];
+    const saleIds = new Set((request.saleIds || []).map(String));
+    const results = Array.isArray(target.results) ? target.results : [];
+    let evidenceApplied = 0, checksApplied = 0;
+    (Array.isArray(response.results) ? response.results : []).forEach(item => {
+      const sourceIndex = Number(Array.isArray(item.sourceIndexes) && item.sourceIndexes.length ? item.sourceIndexes[0] : item.item);
+      const gsm = Number.isInteger(sourceIndex) && sourceIndex >= 1 ? gsms[sourceIndex - 1] : "";
+      if (!gsm) return;
+      const evidence = cbcfEvidenceFromItem(item);
+      target.cbcfByGsm[gsm] = evidence;
+      results.forEach(row => { if (digits(row.gsm) === gsm && saleIds.has(String(row.id))) row.cbcfBatch = evidence; });
+      evidenceApplied += 1;
+    });
+    (Array.isArray(response.saleChecks) ? response.saleChecks : []).forEach(check => {
+      if (!saleIds.has(String(check.saleId))) return;
+      const row = results.find(item => String(item.id) === String(check.saleId));
+      if (!row) return;
+      row.cbcfSaleCheck = { status: String(check.status || "pending"), label: String(check.label || "Vínculo contratual não confirmado") };
+      if (check.evidence && typeof check.evidence === "object") row.cbcfSaleCheck.evidence = check.evidence;
+      if (response.consultedOn) row.cbcfSaleCheck.consultedOn = String(response.consultedOn);
+      const M = Match();
+      row.cbcf = M.isCbcfApprovalStatus(check.status) ? "yes" : M.isFidelityNotCreatedStatus(check.status) ? "no" : "pending";
+      row.cbcfSnapshot = { ...(row.cbcfSnapshot || {}), status: row.cbcf, label: row.cbcfSaleCheck.label, saleCheckStatus: row.cbcfSaleCheck.status };
+      checksApplied += 1;
+    });
+    return { applied: true, evidenceApplied, checksApplied };
   }
 
   return {
     RULES_VERSION, SCHEMA_VERSION, aliases, canonicalGsm, findColumn, findHeaderRow, isThallesSheet, convertSheet,
     thallesValidationFailures, compareOperationFields, classifyPrimaryOperation, compareReports, resultState,
     categoryOf, summarizeResults, runAudit, sourceEvidence, collectDatasysCopies, migrateAuditRecord, CBCF_PENDING_LABELS,
+    CBCF_ERROR_LABELS, freezeResultStates, applyCbcfBatchResponse, cbcfEvidenceFromItem, markPossibleDuplicates, buildDatasysOnlyResults,
     validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, MAX_UPLOAD_BYTES
   };
 });

@@ -58,7 +58,7 @@ function applyCbcf(results, statusForSale) {
     const status = typeof statusForSale === "function" ? statusForSale(row) : statusForSale;
     if (!status) return;
     row.cbcfSaleCheck = { status, label: "CBCF simulado: " + status };
-    row.cbcf = status === "fidelity_active_on_sale_date" ? "yes" : status === "no_fidelity_on_sale_date" ? "no" : "pending";
+    row.cbcf = Match.isCbcfApprovalStatus(status) ? "yes" : Match.isFidelityNotCreatedStatus(status) ? "no" : "pending";
   });
 }
 
@@ -85,7 +85,7 @@ const test = (id, title, fn) => cases.push({ id, title, fn });
 
 test(1, "Ativação TIM Black sem aparelho entra e exige CBCF", () => {
   const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.cbcfRequired, true);
   assert.deepEqual(row.documentationTypes, ["Plano faturado"]);
@@ -93,7 +93,7 @@ test(1, "Ativação TIM Black sem aparelho entra e exige CBCF", () => {
 });
 test(2, "Migração para TIM Black sem aparelho entra", () => {
   const s = sale({ datasys: [MIGR], thalles: [TH_MIGR] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   assert.equal(only(audit, s).cbcfRequired, true);
   assert.equal(category(audit, only(audit, s)), "released");
 });
@@ -121,7 +121,7 @@ dependentCase(19, "Portabilidade dependente entra, sem CBCF", { operation: "PORT
 test("R11", "Datasys real: Modalidade Venda é a operação e DEPENDENTE FAMILIA + CHIP entra sem CBCF", () => {
   const Match = require("../src/audit-match.js");
   const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Tipo Pedido", "Modalidade Venda", "Descrição Comercial", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Grupo Estoque", "Tipo Produto", "Serial"],
-    ["61990000001", "2026900000001", "2026-12-02", "Venda", "DEPENDENTE FAMILIA + CHIP", "TIMCHIP PLANO POS TRIPLO 4G HLR 460", "TIM BLACK DEPENDENTE", "LOJA CENTRO", "52998224725", "Cliente R11", "", "CHIP", "CH", "'89550467000021852755"],
+    ["61990000001", "2026900000001", "2026-12-02", "Venda", "DEPENDENTE FAMILIA + CHIP", "TIMCHIP PLANO POS TRIPLO 4G HLR 460", "TIM BLACK DEPENDENTE", "LOJA CENTRO", "52998224725", "Cliente R11", "", "CHIP", "CH", "'89550406370932930469"],
     ["61990000002", "2026900000002", "2026-12-02", "Serviço", "UPGRADE PÓS-PÓS", "", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "11444777000161", "Cliente R11b", "71000099", "Serviço", "SV", ""]];
   const parsed = Engine.convertSheet(matrix, "Datasys", "relPlanilhaVendasTimExport");
   const [dependent, upgrade] = parsed.rows;
@@ -186,16 +186,16 @@ test("R14", "Thalles: tentativas sem pacote e alteração cadastral ficam fora d
 });
 test("R15", "Vínculos alternativos: mesmo IMEI, mesmo contrato e upgrade com até 3 dias de diferença", () => {
   const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Serial", "Tipo Produto", "Grupo Estoque"],
-    ["61990000011", "2026900000011", "2026-12-05", "TROCA DE APARELHO", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "357571853165255", "AP", "APARELHOS"],
+    ["61990000011", "2026900000011", "2026-12-05", "TROCA DE APARELHO", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "353652866565576", "AP", "APARELHOS"],
     ["61990000011", "2026900000012", "2026-12-05", "ATIVAÇÃO CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "", "SV", "Serviço"],
-    ["", "", "2026-12-07", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 600M GP 25", "LOJA CENTRO", "11144477735", "Cliente Fibra", "96810102", "", "SV", "Serviço"],
+    ["", "", "2026-12-07", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 600M GP 25", "LOJA CENTRO", "11144477735", "Cliente Fibra", "67426127", "", "SV", "Serviço"],
     ["61990000013", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA PLUS 2.0", "LOJA CENTRO", "12345678909", "Cliente Upgrade", "90000013", "", "SV", "Serviço"]];
   const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "IMEI", "Status detalhado", "Código da Loja", "Protocolo", "Número do Contrato", "Data da Transação"],
-    ["61990000011", "52998224725", "92001", "fid_base", "TIM Controle Smart 9 0", "357571853165255", "green", "C1", "2026900000099", "", "05122026"],
+    ["61990000011", "52998224725", "92001", "fid_base", "TIM Controle Smart 9 0", "353652866565576", "green", "C1", "2026900000099", "", "05122026"],
     ["61990000011", "52998224725", "92002", "ativ_cont_fat", "TIM Controle Smart 9 0", "", "green", "C1", "2026900000012", "", "05122026"],
-    ["61990000012", "11144477735", "92003", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM FIBRA 600M GP 25", "", "green", "C1", "2026900000098", "96810102", "03/12/2026"],
+    ["61990000012", "11144477735", "92003", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM FIBRA 600M GP 25", "", "green", "C1", "2026900000098", "67426127", "03/12/2026"],
     ["61990000013", "12345678909", "92004", "migr_pre_pos_fat", "TIM Black Família Plus 2 0", "", "green", "C1", "2026900000097", "", "08122026"],
-    ["61990000013", "12345678909", "92005", "fid_base", "TIM Controle Plus 2 0", "353510849723706", "green", "C1", "2026900000096", "", "08122026"]];
+    ["61990000013", "12345678909", "92005", "fid_base", "TIM Controle Plus 2 0", "353723279124614", "green", "C1", "2026900000096", "", "08122026"]];
   const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
   const byMethod = method => audit.results.filter(row => row.mergeMethod === method);
   assert.equal(byMethod("imei_unique").length, 1, "troca de aparelho vinculada ao fid_base pelo IMEI");
@@ -331,13 +331,28 @@ test("R10", "Dependente só no Datasys (sem nenhum pacote no Thalles) é erro 'S
   assert.equal(category(audit, only(audit, s)), "error");
   assert.equal(Engine.resultState(only(audit, s), {}).label, "Sem pacote no Thalles");
 });
-ignoredCase(5, "Ativação Express ignorada", { operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }, { operation: "Ativação", plan: "TIM Controle Express" }, "plano_express_fit");
-ignoredCase(6, "Migração Express ignorada", { operation: "MIGR_PRE_CONT_EXP", modality: "Migração", plan: "TIM Controle Express" }, { operation: "Migração", plan: "TIM Controle Express" }, "plano_express_fit");
-ignoredCase(7, "Ativação Fit ignorada", { operation: "ATIV_CONT_FAT", modality: "Ativação", plan: "TIMCONTROLEFIT" }, { operation: "Ativação", plan: "TIM Controle Fit" }, "plano_express_fit");
-ignoredCase(8, "Migração Fit ignorada", { operation: "MIGR_PRE_POS_FIT", modality: "Migração", plan: "TIM Pós Fit" }, { operation: "Migração", plan: "TIM Pós Fit" }, "plano_express_fit");
+// Regra oficial 2.2: Express/Controle Fit contam como venda (só Datasys), sem Thalles e sem CBCF.
+// O pacote do Thalles, quando existe, não é usado: fica na lista de ignorados com o motivo.
+const datasysOnlyCase = (id, title, dsItem, thItem) => test(id, title, () => {
+  const s = sale({ datasys: [dsItem], thalles: [thItem] });
+  const audit = run([s], { cbcf: () => { throw new Error("Express/Controle Fit não vai ao CBCF"); } });
+  const row = only(audit, s);
+  assert.equal(row.auditPath, "datasys_only");
+  assert.equal(row.datasysOnlyReason, "plano_express_fit");
+  assert.equal(row.cbcfRequired, false);
+  assert.deepEqual(row.errors, []);
+  assert.equal(category(audit, row), "released");
+  assert.match(Engine.resultState(row).label, /Express\/Controle Fit/);
+  assert.equal(reasons(audit).plano_express_fit, 1, "pacote Thalles Express/Fit listado como ignorado");
+  assert.ok(audit.ignoredList.some(item => item.source === "Thalles" && item.reason === "plano_express_fit"));
+});
+datasysOnlyCase(5, "Ativação Express conta como venda, sem Thalles e CBCF", { operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }, { operation: "Ativação", plan: "TIM Controle Express" });
+datasysOnlyCase(6, "Migração Express conta como venda, sem Thalles e CBCF", { operation: "MIGR_PRE_CONT_EXP", modality: "Migração", plan: "TIM Controle Express" }, { operation: "Migração", plan: "TIM Controle Express" });
+datasysOnlyCase(7, "Ativação Fit conta como venda, sem Thalles e CBCF", { operation: "ATIV_CONT_FAT", modality: "Ativação", plan: "TIMCONTROLEFIT" }, { operation: "Ativação", plan: "TIM Controle Fit" });
+datasysOnlyCase(8, "Migração Fit conta como venda, sem Thalles e CBCF", { operation: "MIGR_PRE_POS_FIT", modality: "Migração", plan: "TIM Pós Fit" }, { operation: "Migração", plan: "TIM Pós Fit" });
 test(9, "Troca de plano comum entra", () => {
   const s = sale({ datasys: [{ operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Black" }], thalles: [{ operation: "Troca de plano", plan: "TIM Black" }] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   assert.equal(only(audit, s).cbcfRequired, true);
   assert.equal(category(audit, only(audit, s)), "released");
 });
@@ -362,7 +377,7 @@ ignoredCase(15, "Acessório de terceiro ignorado",
   { operation: "Venda de acessório", accessorySerial: "X1" }, "acessorio_terceiro");
 test(16, "Troca de chip + produto no mesmo protocolo: produto preservado", () => {
   const s = sale({ datasys: [DEVICE, { operation: "TRC_CHIP", modality: "Troca de chip" }], thalles: [TH_DEVICE, { operation: "Troca de chip" }] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.primaryOperation, "Venda de aparelho");
   assert.ok(reasons(audit).troca_chip >= 1);
@@ -370,7 +385,7 @@ test(16, "Troca de chip + produto no mesmo protocolo: produto preservado", () =>
 });
 test(17, "Troca de titularidade + migração comum: migração preservada", () => {
   const s = sale({ datasys: [MIGR, { operation: "TROCA_TIT", modality: "Troca de titularidade" }], thalles: [TH_MIGR, { operation: "troca_tit" }] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.primaryOperation, "Migração pré-pago → pós-pago");
   assert.ok(reasons(audit).troca_titularidade >= 1);
@@ -422,7 +437,7 @@ test(23, "Mesmo protocolo com várias linhas vira uma venda", () => {
 });
 test(24, "Thalles duplicado sem conflito: linha Original prevalece e cópia é registrada", () => {
   const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, packageId: "PKG-DUP" }], sheet: "both" });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.duplicateConflict, false);
   assert.ok(audit.duplicateRecords.some(item => item.packageKey === "PKG-DUP" && item.sourceSheet === "Cópia"));
@@ -431,19 +446,22 @@ test(24, "Thalles duplicado sem conflito: linha Original prevalece e cópia é r
 test(25, "Thalles duplicado com conflito fica pendente", () => {
   const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, packageId: "PKG-CONF" }] });
   const copy = { ...s, th: s.th.map(values => values.map((value, index) => index === TH_HEADERS.indexOf("Número do Contrato") ? "999999" : value)) };
-  const audit = run([s, { ...copy, ds: [], sheet: "copy", name: "x" }], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s, { ...copy, ds: [], sheet: "copy", name: "x" }], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.duplicateConflict, true);
   assert.ok(row.duplicateConflictFields.includes("contractKey"));
   assert.equal(category(audit, row), "pending");
 });
-test(26, "Documento obrigatório ausente é erro", () => {
+// Regra oficial 2.4: a ausência do número do contrato no Thalles não é erro por si só (pendente para conferência).
+// "Documentação não enviada" só é erro quando o Thalles registra o não envio (tests/test_regras_gerencia.js).
+test(26, "Contrato do Datasys ausente no pacote Thalles aprovado fica pendente, sem erro", () => {
   const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "" }] });
-  const audit = run([s]);
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.documentationMissing, true);
-  assert.equal(category(audit, row), "error");
-  assert.equal(Engine.resultState(row).label, "Documentação não enviada");
+  assert.deepEqual(row.errors, []);
+  assert.equal(category(audit, row), "pending");
+  assert.equal(Engine.resultState(row).label, "Contrato do Datasys não consta no Thalles");
 });
 test(27, "Falha técnica de CBCF fica pendente", () => {
   const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
@@ -452,19 +470,25 @@ test(27, "Falha técnica de CBCF fica pendente", () => {
     assert.equal(category(audit, only(audit, s)), "pending", status);
   }
 });
-test(28, "Fidelização ativa na data aprova quando os demais critérios atendem", () => {
+test(28, "Fidelização compatível iniciada em até 15 dias aprova quando os demais critérios atendem", () => {
   const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   assert.equal(Engine.resultState(only(audit, s)).label, "Aprovada na auditoria");
+  // Resultado da regra antiga (vigência na data da venda) não aprova: precisa de nova consulta.
+  const legacy = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  assert.equal(category(legacy, only(legacy, s)), "pending");
+  assert.equal(Engine.resultState(only(legacy, s)).label, "Resultado CBCF de versão anterior — reconsultar");
 });
-test(29, "Fidelização fora da data é erro quando CBCF é obrigatório", () => {
+test(29, "Sem fidelização na janela (consulta completa) é erro quando CBCF é obrigatório", () => {
   const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
-  for (const status of ["no_fidelity_on_sale_date", "no_contract_found", "no_fidelity_rows"]) {
+  for (const status of ["no_fidelity_in_window", "no_contract_found", "no_fidelity_rows"]) {
     const audit = run([s], { cbcf: status });
     assert.equal(category(audit, only(audit, s)), "error", status);
   }
-  // Contrato não localizado não prova falta de fidelização (o número do Datasys pode não ser o do CBCF).
-  for (const status of ["contract_not_matched", "contract_not_found_in_client_pages"]) {
+  // Contrato não localizado não prova falta de fidelização (o número do Datasys pode não ser o do CBCF);
+  // janela aberta, motivo não comprovado, busca por CPF ausente ou CPF com cadastro sem vínculo também não.
+  for (const status of ["contract_not_matched", "contract_not_found_in_client_pages", "no_fidelity_on_sale_date", "fidelity_window_open",
+    "fidelity_reason_unverified", "person_search_missing", "person_records_unlinked"]) {
     const audit = run([s], { cbcf: status });
     assert.equal(category(audit, only(audit, s)), "pending", status);
   }
@@ -485,14 +509,18 @@ test("30b", "Aparelho: na base só contrato Thalles; com ativação, migração 
   const waiting = run([upgrade]);
   assert.equal(only(waiting, upgrade).cbcfRequired, true);
   assert.equal(category(waiting, only(waiting, upgrade)), "pending", "sem consulta CBCF não é liberado");
-  const missing = run([upgrade], { cbcf: "no_fidelity_on_sale_date" });
+  const missing = run([upgrade], { cbcf: "no_fidelity_in_window" });
   assert.equal(category(missing, only(missing, upgrade)), "error");
 });
-test("30c", "Aparelho pré-pago da aba Diversos fica fora do Thalles e do CBCF (regra da gerência)", () => {
+test("30c", "Aparelho pré-pago da aba Diversos conta como venda, sem Thalles e CBCF (regra oficial 2.3)", () => {
   const s = sale({ datasys: [{ ...DEVICE, operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO" }], thalles: [] });
-  const audit = run([s]);
-  assert.equal(byName(audit, s).length, 0);
-  assert.equal(reasons(audit).aparelho_pre_diversos, 1);
+  const audit = run([s], { cbcf: () => { throw new Error("aparelho pré da aba Diversos não vai ao CBCF"); } });
+  const row = only(audit, s);
+  assert.equal(row.auditPath, "datasys_only");
+  assert.equal(row.datasysOnlyReason, "aparelho_pre_diversos");
+  assert.equal(row.cbcfRequired, false);
+  assert.equal(category(audit, row), "released");
+  assert.equal(reasons(audit).aparelho_pre_diversos, undefined, "não é ignorado");
 });
 test(31, "Loja não identificada fica fora dos totais", () => {
   const s = sale({ store: "", datasys: [ATIV], thalles: [TH_ATIV] });
@@ -504,7 +532,7 @@ test(31, "Loja não identificada fica fora dos totais", () => {
 test(32, "Serial de acessório divergente é erro (Serial Datasys × Serial Acessório Thalles)", () => {
   const ok = sale({ datasys: [ACCESSORY], thalles: [TH_ACCESSORY] });
   const bad = sale({ datasys: [ACCESSORY], thalles: [{ ...TH_ACCESSORY, accessorySerial: "ACS-OUTRO" }] });
-  const audit = run([ok, bad], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([ok, bad], { cbcf: "fidelity_in_window" });
   assert.equal(only(audit, ok).fieldChecks.accessorySerialStatus, "confere");
   assert.equal(only(audit, ok).imei, "ACS-77AB01");
   assert.equal(only(audit, ok).serialType, "accessory_serial");
@@ -515,14 +543,14 @@ test(32, "Serial de acessório divergente é erro (Serial Datasys × Serial Aces
 });
 test(33, "Contrato ambíguo fica pendente", () => {
   const s = sale({ datasys: [ATIV, { ...ATIV, contract: "7999991" }], thalles: [TH_ATIV] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.ok(row.contractAmbiguous || row.documentationAmbiguous);
   assert.equal(category(audit, row), "pending");
 });
 test(34, "Data de venda ambígua fica pendente", () => {
   const s = sale({ datasys: [ATIV, { ...ATIV, date: "11/11/2026" }], thalles: [TH_ATIV] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.saleDateAmbiguous, true);
   assert.equal(category(audit, row), "pending");
@@ -540,14 +568,14 @@ test(35, "Status Thalles diferente de Green não aprova; falha comprovada é err
 });
 test(36, "Fibra: documentação Fibra e fidelização própria no CBCF (decisão de 14/12/2026)", () => {
   const s = sale({ datasys: [{ operation: "VENDA_FIBRA", modality: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }], thalles: [{ operation: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }] });
-  const audit = run([s], { cbcf: "fidelity_active_on_sale_date" });
+  const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.deepEqual(row.documentationTypes, ["Fibra"]);
   assert.equal(row.cbcfRequired, true);
   assert.equal(row.eligibleKind, "fibra", "o tipo segue para o agente CBCF escolher o contrato de Fibra");
   assert.equal(row.primaryOperation, "Venda de Fibra");
   assert.equal(category(audit, row), "released");
-  const missing = run([s], { cbcf: "no_fidelity_on_sale_date" });
+  const missing = run([s], { cbcf: "no_fidelity_in_window" });
   assert.equal(category(missing, only(missing, s)), "error");
 });
 
@@ -566,12 +594,16 @@ test("R7", "Data da venda vem do Datasys quando o Thalles registra outra data", 
   assert.equal(row.saleDate, "2026-11-10");
   assert.notEqual(row.saleDateAmbiguous, true, "data do Thalles não torna a data da venda ambígua");
 });
-test("R8", "Troca de plano e portabilidade para Express/Controle Fit ficam fora (regra da gerência, D02)", () => {
+test("R8", "Troca de plano e portabilidade para Express/Controle Fit contam sem Thalles e CBCF (regra oficial 2.2)", () => {
   const trc = sale({ datasys: [{ operation: "TRC_PLANO", modality: "Troca de plano", plan: "TIM Controle Express" }], thalles: [{ operation: "Troca de plano", plan: "TIM Controle Express" }] });
   const port = sale({ datasys: [{ operation: "PORT_POS", modality: "Portabilidade", plan: "TIM Pós Fit" }], thalles: [{ operation: "Portabilidade", plan: "TIM Pós Fit" }] });
   const audit = run([trc, port]);
-  for (const item of [trc, port]) assert.equal(byName(audit, item).length, 0, item.name);
-  assert.ok(reasons(audit).plano_express_fit >= 4, JSON.stringify(reasons(audit)));
+  for (const item of [trc, port]) {
+    const row = only(audit, item);
+    assert.equal(row.auditPath, "datasys_only", item.name);
+    assert.equal(category(audit, row), "released", item.name);
+  }
+  assert.equal(reasons(audit).plano_express_fit, 2, "os 2 pacotes Thalles ficam como ignorados: " + JSON.stringify(reasons(audit)));
   assert.equal(require("../src/audit-match.js").filterEligibleCbcfSales(audit.results).length, 0);
 });
 test("R9", "Registro só no Thalles com falha comprovada é erro (decisão D04)", () => {
@@ -625,11 +657,11 @@ test("R6", "Totais do painel, Excel e servidor coincidem", () => {
 // ---------------------------------------------------------------------------
 // Excel gerado de ponta a ponta (gravado e lido de volta pela biblioteca)
 // ---------------------------------------------------------------------------
-test("X1", "Excel completo: Resumo + 7 abas + Instruções, colunas exigidas, filtros e Manter/Ocultar/Excluir", () => {
+test("X1", "Excel completo: Resumo + 8 abas (inclui Ignorados) + Instruções, colunas exigidas, filtros e Manter/Ocultar/Excluir", () => {
   const items = [sale({ datasys: [DEVICE], thalles: [TH_DEVICE] }), sale({ datasys: [ATIV], thalles: [] }),
     sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "Reprovado" }] })];
   const audit = run(items);
-  const report = Report.buildTwoSourceReport({ results: audit.results, duplicateRecords: audit.duplicateRecords, sourceSummary: audit.sourceSummary });
+  const report = Report.buildTwoSourceReport({ results: audit.results, duplicateRecords: audit.duplicateRecords, ignoredList: audit.ignoredList, sourceSummary: audit.sourceSummary });
   const workbook = XLSX.utils.book_new();
   report.sheets.forEach(sheet => {
     const ws = XLSX.utils.aoa_to_sheet(sheet.kind === "summary" ? sheet.rows : [sheet.headers, ...sheet.rows]);
@@ -640,13 +672,17 @@ test("X1", "Excel completo: Resumo + 7 abas + Instruções, colunas exigidas, fi
   const buffer = XLSX.write(workbook, { bookType: "xlsx", type: "buffer" });
   const read = XLSX.read(buffer, { type: "buffer" });
   assert.deepEqual(read.SheetNames, ["Resumo", "Vendas conferidas", "Divergências", "Pendências", "Registros exclusivos Datasys",
-    "Registros exclusivos Thales", "Duplicidades", "Instruções"]);
+    "Registros exclusivos Thales", "Duplicidades", "Ignorados", "Instruções"]);
   const headers = XLSX.utils.sheet_to_json(read.Sheets["Vendas conferidas"], { header: 1 })[0];
   for (const column of ["Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor", "Operação",
     "Plano", "Protocolo / ordem Siebel", "ID do pacote Thalles", "IMEI do aparelho", "Serial do acessório", "Situação", "Motivo / evidência", "Ação recomendada",
-    "Linhas Datasys de origem", "Linhas Thalles de origem", "Ação na planilha", "Observação do usuário"]) {
+    "Linhas Datasys de origem", "Linhas Thalles de origem", "Ação na planilha", "Observação do usuário",
+    "ICCID", "Produto(s) do pedido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)", "Buscas CBCF realizadas", "Método do vínculo"]) {
     assert.ok(headers.includes(column), "coluna ausente: " + column);
   }
+  const ignoredHeaders = XLSX.utils.sheet_to_json(read.Sheets["Ignorados"], { header: 1 })[0];
+  assert.deepEqual(ignoredHeaders, Report.IGNORED_HEADERS);
+  ["Cliente", "CPF", "GSM", "MSISDN", "Nome"].forEach(column => assert.ok(!ignoredHeaders.includes(column), "aba Ignorados sem dado pessoal: " + column));
   const guide = XLSX.utils.sheet_to_json(read.Sheets["Instruções"], { header: 1 }).flat().join(" ");
   ["Manter", "Ocultar", "Excluir"].forEach(word => assert.ok(guide.includes(word)));
   // ID do pacote Thalles de cada venda vinculada (coluna própria).

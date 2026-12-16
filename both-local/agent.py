@@ -52,6 +52,12 @@ _playwright = None
 _context: BrowserContext | None = None
 _page: Page | None = None
 _lock = asyncio.Lock()
+# Um lote CBCF por vez: um segundo lote no mesmo navegador atrapalharia a navegação do primeiro.
+_batch_lock = asyncio.Lock()
+# Linhas clicáveis da lista de contratos/contas do CBCF.
+CONTRACT_ROW_SELECTOR = 'tr[onclick*="contratosCliente.htm"]:visible'
+# Identificadores de auditoria e de lote devolvidos à interface (sem dados pessoais).
+_SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 _state: dict[str, Any] = {
     "browser": "stopped",
     "cbcfsession": "not_started",
@@ -491,6 +497,10 @@ async def search_person_document(payload: dict[str, Any]) -> dict[str, Any]:
                 relatedGsms: [...new Set(clientTables.flatMap(table => table.rows.flatMap(row => row.relatedGsms)))]
               };
             }""")
+            # Ausência só é comprovada com mensagem explícita do CBCF (o texto fica só em memória).
+            result["noResultConfirmed"] = bool(
+                not result.get("clientCount") and has_explicit_no_result_message(await _visible_page_text())
+            )
             return {
                 "ok": True,
                 "searchedDocumentMasked": _masked_document(document),
@@ -822,9 +832,181 @@ async def inspect_fidelity_actions(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/cbcf/batch-fidelities")
-# Executa as consultas de fidelidade em lote para as vendas recebidas.
+# Executa as consultas de fidelidade em lote para as vendas recebidas (um lote por vez).
 async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
-    """Consulta GSMs e avalia contrato exato/data da venda sem liberar a operação."""
+    """Consulta GSMs e avalia contrato e fidelização sem liberar a operação.
+
+    A resposta devolve os mesmos auditId/batchId recebidos: a interface só aplica o resultado
+    à auditoria e ao lote que o pediram (proteção contra respostas atrasadas).
+    """
+    if _batch_lock.locked():
+        raise HTTPException(status_code=409, detail="Já existe um lote CBCF em execução. Aguarde o término ou interrompa o robô.")
+    ids = {}
+    for key in ("auditId", "batchId"):
+        value = str(payload.get(key, "") or "")
+        if value and not _SAFE_ID.fullmatch(value):
+            raise HTTPException(status_code=422, detail=f"{key} inválido.")
+        ids[key] = value
+    async with _batch_lock:
+        response = await _batch_fidelities_impl(payload)
+    return {**response, **ids}
+
+
+async def _read_fidelity_tabs() -> tuple[dict[str, Any], list[str], dict[str, bool]]:
+    """Lê as abas Correntes e Terminadas do contrato aberto. Falha de leitura nunca vira ausência."""
+    fidelity_data: dict[str, Any] = {}
+    fidelity_read_errors: list[str] = []
+    fidelity_empty_confirmed: dict[str, bool] = {"current": False, "terminated": False}
+    for tab in ("current", "terminated"):
+        try:
+            read_result = await read_fidelities({"tab": tab, "includeDetails": True})
+            tab_data = read_result.get("data", {})
+            tables = tab_data.get("fidelityTables", [])
+            fidelity_data[tab] = tables
+            fidelity_empty_confirmed[tab] = (
+                not tables and has_explicit_empty_fidelity_state(tab_data.get("visibleText", ""))
+            )
+            if not tables and not fidelity_empty_confirmed[tab]:
+                fidelity_read_errors.append(f"{tab}: tabela ou estado vazio das fidelizações não identificado")
+        except HTTPException as exc:
+            fidelity_data[tab] = {"error": exc.status_code, "message": exc.detail}
+            fidelity_read_errors.append(f"{tab}: HTTP {exc.status_code}")
+    return fidelity_data, fidelity_read_errors, fidelity_empty_confirmed
+
+
+def _fidelity_actions(fidelity_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Controles clicáveis das linhas de fidelização (sem conteúdo das linhas)."""
+    fidelity_actions = []
+    for tab_name, tables in fidelity_data.items():
+        if not isinstance(tables, list):
+            continue
+        for table_index, table in enumerate(tables):
+            if not isinstance(table, dict):
+                continue
+            for action in table.get("rowActions", []):
+                controls = action.get("controls", []) if isinstance(action, dict) else []
+                clickable_cells = action.get("clickableCells", []) if isinstance(action, dict) else []
+                if not isinstance(controls, list):
+                    controls = []
+                if not isinstance(clickable_cells, list):
+                    clickable_cells = []
+                clickable = bool(
+                    action.get("rowClickable") or action.get("rowDoubleClickable")
+                    or action.get("rowHasPointer") or clickable_cells
+                    or any(control.get("hasClickAction") or control.get("hasLink") for control in controls)
+                )
+                if clickable:
+                    fidelity_actions.append({
+                        "tab": tab_name,
+                        "tableIndex": table_index,
+                        "rowIndex": action.get("rowIndex"),
+                        "rowClickable": bool(action.get("rowClickable")),
+                        "rowDoubleClickable": bool(action.get("rowDoubleClickable")),
+                        "rowHasPointer": bool(action.get("rowHasPointer")),
+                        "clickableCells": clickable_cells,
+                        "controls": [{
+                            "tag": control.get("tag", ""),
+                            "label": control.get("label", ""),
+                            "title": control.get("title", ""),
+                            "ariaLabel": control.get("ariaLabel", ""),
+                            "role": control.get("role", ""),
+                            "hasLink": bool(control.get("hasLink")),
+                            "hasClickAction": bool(control.get("hasClickAction"))
+                        } for control in controls if isinstance(control, dict)]
+                    })
+    return fidelity_actions
+
+
+def _fidelity_row_count(fidelity_data: dict[str, Any]) -> int:
+    return sum(
+        len(table.get("rows", []))
+        for value in fidelity_data.values()
+        if isinstance(value, list)
+        for table in value
+        if isinstance(table, dict)
+    )
+
+
+async def _link_fiber_sales_by_document(
+    fiber_sales: list[dict[str, Any]], gsm: str, gsm_result: dict[str, Any], totals: dict[str, int]
+) -> list[dict[str, Any]]:
+    """Regra 2.15: o contrato de Fibra é localizado pelo CPF/CNPJ, não só pelo telefone.
+
+    Abre (somente leitura) as contas/contratos listados para o documento e associa a venda à única
+    conta de Fibra (ou à única que mostra o número do contrato). Contrato móvel nunca comprova Fibra.
+    Qualquer falha deixa a venda pendente; nada é inferido.
+    """
+    contracts: list[dict[str, Any]] = []
+    for sale in fiber_sales:
+        document = sale.get("cpfCnpj", "")
+        if sale.get("cpfCnpjAmbiguous") or len(document) not in (11, 14):
+            continue
+        _state["progress"].update(stage=f"Fibra: procurando o contrato pelo CPF/CNPJ · {_masked_document(document)}.")
+        search: dict[str, Any] = {"status": "error", "documentMasked": _masked_document(document), "purpose": "fibra"}
+        try:
+            person = await search_person_document({"cpfCnpj": document})
+            summary = person.get("result", {}) or {}
+            search.update(
+                status="completed", clientCount=int(summary.get("clientCount", 0) or 0),
+                noResultConfirmed=bool(summary.get("noResultConfirmed")),
+                relatedGsms=summary.get("relatedGsms", []), tables=summary.get("tables", []),
+            )
+            rows = _page.locator(CONTRACT_ROW_SELECTOR) if _page and not _page.is_closed() else None
+            count = await rows.count() if rows is not None else 0
+            pages: list[dict[str, Any]] = []
+            for row_number in range(1, min(count, MAX_CLIENT_PAGES_PER_GSM) + 1):
+                try:
+                    if row_number > 1:
+                        await search_person_document({"cpfCnpj": document})
+                    opened = await open_contract({"rowIndex": row_number})
+                    pages.append({
+                        "rowIndex": row_number,
+                        "contractType": classify_contract_headings(opened.get("structure", {}).get("headings", [])),
+                        # Texto visível só em memória, para achar contrato/telefone; não é devolvido nem registrado.
+                        "text": await _visible_page_text(),
+                    })
+                except HTTPException:
+                    pages.append({"rowIndex": row_number, "contractType": "unknown", "text": "", "error": True})
+            if count > MAX_CLIENT_PAGES_PER_GSM:
+                pages.append({"rowIndex": 0, "contractType": "unknown", "text": "", "error": True})
+            search["accountsListed"] = count
+            search["accountsRead"] = sum(1 for page in pages if not page.get("error"))
+            links = [link for link in associate_client_pages(pages, [sale], gsm) if sale["saleId"] in link[1]]
+            if len(links) == 1:
+                row_index, _, method = links[0]
+                await search_person_document({"cpfCnpj": document})
+                opened = await open_contract({"rowIndex": row_index})
+                headings = opened.get("structure", {}).get("headings", [])
+                fidelity_data, fidelity_read_errors, fidelity_empty_confirmed = await _read_fidelity_tabs()
+                totals["contractsRead"] += 1
+                totals["fidelityRows"] += _fidelity_row_count(fidelity_data)
+                if fidelity_read_errors:
+                    totals["errors"] += len(fidelity_read_errors)
+                contracts.append({
+                    "rowIndex": row_index,
+                    "listOrigin": "document",
+                    "contractType": classify_contract_headings(headings),
+                    "heading": headings[0] if headings else "Contrato não identificado",
+                    "matchesSaleContract": True,
+                    "matchedSaleIds": [sale["saleId"]],
+                    "associationMethod": "unique_fiber_row_by_document" if method == "unique_fiber_row" else method,
+                    "status": "partial" if fidelity_read_errors else "completed",
+                    "fidelityReadErrors": fidelity_read_errors,
+                    "fidelityTabsEmptyConfirmed": fidelity_empty_confirmed,
+                    "fidelityActions": _fidelity_actions(fidelity_data),
+                    "fidelities": fidelity_data,
+                })
+        except HTTPException as exc:
+            search.update(status="error", message=f"HTTP {exc.status_code}: {exc.detail}")
+            totals["errors"] += 1
+        except Exception as exc:
+            search.update(status="error", message=f"Falha técnica: {type(exc).__name__}")
+            totals["errors"] += 1
+        gsm_result["personSearches"].append(search)
+    return contracts
+
+
+async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
     raw_gsms = payload.get("gsms")
     # PowerShell 5.1 pode serializar uma coleção de um único item como string.
     # Aceita string ou lista para manter compatibilidade com ambos os formatos.
@@ -986,6 +1168,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     gsm_result["personSearches"].append({
                         "status": "completed", "documentMasked": person_result.get("searchedDocumentMasked", ""),
                         "clientCount": int(summary.get("clientCount", 0)), "relatedGsms": related_gsms,
+                        "noResultConfirmed": bool(summary.get("noResultConfirmed")),
                         "tables": summary.get("tables", []),
                     })
                     for related_gsm in valid_related_gsms:
@@ -1103,7 +1286,17 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                 gsm_result["clientPagesRead"] = sum(1 for page in pages if not page.get("error"))
                 for row_number, sale_ids, method in associate_client_pages(pages, unlinked_sales, gsm):
                     link_open_sales(row_number, [{"saleId": sale_id} for sale_id in sale_ids], method)
-            if contract_count == 0:
+            # Regra 2.15: venda de Fibra sem conta de Fibra associada pela lista do GSM é procurada pelo CPF/CNPJ.
+            linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
+            fiber_unlinked = [
+                sale for sale in expected_for_gsm
+                if sale.get("saleKind") == "fibra" and sale["saleId"] not in linked_ids and linkable_sale(sale)
+            ]
+            fiber_contracts: list[dict[str, Any]] = []
+            if fiber_unlinked:
+                fiber_contracts = await _link_fiber_sales_by_document(fiber_unlinked, gsm, gsm_result, totals)
+                list_stale = True
+            if contract_count == 0 and not fiber_contracts:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
                 results.append(gsm_result)
@@ -1129,68 +1322,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     heading = headings[0] if headings else "Contrato não identificado"
                     contract_type = classify_contract_headings(headings)
 
-                    fidelity_data: dict[str, Any] = {}
-                    fidelity_read_errors: list[str] = []
-                    fidelity_empty_confirmed: dict[str, bool] = {"current": False, "terminated": False}
-                    for tab in ("current", "terminated"):
-                        try:
-                            read_result = await read_fidelities({"tab": tab, "includeDetails": True})
-                            tab_data = read_result.get("data", {})
-                            tables = tab_data.get("fidelityTables", [])
-                            fidelity_data[tab] = tables
-                            fidelity_empty_confirmed[tab] = (
-                                not tables and has_explicit_empty_fidelity_state(tab_data.get("visibleText", ""))
-                            )
-                            if not tables and not fidelity_empty_confirmed[tab]:
-                                fidelity_read_errors.append(f"{tab}: tabela ou estado vazio das fidelizações não identificado")
-                        except HTTPException as exc:
-                            fidelity_data[tab] = {"error": exc.status_code, "message": exc.detail}
-                            fidelity_read_errors.append(f"{tab}: HTTP {exc.status_code}")
-
-                    row_count = sum(
-                        len(table.get("rows", []))
-                        for value in fidelity_data.values()
-                        if isinstance(value, list)
-                        for table in value
-                    )
-                    fidelity_actions = []
-                    for tab_name, tables in fidelity_data.items():
-                        if not isinstance(tables, list):
-                            continue
-                        for table_index, table in enumerate(tables):
-                            if not isinstance(table, dict):
-                                continue
-                            for action in table.get("rowActions", []):
-                                controls = action.get("controls", []) if isinstance(action, dict) else []
-                                clickable_cells = action.get("clickableCells", []) if isinstance(action, dict) else []
-                                if not isinstance(controls, list):
-                                    controls = []
-                                if not isinstance(clickable_cells, list):
-                                    clickable_cells = []
-                                clickable = bool(
-                                    action.get("rowClickable") or action.get("rowDoubleClickable")
-                                    or action.get("rowHasPointer") or clickable_cells
-                                    or any(control.get("hasClickAction") or control.get("hasLink") for control in controls)
-                                )
-                                if clickable:
-                                    fidelity_actions.append({
-                                        "tab": tab_name,
-                                        "tableIndex": table_index,
-                                        "rowIndex": action.get("rowIndex"),
-                                        "rowClickable": bool(action.get("rowClickable")),
-                                        "rowDoubleClickable": bool(action.get("rowDoubleClickable")),
-                                        "rowHasPointer": bool(action.get("rowHasPointer")),
-                                        "clickableCells": clickable_cells,
-                                        "controls": [{
-                                            "tag": control.get("tag", ""),
-                                            "label": control.get("label", ""),
-                                            "title": control.get("title", ""),
-                                            "ariaLabel": control.get("ariaLabel", ""),
-                                            "role": control.get("role", ""),
-                                            "hasLink": bool(control.get("hasLink")),
-                                            "hasClickAction": bool(control.get("hasClickAction"))
-                                        } for control in controls if isinstance(control, dict)]
-                                    })
+                    fidelity_data, fidelity_read_errors, fidelity_empty_confirmed = await _read_fidelity_tabs()
+                    row_count = _fidelity_row_count(fidelity_data)
+                    fidelity_actions = _fidelity_actions(fidelity_data)
                     totals["contractsRead"] += 1
                     totals["fidelityRows"] += row_count
                     if fidelity_read_errors:
@@ -1224,6 +1358,7 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
                     })
                     totals["errors"] += 1
 
+            gsm_result["contracts"].extend(fiber_contracts)
             gsm_result["status"] = (
                 "completed"
                 if gsm_result["contracts"]
@@ -1253,8 +1388,10 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         for index in item.get("sourceIndexes", []):
             if 1 <= index <= len(normalized):
                 results_by_gsm[normalized[index - 1]] = item
+    consulted_on = date.today()
     sale_checks = evaluate_sale_checks(
-        {gsm: sales for gsm, sales in expected_sales_by_gsm.items() if gsm in source_indexes}, results_by_gsm
+        {gsm: sales for gsm, sales in expected_sales_by_gsm.items() if gsm in source_indexes}, results_by_gsm,
+        consulted_on=consulted_on,
     )
 
     processed_sales = min(total_sales, processed_offset + processed_sale_count)
@@ -1270,8 +1407,9 @@ async def batch_fidelities(payload: dict[str, Any]) -> dict[str, Any]:
         "summary": totals,
         "results": results,
         "saleChecks": sale_checks,
+        "consultedOn": consulted_on.isoformat(),
         "privacy": "GSMs mascarados; números de contrato, dados cadastrais e valores identificadores não são retornados.",
-        "validationNote": "A correspondência exige número do contrato exato visível no CBCF. A análise temporal é evidência técnica, não aprovação automática da venda.",
+        "validationNote": "A correspondência exige contrato exato ou associação única e segura. A fidelização precisa começar em até 15 dias contando a venda como dia 1, com motivo compatível; fidelização antiga não comprova a venda.",
     }
 
 @app.post("/api/cbcf/stop")
