@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.1.8.**
+**Versão do instalador: 1.1.9.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -50,7 +50,7 @@ Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.
 1. Abra **Auditoria de Vendas TIM** pelo menu Iniciar (há também o atalho **Telecel Both (Aceleração gráfica)**).
 2. (Opcional) Faça login no servidor central e escolha a loja.
 3. Em **Conferência de Vendas**, selecione os relatórios Datasys e Thalles (`.xlsx`, `.xls` ou `.csv`, até 60 MB).
-4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (troca de chip, titularidade, Express/Controle Fit, aparelho pré da aba Diversos, eSIM, pré-pago puro, acessório de terceiro, loja não identificada).
+4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (troca de chip, titularidade, Express/Controle Fit, aparelho pré da aba Diversos, eSIM, pré-pago puro, acessório de terceiro, garantia/seguro, loja não identificada).
 5. Clique em **Conectar Both ao CBCF** e faça o login no navegador que abrir. A consulta começa após a conferência (ou por **Consultar fidelizações em lote** / **Retomar consultas pendentes**) e envia ao CBCF somente as vendas que exigem fidelização. O progresso mostra separadamente a conciliação e as vendas com CBCF avaliado.
 6. Veja os detalhes de cada venda (motivo, ação recomendada, linhas de origem) e exporte o Excel.
 
@@ -72,7 +72,7 @@ Regras da gerência (15/12/2026):
 | Plano Express ou Controle Fit | Fora da auditoria | Fora da auditoria |
 
 - **Entram também:** portabilidade comum (tratada como ativação), acessório TIM do catálogo oficial (119 códigos, com CBCF) e Fibra (com CBCF, decisão de 14/12/2026).
-- **Ficam fora:** Express ou Controle Fit em qualquer operação, aparelho pré da aba Diversos, troca de chip, troca/transferência de titularidade, eSIM, pré-pago puro, chip pré-pago sem IMEI, acessório de terceiro e loja não identificada.
+- **Ficam fora:** Express ou Controle Fit em qualquer operação, aparelho pré da aba Diversos, troca de chip, troca/transferência de titularidade, eSIM, pré-pago puro, chip pré-pago sem IMEI, acessório de terceiro, garantia/seguro (empresa parceira, não vai ao Thalles nem gera fidelidade) e loja não identificada.
 - **Produto prevalece:** com aparelho ou acessório TIM no protocolo, só o produto é contado e o plano não é comparado. O aparelho exige o CBCF quando o mesmo protocolo tem ativação, migração ou troca de plano comum.
 - **Thalles:** aprovado só com todas as linhas Green; falha comprovada é erro; outros status ficam pendentes. Duplicidade com dados diferentes (GSM, protocolo, IMEI, ICCID, serial, plano, operação, modalidade, contrato, CPF/CNPJ, data) fica pendente para revisão, sem apagar linhas.
 - **Documentação:** contrato do Datasys ausente no Thalles → erro "Documentação não enviada"; mais de um contrato → pendente.

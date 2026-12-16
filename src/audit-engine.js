@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.16-r9";
+  const RULES_VERSION = "2026.12.16-r10";
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
