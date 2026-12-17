@@ -904,6 +904,60 @@ test("N10", "Relatório RelTotalAtivacoes: \"Plano Operadora\" é o plano vendid
   assert.ok(audit.ignoredList.some(item => item.reason === "servico_sem_venda"));
 });
 
+test("N11", "TIM Live vinculada ao pacote de Fibra aprovado: o Thalles sem o número do contrato da Fibra não deixa pendente", () => {
+  const s = sale({ gsm: "", datasys: [FIBER], thalles: [{ operation: "ativ_fibra_pf", plan: "TIM Fibra 600M 24", contract: "" }] });
+  const waiting = run([s]);
+  const row = only(waiting, s);
+  assert.equal(row.transactionMatched, true);
+  assert.equal(row.documentationMissing, false, "contrato da Fibra ausente no pacote não é pendência");
+  assert.equal(state(row).label, "Aguardando consulta CBCF");
+  assert.equal(Match.filterEligibleCbcfSales([row]).length, 1);
+  const approved = run([s], { cbcf: { status: "fidelity_in_window", evidence: { ...IN_WINDOW.evidence, contractType: "fiber", fidelityReason: "Fidelização Fibra" } } });
+  assert.equal(category(only(approved, s)), "released");
+});
+test("N12", "TIM Live com dois pacotes de Fibra do mesmo CPF (sem vínculo seguro): conta uma venda, decidida pelo CBCF", () => {
+  const document = cpf(9481);
+  const s = sale({ gsm: "", cpf: document, protocol: "2-99481", datasys: [FIBER], thalles: [] });
+  const first = sale({ gsm: gsmOf(9481), cpf: document, protocol: "2-99482", datasys: [], thalles: [{ operation: "ativ_fibra_pf", plan: "TIM Fibra 600M 24", date: "2026-11-10 09:00:00" }] });
+  const second = sale({ gsm: gsmOf(9482), cpf: document, protocol: "2-99483", datasys: [], thalles: [{ operation: "ativ_fibra_pf", plan: "TIM Fibra 600M 24", date: "2026-11-12 09:00:00" }] });
+  const audit = run([s, first, second]);
+  const rows = audit.results.filter(item => item.cpfCnpj === document);
+  assert.equal(rows.length, 1, "os pacotes de Fibra sem venda não viram \"Não lançada no Datasys\"");
+  assert.equal(rows[0].thallesWaived, "fibra_sem_pacote");
+  assert.equal(rows[0].pairCandidates.length, 2, "os pacotes ficam como evidência da venda");
+  assert.equal(state(rows[0]).label, "Aguardando consulta CBCF");
+  assert.equal(Match.filterEligibleCbcfSales(rows).length, 1);
+});
+test("N13", "Migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade (Plano Antigo decide)", () => {
+  const header = ["Pedido", "Data Venda", "GSM", "CPF", "Cliente", "Filial", "Vendedor", "Modalidade", "Plano Operadora", "Plano Antigo", "Contrato"];
+  const line = (n, modality, plan, previous) => ["SV-" + n, "10/11/2026", gsmOf(n), cpf(n), "Cliente Ficticio " + n, "LOJA TESTE CENTRO", "Vendedor Ficticio", modality, plan, previous, contractOf(n)];
+  const matrix = [header,
+    line(9491, "MIGRAÇÃO PRÉ-PÓS", "TIM Black Família 2.0", "TIM Controle Smart"),
+    line(9492, "UPGRADE PÓS-PÓS", "TIM Black", "TIM Pré Top"),
+    line(9493, "MIGRAÇÃO PRÉ-PÓS", "TIM Black", "TIM Pré Top"),
+    line(9494, "UPGRADE PÓS-PÓS", "TIM Black A", "TIM Controle Smart")];
+  const thalles = [TH, ["PKG-F9494", "SV-9494", gsmOf(9494), cpf(9494), "migr_pre_pos_fat", "TIM Black A", "", "", "green", "LOJA TESTE CENTRO", contractOf(9494), "2026-11-10 10:00:00", DOC_RELEASED]];
+  const audit = Engine.runAudit({ datasysSheet: { sheetName: "RelTotalAtivacoes", matrix }, thallesSheets: [{ sheetName: "Original", matrix: thalles }] });
+  const op = n => audit.results.find(item => item.gsm === gsmOf(n)).primaryOperation;
+  assert.equal(op(9491), "Troca de plano", "de controle para Família é troca de plano, mesmo escrito migração");
+  assert.equal(op(9492), "Migração pré-pago → pós-pago", "do pré-pago para um plano é migração, mesmo escrito upgrade");
+  assert.equal(op(9493), "Migração pré-pago → pós-pago");
+  assert.equal(op(9494), "Troca de plano");
+  const linked = audit.results.find(item => item.gsm === gsmOf(9494));
+  assert.equal(linked.transactionMatched, true);
+  assert.equal(linked.contractShowsMigration, true);
+  assert.deepEqual(linked.errors, [], "migração no Thalles × troca de plano no Datasys não é divergência");
+  assert.match(Match.describeAuditResult(linked).reason, /consta como migração/);
+});
+test("N14", "Pacote de migração (plano individual) sem venda, com troca de plano da mesma linha no Datasys: não é \"Não lançada\"", () => {
+  const gsm = gsmOf(9501), document = cpf(9501);
+  const upgrade = sale({ gsm, cpf: document, datasys: [{ operation: "TRC_PLANO", modality: "UPGRADE PÓS-PÓS", plan: "TIM Black A" }], thalles: [{ operation: "trc_plano", plan: "TIM Black A" }] });
+  const migration = sale({ gsm, cpf: document, protocol: "2-99501", datasys: [], thalles: [{ operation: "migr_pre_pos_fat", plan: "TIM Black A", date: "2026-11-10 15:00:00" }] });
+  const audit = run([upgrade, migration], { cbcf: IN_WINDOW });
+  assert.ok(!audit.results.some(item => item.protocol === migration.protocol && item.unmatchedConclusion === "nao_lancada_datasys"));
+  assert.ok(audit.ignoredList.some(item => item.reason === "upgrade_familia_migracao"));
+});
+
 for (const item of cases) {
   try {
     item.fn();

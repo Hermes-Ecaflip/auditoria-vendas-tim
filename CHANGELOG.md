@@ -18,7 +18,15 @@ Regras `2026.12.17-r13`. Correções feitas a partir do terceiro relatório real
 - **Fibra sem pacote no Thalles (decisão de 17/12/2026):** "ATIVAÇÃO LIVE TIM" sem nenhum pacote deixa de ser erro "Sem pacote no Thalles". Ela vai ao CBCF pelo CPF e é aprovada ou reprovada pela fidelização.
 - **Pendente de vínculo:** um pacote livre de Fibra não deixa mais a venda móvel do mesmo CPF pendente, e vice-versa. Nome de plano genérico no Datasys ("TIM CONTROLE" × "TIM Controle Smart") e Fibra com a mesma velocidade não impedem o vínculo nem viram "Plano diverge".
 - **Pacote do cliente já usado por outra venda:** para venda de plano (não dependente), vira "Sem pacote no Thalles". Dependente e Fibra continuam pendentes.
-- **Upgrade para plano Família:** quando o contrato (Thalles) registra migração e o Datasys registra troca de plano/upgrade da mesma linha, o pacote é tratado como parte da venda e não como "Não lançada no Datasys".
+- **Fibra / TIM Live (decisão de 17/12/2026):** as vendas de Fibra conferidas estavam corretas, mas contavam como pendentes.
+  - O pacote de Fibra do Thalles (`ativ_fibra_pf`) não traz o número do contrato da Fibra. A venda vinculada a esse pacote não fica mais pendente por "Contrato do Datasys não consta no Thalles".
+  - A Fibra sem pacote próprio vinculado também é decidida pelo CBCF (consulta pelo CPF), como a Fibra sem nenhum pacote. Vale para o pacote candidato do mesmo CPF, o pacote do CPF já usado por outra venda ou mais de um pacote candidato.
+  - Pacotes de Fibra sem venda do mesmo CPF, até 15 dias, viram evidência dessa venda e não são contados separadamente.
+  - No relatório real, as vendas "ATIVAÇÃO LIVE TIM" que iam à consulta CBCF passaram de 28 para 132 de 135.
+- **Migração × troca de plano (decisão de 17/12/2026):** migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade.
+  - Quando o Datasys informa o "Plano Antigo", ele decide a operação, mesmo que a modalidade ou o contrato digam o contrário. Exemplo: "UPGRADE PÓS-PÓS" saindo de "TIM PRÉ" é migração.
+  - Troca de plano no Datasys com pacote de migração no Thalles é a mesma operação, e o motivo registra que no Thalles consta migração.
+  - O pacote de migração sem venda, da linha que tem troca de plano/upgrade no Datasys, deixa de ser "Não lançada no Datasys". Antes isso valia só para o plano Família; agora vale para qualquer plano.
 
 ### CBCF
 

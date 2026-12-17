@@ -515,6 +515,10 @@
     if (relevant.some(M.isFiberSale)) return "Venda de Fibra";
     const kinds = relevant.map(M.operationKinds);
     if (kinds.some(kind => kind.portability)) return "Portabilidade";
+    // Migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade (Plano Antigo decide).
+    const byPrevious = relevant.map(M.operationByPreviousPlan);
+    if (byPrevious.includes("troca")) return "Troca de plano";
+    if (byPrevious.includes("migracao")) return "Migração pré-pago → pós-pago";
     if (kinds.some(kind => kind.planChange)) return "Troca de plano";
     if (relevant.some(M.isPrepaidToPostpaidMigration)) return "Migração pré-pago → pós-pago";
     if (kinds.some(kind => kind.migration)) return "Migração de plano";
@@ -563,6 +567,13 @@
       // exportado o campo vem vazio na maioria dos pacotes green). Fica pendente para conferência;
       // "Documentação não enviada" só com registro explícito no Thalles (thallesValidationFailures).
       documentation = M.evaluateThallesDocumentation(dsRows, thallesContracts || thallesUniverse || thRows);
+      // Fibra (ATIVAÇÃO LIVE TIM): o pacote de Fibra do Thalles (ativ_fibra_pf) não traz o número do contrato
+      // da Fibra. Decisão do responsável (17/12/2026): venda de Fibra vinculada ao pacote de Fibra estava correta
+      // e não fica pendente só por isso; o pacote green e o CBCF (consulta pelo CPF) decidem.
+      if (documentation.missing && transactionMatched && documentation.types.every(type => type === "Fibra") &&
+        thRows.some(M.isFiberSale)) {
+        documentation = { ...documentation, missing: false, fiberPackageEvidence: true };
+      }
     }
     // Regra 2.1: dependente vinculado com nome de plano diferente entre as fontes não é reprovado só por isso.
     // Vínculo pelo protocolo/Ordem Siebel com GSM ou CPF/CNPJ iguais nas duas fontes comprova a correspondência:
@@ -620,6 +631,9 @@
     const thallesGreenCount = thRows.filter(isGreen).length;
     const duplicateConflict = thRows.some(row => row.duplicateConflict);
     const primaryOperation = classifyPrimaryOperation(primaryRows);
+    // Troca de plano/upgrade no Datasys com pacote de migração no Thalles: mesma operação (o contrato registra migração).
+    const contractShowsMigration = primaryOperation === "Troca de plano" && dsRows.length > 0 &&
+      thRows.some(row => M.operationKinds(row).migration);
     let fullMatchType = matchType;
     if (fieldChecks && thRows.length) {
       fullMatchType += " — GSM (" + fieldChecks.gsmKind + "): " + fieldChecks.gsmStatus + "; plano: " + fieldChecks.planStatus +
@@ -656,6 +670,7 @@
       protocol: displayRow.transactionId || displayRow.saleId || (other && (other.transactionId || other.saleId)) || "",
       operation: displayRow.operation || displayRow.modality || (other && other.operation) || "",
       primaryOperation,
+      contractShowsMigration: contractShowsMigration || undefined,
       eligibleKind,
       productSale: products.length > 0,
       provisional: !transactionMatched,
@@ -1209,12 +1224,15 @@
     const upgradeDatesByGsm = new Map();
     allDatasysRows.forEach(item => {
       if (!item.gsmKey || !item.saleDateISO) return;
-      if (!/upgrade|trocadeplano|trcplano/.test(normalize([item.operation, item.modality, item.orderType].join(" ")))) return;
+      if (!/upgrade|trocadeplano|trcplano/.test(normalize([item.operation, item.modality, item.orderType].join(" "))) &&
+        Match().operationByPreviousPlan(item) !== "troca") return;
       if (!upgradeDatesByGsm.has(item.gsmKey)) upgradeDatesByGsm.set(item.gsmKey, []);
       upgradeDatesByGsm.get(item.gsmKey).push(item.saleDateISO);
     });
-    const familyUpgradeOfSale = (rows, date) => Boolean(date) && rows.every(item => normalize(item.plan).includes("familia") &&
-      /migr|ativpos|ativacao|trcplano|trocadeplano/.test(normalize(item.operation))) &&
+    // Pacote de migração (qualquer plano) ou, no plano Família, de ativação/troca: a linha tem troca de plano/upgrade
+    // no Datasys (de um plano para outro), que no contrato/Thalles aparece como migração.
+    const familyUpgradeOfSale = (rows, date) => Boolean(date) && rows.every(item => /migr/.test(normalize(item.operation)) ||
+      (normalize(item.plan).includes("familia") && /ativpos|ativacao|trcplano|trocadeplano/.test(normalize(item.operation)))) &&
       rows.some(item => (upgradeDatesByGsm.get(item.gsmKey) || []).some(other => withinWindow(other, date)));
     // Pacote aprovado (green) do mesmo cliente até 15 dias, em qualquer linha lida do Thalles (inclusive fora do escopo).
     const greenByCustomer = new Map();
@@ -1365,6 +1383,36 @@
     openDatasys.filter(row => row.unmatchedConclusionCandidate).forEach(row => {
       row.unmatchedConclusion = "pacote_candidato";
       delete row.unmatchedConclusionCandidate;
+    });
+    // Fibra / TIM Live (decisão do responsável, 17/12/2026: as vendas de Fibra conferidas estavam corretas e
+    // contavam como pendentes). O Thalles não é exigido para Fibra: a venda sem pacote próprio vinculado — com
+    // pacote candidato do mesmo CPF, pacote do CPF já usado por outra venda ou mais de um candidato — é decidida
+    // pelo CBCF (consulta pelo CPF), como a Fibra sem nenhum pacote. Pacotes de Fibra sem venda do mesmo CPF,
+    // até 15 dias, viram evidência dessa venda (não são contados separadamente).
+    const fiberOpen = kept.filter(row => !folded.has(row) && row.transactionMatched !== true && row.eligibleKind === "fibra" &&
+      row.__dsRows.length && !row.__thRows.length && !(row.errors || []).length && row.saleDate && !row.thallesWaived &&
+      (!row.unmatchedConclusion || ["pacote_candidato", "pacote_vinculado_outra_venda"].includes(row.unmatchedConclusion)));
+    kept.forEach(row => {
+      if (folded.has(row) || row.transactionMatched === true || row.__dsRows.length || !row.__thRows.length ||
+        row.eligibleKind !== "fibra" || row.unmatchedConclusion || (row.errors || []).length || !row.saleDate) return;
+      const sale = fiberOpen.filter(item => withinWindow(item.saleDate, row.saleDate) && sameCustomer(item.__dsRows, row.__thRows))
+        .sort((a, b) => Math.abs(dayOf(a.saleDate) - dayOf(row.saleDate)) - Math.abs(dayOf(b.saleDate) - dayOf(row.saleDate)))[0];
+      if (!sale) return;
+      const packageInfo = row.__thRows.map(item => ({
+        packageId: clean(Thales().valueByHeader(item, "ID DO PACOTE")) || "", status: clean(item.status) || "sem status",
+        date: item.saleDateISO || item.createdDateISO || "", operation: clean(item.operation), plan: clean(item.plan), sourceRow: item.sourceRow
+      }));
+      sale.pairCandidates = (sale.pairCandidates || []).concat(packageInfo);
+      sale.sourceRows.thallesCandidates = (sale.sourceRows.thallesCandidates || []).concat(row.sourceRows.thalles);
+      sale.matchType += "; pacote de Fibra do mesmo CPF sem vínculo seguro: " +
+        packageInfo.map(info => (info.packageId || "linha " + info.sourceRow) + " (" + info.status + ")").join(", ") + " — não contado separadamente";
+      folded.add(row);
+      pairsFolded += 1;
+    });
+    fiberOpen.forEach(row => {
+      row.fiberWaivedFrom = row.unmatchedConclusion || (row.gsmMissing ? "sem_vinculo_sem_gsm" : "sem_vinculo");
+      delete row.unmatchedConclusion;
+      row.thallesWaived = "fibra_sem_pacote";
     });
     const keptFinal = kept.filter(row => !folded.has(row));
     results.forEach(row => { delete row.__dsRows; delete row.__thRows; });

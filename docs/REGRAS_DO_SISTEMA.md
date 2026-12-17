@@ -10,6 +10,8 @@
 > - venda duplicada;
 > - pacote a mais sem venda;
 > - Fibra sem pacote decidida pelo CBCF;
+> - Fibra/TIM Live vinculada ao pacote de Fibra não fica pendente pela falta do contrato no Thalles;
+> - migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade ("Plano Antigo" decide);
 > - benefício não é fidelização;
 > - linha não localizada no CBCF;
 > - pacote aprovado no lugar do pacote abandonado;
