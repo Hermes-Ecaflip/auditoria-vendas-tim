@@ -127,8 +127,14 @@ class SaleCheckTests(unittest.TestCase):
         # Regra 2.8: sem contrato só é erro depois da busca completa por CPF, com ausência explícita nas duas buscas.
         cpf_none = [{"status": "completed", "clientCount": 0, "noResultConfirmed": True}]
         self.assertEqual(self.check(_sale(), {"status": "no_contract_found", "noResultConfirmed": True}), "person_search_missing")
+        # Buscas concluídas, nada visível no GSM nem no CPF, sem a mensagem explícita no GSM: "Linha não localizada no
+        # CBCF" (erro próprio, decisão de 17/12/2026), distinto da ausência confirmada por mensagem.
         self.assertEqual(self.check(_sale(), {"status": "no_contract_found", "noResultConfirmed": False, "personSearches": cpf_none}),
-                         "search_result_unrecognized")
+                         "line_not_found")
+        # Cadastro no CPF continua pendente (pode ser número portado/provisório).
+        cpf_client = [{"status": "completed", "clientCount": 1, "noResultConfirmed": False}]
+        self.assertEqual(self.check(_sale(), {"status": "no_contract_found", "noResultConfirmed": False, "personSearches": cpf_client}),
+                         "person_records_unlinked")
         self.assertEqual(self.check(_sale(), {"status": "no_contract_found", "noResultConfirmed": True, "personSearches": cpf_none}),
                          "no_contract_found")
 

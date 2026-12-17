@@ -372,7 +372,7 @@ def has_explicit_no_result_message(text: Any) -> bool:
 FIDELITY_WINDOW_DAYS = 15
 
 # Status finais: aprovam (fidelity_in_window) ou comprovam a ausência depois de consulta completa.
-FINAL_CBCF_STATUSES = {"fidelity_in_window", "no_fidelity_in_window", "no_fidelity_rows", "no_contract_found"}
+FINAL_CBCF_STATUSES = {"fidelity_in_window", "no_fidelity_in_window", "no_fidelity_rows", "no_contract_found", "fidelity_reason_incompatible", "line_not_found"}
 # Status de versões anteriores (regra antiga: vigência na data da venda). Não aprovam nem reprovam.
 LEGACY_CBCF_STATUSES = {"fidelity_active_on_sale_date", "no_fidelity_on_sale_date"}
 
@@ -383,6 +383,9 @@ _REASON_FAMILIES = (
     ("aparelho", re.compile(r"aparelho|smartphone|celular|subsidi")),
     ("plano", re.compile(r"plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b")),
 )
+# Benefício/desconto (ex.: "Benefício Super Desc Fidel") não é a fidelização do produto vendido. Sem outra
+# família reconhecida no texto, o motivo é incompatível (decisão do responsável, 17/12/2026: relatório conferido).
+_BENEFIT_PATTERN = re.compile(r"beneficio|super\s*desc|desconto")
 # Motivos aceitos por tipo de venda. Para venda móvel, motivo de Fibra nunca é compatível.
 _COMPATIBLE_FAMILIES = {
     "plano": {"plano"},
@@ -413,7 +416,11 @@ def reason_families(text: Any) -> set[str]:
 
 def reason_compatible(sale_kind: Any, row: dict[str, Any]) -> bool | None:
     """True/False pela tabela provisória; None quando o motivo está vazio ou não é reconhecido."""
-    families = reason_families(fidelity_reason_text(row))
+    text = fidelity_reason_text(row)
+    families = reason_families(text)
+    if not families and _BENEFIT_PATTERN.search(_plain(text)):
+        # Benefício sem família reconhecida; benefício com família (ex.: "... Aparelho Pós Loja") segue a tabela.
+        return False
     if not families:
         return None
     allowed = _COMPATIBLE_FAMILIES.get(str(sale_kind or ""))
@@ -474,6 +481,18 @@ def _evaluate_fidelity_rows(
     if in_window:
         reasons = list(dict.fromkeys(fidelity_reason_text(row) or "motivo vazio" for row, _ in in_window))
         evidence.update(fidelityStart=in_window[0][1].isoformat(), fidelityReason="; ".join(reasons[:3]))
+        if all(_BENEFIT_PATTERN.search(_plain(fidelity_reason_text(row))) and reason_compatible(sale.get("saleKind"), row) is False
+               for row, _ in in_window):
+            # Só fidelizações de motivo incompatível (ex.: benefício/desconto) no prazo: a fidelização criada na venda
+            # não é a do produto vendido → erro (decisão do responsável, 17/12/2026). Com a janela ainda aberta a
+            # venda volta a ser consultada (o app reconsulta) e passa a aprovada se a fidelização correta surgir.
+            open_note = "" if window_closed else f"; janela ({window_text}) ainda aberta na consulta: será consultada de novo"
+            return (
+                "fidelity_reason_incompatible",
+                "Fidelização do produto vendido não criada: no prazo só há motivo incompatível (motivo: "
+                + "; ".join(reasons[:3]) + ")" + open_note,
+                evidence,
+            )
         return (
             "fidelity_reason_unverified",
             "Fidelização iniciada no prazo, mas o motivo não comprova a operação vendida (motivo: "
@@ -564,14 +583,14 @@ def evaluate_sale_checks(
                 if any(search.get("status") != "completed" for search in person_searches):
                     sale_checks.append(_check(sale, "person_search_incomplete", "GSM sem contrato e pesquisa por CPF/CNPJ não concluída"))
                     continue
-                if gsm_result.get("noResultConfirmed") is not True:
-                    sale_checks.append(_check(sale, "search_result_unrecognized", "Nenhum contrato visível, mas o CBCF não exibiu mensagem explícita de ausência; revisar"))
-                    continue
                 if any(int(search.get("clientCount") or 0) > 0 for search in person_searches):
                     sale_checks.append(_check(sale, "person_records_unlinked", "O CPF/CNPJ tem cadastro no CBCF, mas nenhum contrato pôde ser associado com segurança à venda; conferir manualmente"))
                     continue
-                if not all(search.get("noResultConfirmed") is True for search in person_searches):
-                    sale_checks.append(_check(sale, "search_result_unrecognized", "A busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                if gsm_result.get("noResultConfirmed") is not True or not all(search.get("noResultConfirmed") is True for search in person_searches):
+                    # Busca pelo GSM e pelo CPF/CNPJ concluídas, nenhum contrato nem cadastro visível, mas sem a mensagem
+                    # explícita de ausência em alguma delas. Decisão do responsável (17/12/2026, relatório conferido):
+                    # é "Linha não localizada no CBCF" (erro), distinto da ausência confirmada por mensagem.
+                    sale_checks.append(_check(sale, "line_not_found", "Linha não localizada no CBCF: nenhum contrato pelo GSM e nenhum cadastro pelo CPF/CNPJ (buscas concluídas, sem mensagem explícita de ausência)"))
                     continue
                 sale_checks.append(_check(sale, "no_contract_found", "Nenhum contrato no CBCF pelo GSM nem pelo CPF/CNPJ (ausência confirmada nas duas buscas)"))
                 continue
@@ -600,6 +619,13 @@ def evaluate_sale_checks(
                 "associationMethod": contract.get("associationMethod", "exact_contract"),
                 "contractType": contract.get("contractType", "unknown"),
             }
+            # Código do contrato CBCF (coluna "Contrato CBCF" do relatório): o informado, senão o do título da conta.
+            contract_code = re.sub(r"\D", "", str(contract.get("contractCode") or ""))
+            if not contract_code:
+                found = re.search(r"\d{6,}", str(contract.get("heading") or ""))
+                contract_code = found.group(0) if found else ""
+            if contract_code:
+                base_evidence["contractCode"] = contract_code[:20]
             if contract_type_mismatch(sale.get("saleKind"), contract.get("contractType")):
                 sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); contrato móvel não comprova Fibra", base_evidence))
                 continue

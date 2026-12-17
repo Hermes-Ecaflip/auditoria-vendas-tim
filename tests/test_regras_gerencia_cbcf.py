@@ -126,6 +126,33 @@ class FidelityWindowTests(unittest.TestCase):
         self.assertEqual(evaluate(sale(saleKind="acessorio_tim"), completed(contract([fidelity("12/11/2026", "Fidelização de plano")])))["status"],
                          "fidelity_reason_unverified")
 
+    def test_T21b_benefit_reason_is_not_the_sale_fidelity(self):
+        # Decisão de 17/12/2026 (relatório conferido): benefício/desconto no prazo não é a fidelização do produto
+        # vendido. Só benefício no prazo → erro; com a janela aberta continua erro, mas é consultado de novo.
+        only_benefit = completed(contract([fidelity("12/11/2026", "Benefício Super Desc Fidel")]))
+        check = evaluate(sale(saleKind="plano"), only_benefit)
+        self.assertEqual(check["status"], "fidelity_reason_incompatible")
+        self.assertIn("Benefício Super Desc Fidel", check["label"])
+        self.assertIn("fidelity_reason_incompatible", FINAL_CBCF_STATUSES)
+        open_window = evaluate(sale(saleKind="plano"), only_benefit, consulted_on=date(2026, 11, 13))
+        self.assertEqual(open_window["status"], "fidelity_reason_incompatible")
+        self.assertIn("consultada de novo", open_window["label"])
+        # Benefício de aparelho em venda de acessório: incompatível (aparelho ≠ acessório).
+        device_benefit = completed(contract([fidelity("12/11/2026", "Benefício Fidelização Aparelho Pós Loja")]))
+        self.assertEqual(evaluate(sale(saleKind="acessorio_tim"), device_benefit)["status"], "fidelity_reason_incompatible")
+        # Benefício junto da fidelização compatível: a compatível aprova.
+        both = completed(contract([fidelity("12/11/2026", "Benefício Super Desc Fidel"), fidelity("12/11/2026", "Multa TIM Controle")]))
+        self.assertEqual(evaluate(sale(saleKind="plano"), both)["status"], "fidelity_in_window")
+        # Motivo de outra família sem ser benefício continua pendente (regra anterior).
+        self.assertEqual(evaluate(sale(saleKind="acessorio_tim"), completed(contract([fidelity("12/11/2026", "Fidelização de plano")])))["status"],
+                         "fidelity_reason_unverified")
+
+    def test_contract_code_is_reported_in_evidence(self):
+        rows = [fidelity("12/11/2026", "Multa TIM Controle")]
+        check = evaluate(sale(), completed(contract(rows, heading="Contrato 70000001 - Linha móvel")))
+        self.assertEqual(check["evidence"]["contractCode"], "70000001")
+        self.assertEqual(check["evidence"]["fidelityStart"], "2026-11-12")
+
     def test_compatible_row_wins_over_older_rows(self):
         rows = [fidelity("01/03/2025"), fidelity("15/11/2026"), fidelity("12/11/2026", "Fidelização Fibra")]
         check = evaluate(sale(), completed(contract(rows)))
@@ -158,7 +185,7 @@ class ContractSearchTests(unittest.TestCase):
                                            "personSearches": self.CPF_NONE})["status"], "no_contract_found")
         unconfirmed = [{"status": "completed", "clientCount": 0, "noResultConfirmed": False}]
         self.assertEqual(evaluate(sale(), {"status": "no_contract_found", "noResultConfirmed": True,
-                                           "personSearches": unconfirmed})["status"], "search_result_unrecognized")
+                                           "personSearches": unconfirmed})["status"], "line_not_found")
 
     def test_T16_technical_failure_is_never_absence(self):
         cases = {
@@ -188,7 +215,8 @@ class ContractSearchTests(unittest.TestCase):
 
 class StatusConsistencyTests(unittest.TestCase):
     def test_final_and_legacy_statuses(self):
-        self.assertEqual(FINAL_CBCF_STATUSES, {"fidelity_in_window", "no_fidelity_in_window", "no_fidelity_rows", "no_contract_found"})
+        self.assertEqual(FINAL_CBCF_STATUSES, {"fidelity_in_window", "no_fidelity_in_window", "no_fidelity_rows", "no_contract_found",
+                                               "fidelity_reason_incompatible", "line_not_found"})
         self.assertFalse(FINAL_CBCF_STATUSES & LEGACY_CBCF_STATUSES, "resultado da regra antiga nunca é decisão final")
 
     def test_javascript_uses_the_same_final_statuses(self):

@@ -533,3 +533,5 @@ html.theme-animating body *::after{
 }
 .progress-footer p,.audit-progress .progress-footer>p{margin:9px 0 0;color:#737b88;font-size:10px;line-height:1.5}
 :root[data-theme="dark"] .progress-footer p{color:#b8bec8}
+/* Regra 4: política de comprovação da documentação (escolha do usuário, registrada na auditoria). */
+.policy-toggle{display:flex;align-items:center;gap:6px;font-size:9px;color:#59616e;cursor:pointer}.policy-toggle small{color:#9299a4;font-size:8px}.policy-toggle input{accent-color:var(--orange)}

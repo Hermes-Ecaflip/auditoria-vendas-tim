@@ -6,6 +6,17 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.2.1 (regras `2026.12.17-r13`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
+> - venda duplicada;
+> - pacote a mais sem venda;
+> - Fibra sem pacote decidida pelo CBCF;
+> - benefício não é fidelização;
+> - linha não localizada no CBCF;
+> - pacote aprovado no lugar do pacote abandonado;
+> - "Plano Operadora" como plano vendido.
+>
+> Elas prevalecem sobre o texto abaixo.
+
 > **Regras oficiais da gerência (16/12/2026):** a versão **1.2.0** (regras `2026.12.16-r12`) aplica a matriz em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`, que prevalece sobre este documento em caso de conflito. Na 1.2.0 também mudaram: a documentação do Thalles precisa estar registrada no histórico do pacote (regra 4); a Fibra é consultada no CBCF pelo CPF/CNPJ; e contrato ou fidelização cancelados ficam pendentes. As questões ainda sem regra estão em `docs/DECISOES_GERENCIA_PENDENTES.md`. Mudaram, entre outras: o CBCF exige fidelização com motivo compatível iniciada em até 15 dias, com o dia da venda como dia 1 (não mais "vigência na data da venda"); Express/Controle Fit e o aparelho pré-pago da aba Diversos contam como venda; devolução fica só na aba Ignorados; e venda para CNPJ fica pendente. Este documento ainda descreve a versão 1.1.9 e será revisado quando as mudanças forem aprovadas.
 
 > Este documento descreve o comportamento encontrado no código. Uma regra documentada como “automática” só é considerada implementada quando existe lógica correspondente no sistema. Os pontos que dependem de autenticação, dados do portal, revisão humana ou que apresentam uma limitação conhecida estão identificados como tal.
