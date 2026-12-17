@@ -4,11 +4,13 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.1.9.**
+**Versão do instalador: 1.2.0.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
 - O que ainda precisa de homologação (CBCF real, Windows, decisões da gerência): [`docs/HOMOLOGACAO.md`](docs/HOMOLOGACAO.md)
+- Decisões pendentes da gerência (alternativas, impacto e comportamento provisório): [`docs/DECISOES_GERENCIA_PENDENTES.md`](docs/DECISOES_GERENCIA_PENDENTES.md)
+- Dados pessoais e bloqueio de publicação: [`docs/SEGURANCA_DADOS_PESSOAIS.md`](docs/SEGURANCA_DADOS_PESSOAIS.md)
 - Histórico de versões: [`CHANGELOG.md`](CHANGELOG.md)
 
 > A consulta CBCF real **ainda não foi homologada** com operador e conta autorizada. Os testes automatizados usam CBCF simulado.
@@ -17,9 +19,15 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 **[⬇️ BAIXAR E INSTALAR O TELECEL BOTH — TelecelBothSetup.exe](https://github.com/Hermes-Ecaflip/auditoria-vendas-tim/releases/latest/download/TelecelBothSetup.exe)**
 
-O link aponta para a última Release publicada. Cada Release traz também `TelecelBothSetup.exe.sha256`; confira o hash antes de instalar (`Get-FileHash TelecelBothSetup.exe -Algorithm SHA256`). O repositório é privado: é preciso estar autenticado no GitHub com acesso a ele. O Windows pede confirmação para abrir o `.exe`.
+O link aponta para a última Release publicada. Cada Release traz também `TelecelBothSetup.exe.sha256`; confira o hash antes de instalar (`Get-FileHash TelecelBothSetup.exe -Algorithm SHA256`). Se o repositório estiver privado, é preciso estar autenticado no GitHub com acesso a ele. O Windows pede confirmação para abrir o `.exe`.
 
 O instalador abre a interface e inicia o agente local automaticamente. No primeiro uso, o próprio operador faz login no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil nunca é enviado à API central e não deve ser copiado entre usuários. O WebView2 Runtime é pré-requisito (o instalador inclui o bootstrapper oficial).
+
+### Instalar, atualizar e desinstalar
+
+- **Instalar:** execute `TelecelBothSetup.exe`. O assistente (em português) deixa escolher a pasta. O padrão é `%LOCALAPPDATA%\Programs\Telecel Both`, sem precisar de administrador. O componente Microsoft WebView2 é instalado se faltar. Atalhos: menu Iniciar e, opcionalmente, área de trabalho.
+- **Atualizar:** execute o instalador da versão nova. Ele fecha o aplicativo aberto e instala por cima, na mesma pasta. O histórico de auditorias e o perfil do CBCF são mantidos. Auditorias feitas com regras anteriores abrem como **histórico, somente leitura**; para aplicar as regras novas, importe os relatórios de novo (a auditoria antiga continua no histórico).
+- **Desinstalar:** Configurações do Windows → Aplicativos → **Auditoria de Vendas TIM - Telecel** → Desinstalar. No fim, o desinstalador pergunta se deve apagar também os **dados locais** em `%LOCALAPPDATA%\Telecel\Both`: o histórico de auditorias (com dados de clientes), o perfil do navegador do CBCF e o registro do aplicativo. O padrão é **manter**, útil para reinstalar. Escolha **Sim** se o computador for usado por outra pessoa.
 
 ### Compilar
 
@@ -50,9 +58,11 @@ Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.
 1. Abra **Auditoria de Vendas TIM** pelo menu Iniciar (há também o atalho **Telecel Both (Aceleração gráfica)**).
 2. (Opcional) Faça login no servidor central e escolha a loja.
 3. Em **Conferência de Vendas**, selecione os relatórios Datasys e Thalles (`.xlsx`, `.xls` ou `.csv`, até 60 MB).
-4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (troca de chip, titularidade, Express/Controle Fit, aparelho pré da aba Diversos, eSIM, pré-pago puro, acessório de terceiro, garantia/seguro, loja não identificada).
+4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (devolução, troca de chip ou de titularidade isolada, eSIM, chip pré-pago isolado, acessório de terceiro, garantia/seguro, loja não identificada).
 5. Clique em **Conectar Both ao CBCF** e faça o login no navegador que abrir. A consulta começa após a conferência (ou por **Consultar fidelizações em lote** / **Retomar consultas pendentes**) e envia ao CBCF somente as vendas que exigem fidelização. O progresso mostra separadamente a conciliação e as vendas com CBCF avaliado.
-6. Veja os detalhes de cada venda (motivo, ação recomendada, linhas de origem) e exporte o Excel.
+6. Acompanhe o **Both** (avatar laranja): aguardando, trabalhando, problema ou concluído, sempre com o texto do estado ao lado. Se a sessão do CBCF expirar no meio do lote, ele pede novo login e repete a consulta. Sem login, pausa sem perder nada; clique em **Retomar consultas pendentes** depois de entrar.
+7. Veja os detalhes de cada venda (motivo, evidências, método do vínculo, resultado CBCF), filtre por loja, vendedor, cliente, operação e situação e exporte o Excel: relatório completo, só erros, só aprovadas ou o relatório das duas fontes (com as abas Pendências, Divergências e Ignorados).
+8. O seletor **Auditoria atual / histórico** reabre auditorias anteriores. A tela mostra "Histórico: auditoria salva em …" para nunca confundir uma auditoria antiga com a atual.
 
 Cada venda termina em uma de quatro situações: **Aprovada**, **Com erro** (irregularidade comprovada), **Pendente** (falta informação — não é reprovação) ou **Ignorada** (fora do escopo, não entra nos totais).
 
@@ -60,23 +70,25 @@ Sem login central, histórico e arquivos ficam só neste computador. Com login e
 
 ## Regras de auditoria (resumo)
 
-- **Vínculo:** Siebel ↔ Protocolo. GSM sozinho nunca confirma uma venda. Na falta do protocolo, só combinações únicas: GSM + CPF/CNPJ + plano + data; CPF/CNPJ + plano + data (quando falta GSM); GSM + CPF/CNPJ sem conflito. Uma linha Thalles nunca é usada por duas vendas.
-Regras da gerência (15/12/2026):
+Regras oficiais da gerência de 16/12/2026. A matriz completa está em [`PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`](PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md); o detalhamento técnico, em [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md).
 
-| Venda | Contrato no Thalles | Fidelização CBCF |
+| Venda | Thalles | CBCF |
 |---|---|---|
-| Ativação, migração ou troca de plano (com ou sem aparelho) | Sim | Sim |
-| Dependente (ativação, migração ou troca de plano) | Sim | Não |
-| Aparelho vendido na base | Sim | Não |
-| Aparelho pré vendido na aba Diversos | Fora da auditoria | Fora da auditoria |
-| Plano Express ou Controle Fit | Fora da auditoria | Fora da auditoria |
+| Ativação, portabilidade (= ativação), migração ou troca de plano | Pacote aprovado (green) **e** documentação enviada | Fidelização com motivo compatível iniciada em até 15 dias corridos (dia da venda = dia 1) |
+| Dependente | Pacote aprovado e documentação | Não consulta |
+| Aparelho vendido na base | Contrato no Thalles | Não consulta |
+| Acessório TIM (catálogo oficial) | Pacote no Thalles | Fidelização compatível |
+| Fibra | Pacote no Thalles | Fidelização de Fibra, procurada pelo **CPF**; contrato móvel nunca comprova Fibra |
+| Plano Express ou Controle Fit | Não exige | Não exige (conta como venda) |
+| Aparelho pré-pago da aba Diversos | Não exige | Não exige (conta como venda) |
 
-- **Entram também:** portabilidade comum (tratada como ativação), acessório TIM do catálogo oficial (119 códigos, com CBCF) e Fibra (com CBCF, decisão de 14/12/2026).
-- **Ficam fora:** Express ou Controle Fit em qualquer operação, aparelho pré da aba Diversos, troca de chip, troca/transferência de titularidade, eSIM, pré-pago puro, chip pré-pago sem IMEI, acessório de terceiro, garantia/seguro (empresa parceira, não vai ao Thalles nem gera fidelidade) e loja não identificada.
-- **Produto prevalece:** com aparelho ou acessório TIM no protocolo, só o produto é contado e o plano não é comparado. O aparelho exige o CBCF quando o mesmo protocolo tem ativação, migração ou troca de plano comum.
-- **Thalles:** aprovado só com todas as linhas Green; falha comprovada é erro; outros status ficam pendentes. Duplicidade com dados diferentes (GSM, protocolo, IMEI, ICCID, serial, plano, operação, modalidade, contrato, CPF/CNPJ, data) fica pendente para revisão, sem apagar linhas.
-- **Documentação:** contrato do Datasys ausente no Thalles → erro "Documentação não enviada"; mais de um contrato → pendente.
-- **CBCF:** busca por GSM e, se preciso, por CPF/CNPJ; contrato exato ou inferência única segura; lê Fidelizações Correntes e Terminadas; vigência inclusiva na data da venda. Falha de leitura, período indeterminado ou GSM não consultado → pendente. Sem contrato/fidelização comprovados → erro de fidelidade.
+- **Fora da auditoria (aba Ignorados, fora dos totais):** devoluções, troca de chip isolada, troca de titularidade isolada, eSIM, chip pré-pago isolado, acessório de terceiros e garantia/seguro. Operação excluída nunca gera erro de documentação ou de fidelidade.
+- **Vínculo Datasys × Thalles:** Siebel ↔ Protocolo primeiro. Na falta dele, só combinações **únicas** de GSM, CPF/CNPJ, IMEI, contrato e plano; par ambíguo fica pendente. O método usado aparece no relatório.
+- **Thalles:** só o pacote aprovado (green) com registro de documentação enviada aprova. Pacote reprovado é erro. Cancelamento, falha técnica e status desconhecido ficam pendentes. Número de contrato vazio, sozinho, não prova falta de documentação.
+- **CBCF:** consulta mesmo com "Fidelização Plano = NÃO" no Datasys. Fidelização antiga, fora da janela ou com motivo incompatível não aprova. Ausência no CBCF só é erro depois da busca completa por GSM **e** CPF; falha técnica ou sessão expirada fica pendente e pode ser retomada.
+- **Repetições:** pacote reenviado no mesmo protocolo vale o mais recente. Vendas parecidas em datas próximas ficam pendentes, com a mais recente indicada; nada é eliminado.
+- **Aparelho + acessório no mesmo pedido** contam uma vez. **Venda para CNPJ** fica pendente para classificação da gerência.
+- **Decisões ainda abertas** (cancelamentos, documentação, CNPJ, repetições e outras) estão em [`docs/DECISOES_GERENCIA_PENDENTES.md`](docs/DECISOES_GERENCIA_PENDENTES.md). **G1 é crítica:** o relatório atual do Thalles quase nunca registra o envio da documentação, então, com a regra 4 estrita, a maioria das vendas com pacote fica pendente.
 
 ## Servidor central PostgreSQL
 
@@ -157,7 +169,7 @@ VERSION, CHANGELOG.md           Versão única e histórico de versões
 
 O servidor local (`desktop/static_server.py`) e o build do instalador (`desktop/build-windows.ps1`) listam os arquivos da interface pelo caminho. Ao criar um arquivo novo da interface, inclua-o nas duas listas e no HTML; `tests/test_static_server.py` falha se as listas e as páginas divergirem.
 
-Documentação em `docs/`: [`REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md), [`RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md), [`HOMOLOGACAO.md`](docs/HOMOLOGACAO.md) e, só como histórico, [`docs/historico/`](docs/historico/).
+Documentação em `docs/`: [`REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md), [`RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md), [`HOMOLOGACAO.md`](docs/HOMOLOGACAO.md), [`DECISOES_GERENCIA_PENDENTES.md`](docs/DECISOES_GERENCIA_PENDENTES.md), [`SEGURANCA_DADOS_PESSOAIS.md`](docs/SEGURANCA_DADOS_PESSOAIS.md) e, só como histórico, [`docs/historico/`](docs/historico/).
 
 ## Mapa dos códigos e manutenção manual
 

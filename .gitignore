@@ -13,8 +13,14 @@ TelecelBoth.spec
 # Nunca versionar exportações nem arquivos de origem Datasys/Thalles.
 *.xlsx
 *.xls
+*.xlsm
+*.xlsb
+*.ods
 *.csv
 !tests/fixtures/**/*.csv
+*.db
+*.sqlite
+*.sqlite3
 # Perfis de navegador e sessões CBCF.
 .both-profile/
 cbcf-profile/

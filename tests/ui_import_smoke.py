@@ -75,7 +75,7 @@ async def run() -> None:
         test_data = Path(directory)
         _write_xlsx(test_data / "datasys.xlsx", [
             ["GSM", "Nome Cliente", "Loja", "Vendedor", "Pedido", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação", "Grupo Estoque", "Serial", "Número do Contrato"],
-            ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "APARELHOS", "356938035643809", ""],
+            ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "APARELHOS", "350000035643804", ""],
             ["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "PV-9002", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", ""],
             ["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", "123456"],
         ] + [
@@ -86,12 +86,14 @@ async def run() -> None:
         ], "RelTotalAtivacoesExport")
         with (test_data / "thalles.csv").open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação", "IMEI", "Número do Contrato"])
-            writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "356938035643809", ""])
+            # Regra 4: pacote aprovado só libera com o envio da documentação registrado no histórico do Thalles.
+            released = "alterado por Analista Ficticio em 09/12/2026 10:05 Documento liberado"
+            writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação", "IMEI", "Número do Contrato", "Histórico de Alterações"])
+            writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "350000035643804", "", released])
             # Mesmo GSM da venda "Cliente Pendente", mas outro plano: há candidato sem vínculo seguro → pendente.
-            writer.writerow(["61999990002", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Controle", "Green", "Ativação", "", ""])
-            writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit", "", ""])
-            writer.writerow(["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "123456"])
+            writer.writerow(["61999990002", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Controle", "Green", "Ativação", "", "", released])
+            writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit", "", "", ""])
+            writer.writerow(["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "123456", released])
 
         # Usa o mesmo servidor restrito do aplicativo desktop (lista branca de arquivos).
         sys.path.insert(0, str(ROOT / "desktop"))
@@ -163,10 +165,37 @@ async def run() -> None:
                 # Só a venda consultável conta na barra: chega a 100% quando ela foi consultada.
                 assert progress_text.startswith("100%"), progress_text
                 assert "1 de 1 vendas consultáveis consultadas" in await page.locator("#progress-processed").inner_text()
+                # Painel: contagens, ignoradas fora dos totais e conclusão real (42 de 44 com decisão = 95%, nunca 100% com pendências).
+                metrics = {key: (await page.locator(f"#metric-{key}").inner_text()).strip()
+                           for key in ("total", "release", "errors", "pending", "ignored", "progress")}
+                assert metrics == {"total": "44", "release": "2", "errors": "40", "pending": "2", "ignored": "1", "progress": "95%"}, metrics
+                assert "2 pendente(s) impedem 100%" in await page.locator("#metric-progress-note").inner_text()
+                # Both: avatar com estado "concluído" e texto acessível; o painel não volta para "não conectado".
+                avatar = page.locator("#cbc-bot [data-both-avatar]")
+                assert await avatar.get_attribute("data-state") == "done", await avatar.get_attribute("data-state")
+                assert "concluiu" in (await avatar.get_attribute("aria-label") or ""), await avatar.get_attribute("aria-label")
+                assert await page.locator(".progress-title [data-both-avatar]").get_attribute("data-state") == "done"
+                assert "PENDÊNCIA" in await page.locator("#bot-status").inner_text()
+                context_text = await page.locator("#audit-context").inner_text()
+                assert context_text.startswith("Auditoria atual"), context_text
+                # Filtro por cliente (nome ou parte do CPF/CNPJ) e limpeza dos filtros.
+                await page.locator('button[data-view="overview"]').first.click()
+                await page.locator("#filter-customer").fill("cliente teste")
+                filtered = await page.locator("#filter-count").inner_text()
+                assert filtered.startswith("Mostrando ") and not filtered.startswith("Mostrando 44 "), filtered
+                await page.locator("#clear-filters").click()
+                assert (await page.locator("#filter-customer").input_value()) == ""
+                assert (await page.locator("#filter-count").inner_text()).startswith("Mostrando 44 de 44"), await page.locator("#filter-count").inner_text()
                 # Selecionar uma venda não recria a lista nem perde a rolagem.
                 await page.locator('button[data-view="conferencia"]').first.click()
                 await page.set_viewport_size({"width": 1280, "height": 800})
-                await page.evaluate("document.querySelector('#sales-rows').scrollIntoView({block: 'start'})")
+                # Durante uma animação (entrada da tela, scroll-behavior:smooth) o Playwright considera o item
+                # "instável" e repete o clique forçando outro alinhamento (block end/center), o que mudaria a
+                # rolagem da lista por causa do teste, não do aplicativo. Espera as animações finitas e rola sem animação.
+                await page.evaluate("""() => Promise.all(document.getAnimations()
+                  .filter(animation => animation.effect && animation.effect.getTiming().iterations !== Infinity)
+                  .map(animation => animation.finished.catch(() => null)))""")
+                await page.evaluate("document.querySelector('#sales-rows').scrollIntoView({block: 'start', behavior: 'instant'})")
                 await page.evaluate("document.querySelector('#sales-rows').scrollTop = 400")
                 before = await page.evaluate("document.querySelector('#sales-rows').scrollTop")
                 assert before > 0, "lista sem rolagem suficiente para o teste"
@@ -200,7 +229,20 @@ async def run() -> None:
                 )
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "44"
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
+                # Auditoria reaberta do histórico nunca aparece como a atual.
+                context_text = await page.locator("#audit-context").inner_text()
+                assert context_text.startswith("Histórico: auditoria salva em"), context_text
+                assert await page.locator("#audit-history option").first.inner_text() == "Auditoria aberta do histórico"
                 await page.locator('button[data-view="overview"]').first.click()
+                # Exportação só de erros: uma aba de vendas com as 40 vendas com erro (+ cabeçalho) e as instruções.
+                async with page.expect_download() as errors_info:
+                    await page.locator("#export-errors").click()
+                errors_path = test_data / "errors.xlsx"
+                await (await errors_info.value).save_as(errors_path)
+                with zipfile.ZipFile(errors_path) as errors_report:
+                    sheet_xml = errors_report.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                    assert sheet_xml.count("<row ") == 41, sheet_xml.count("<row ")
+                    assert 'name="Instruções"' in errors_report.read("xl/workbook.xml").decode("utf-8")
                 async with page.expect_download() as download_info:
                     await page.locator("#export-two-source").click()
                 download = await download_info.value

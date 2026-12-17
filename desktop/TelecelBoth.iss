@@ -1,6 +1,6 @@
-#define AppName "Auditoria de Vendas TIM - Telecel"
+﻿#define AppName "Auditoria de Vendas TIM - Telecel"
 #ifndef AppVersion
-#define AppVersion "1.1.9"
+#define AppVersion "1.2.0"
 #endif
 #define AppPublisher "Grupo Telecel"
 #define AppExeName "TelecelBoth.exe"
@@ -26,6 +26,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
 CloseApplications=force
 RestartApplications=no
+; Atualização: o mesmo AppId instala por cima da versão anterior, na mesma pasta, sem apagar o histórico local.
+UsePreviousAppDir=yes
+
+[Languages]
+Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
 Source: "..\dist\TelecelBoth\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -54,4 +59,38 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(1500);
   Result := '';
+end;
+
+// Desinstalação: encerra o app aberto antes de remover os arquivos.
+function InitializeUninstall(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1000);
+  Result := True;
+end;
+
+// Os dados locais (histórico de auditorias com dados de clientes, perfil do navegador do CBCF e log)
+// ficam em %LOCALAPPDATA%\Telecel\Both. Só são apagados se o usuário confirmar; o padrão é manter
+// (reinstalação). Na desinstalação silenciosa nada é apagado.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{localappdata}\Telecel\Both');
+    if DirExists(DataDir) and (not UninstallSilent) then
+    begin
+      if MsgBox('Apagar também os dados locais da Auditoria Telecel neste computador?' + #13#10 + #13#10 +
+        'Inclui o histórico de auditorias (com dados de clientes), o perfil do navegador do CBCF e o registro do aplicativo.' + #13#10 + #13#10 +
+        'Escolha Sim se o computador for usado por outra pessoa. Escolha Não para manter o histórico (por exemplo, ao reinstalar).',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
+        DelTree(DataDir, True, True, True);
+        RemoveDir(ExpandConstant('{localappdata}\Telecel'));
+      end;
+    end;
+  end;
 end;

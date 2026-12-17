@@ -34,8 +34,8 @@ class AuditHelpersTests(unittest.TestCase):
 
     def test_contract_match_requires_full_cell_number(self):
         self.assertTrue(contract_number_matches("0012345", ["Contrato 0012345"]))
-        self.assertTrue(contract_number_matches("44019823", ["Nº contrato: 44.019.823 / GSM: 61999990000"]))
-        self.assertTrue(contract_number_matches("81501819", ["Número do contrato 81501819 - Status ativo"]))
+        self.assertTrue(contract_number_matches("70009823", ["Nº contrato: 70.009.823 / GSM: 61999990000"]))
+        self.assertTrue(contract_number_matches("70001819", ["Número do contrato 70001819 - Status ativo"]))
         self.assertFalse(contract_number_matches("12345", ["Contrato 912345"]))
         self.assertFalse(contract_number_matches("12345", ["Protocolo 12345 e outro número 999"]))
 
@@ -190,18 +190,18 @@ class SaleCheckTests(unittest.TestCase):
     def test_phone_row_selects_the_sale_line_among_several_contracts(self):
         # Formato real da lista do CBCF: Telefone | Código do Contrato | Status (números fictícios).
         rows = [
-            ["(61) 90297-9994", "531958360", "Ativo"],
-            ["(61) 96742-6127", "537732614", "Ativo"],
+            ["(61) 90000-9994", "531958360", "Ativo"],
+            ["(61) 90000-6127", "537732614", "Ativo"],
             ["(00) 00000-0000", "Fiber", "Ativo"],
-            ["(61) 98236-1111", "538850003", "Cancelado"],
+            ["(61) 90000-1111", "538850003", "Cancelado"],
         ]
-        self.assertEqual(phone_contract_row(rows, "61967426127"), 2)
-        self.assertEqual(phone_contract_row(rows, "5561967426127"), 2, "DDI 55 é ignorado")
+        self.assertEqual(phone_contract_row(rows, "61900006127"), 2)
+        self.assertEqual(phone_contract_row(rows, "5561900006127"), 2, "DDI 55 é ignorado")
         self.assertIsNone(phone_contract_row(rows, "61999990000"), "telefone ausente: sem vínculo")
-        self.assertIsNone(phone_contract_row(rows + [["(61) 96742-6127", "534575148", "Cancelado"]], "61967426127"),
+        self.assertIsNone(phone_contract_row(rows + [["(61) 90000-6127", "534575148", "Cancelado"]], "61900006127"),
                           "dois contratos para o mesmo telefone: ambíguo")
         # O número do contrato nunca é lido como telefone, mesmo que tenha os mesmos dígitos.
-        self.assertIsNone(phone_contract_row([["(61) 98888-0000", "61967426127", "Ativo"]], "61967426127"))
+        self.assertIsNone(phone_contract_row([["(61) 98888-0000", "61900006127", "Ativo"]], "61900006127"))
         self.assertIsNone(phone_contract_row(rows, ""))
 
     def test_phone_row_association_is_accepted_without_contract_number(self):
@@ -214,19 +214,19 @@ class SaleCheckTests(unittest.TestCase):
 
     def test_fiber_row_is_the_only_fiber_line_of_the_list(self):
         rows = [
-            ["(61) 90297-9994", "531958360", "Ativo"],
+            ["(61) 90000-9994", "531958360", "Ativo"],
             ["(00) 00000-0000", "Fiber", "Ativo"],
-            ["(61) 96742-6127", "537732614", "Ativo"],
+            ["(61) 90000-6127", "537732614", "Ativo"],
         ]
         self.assertEqual(fiber_contract_row(rows), 2)
         self.assertTrue(is_fiber_contract_row(["(00) 00000-0000", "TIM Ultrafibra", "Ativo"]))
-        self.assertFalse(is_fiber_contract_row(["(61) 96742-6127", "537732614", "Ativo"]))
+        self.assertFalse(is_fiber_contract_row(["(61) 90000-6127", "537732614", "Ativo"]))
         self.assertIsNone(fiber_contract_row(rows + [["(00) 00000-0000", "Fiber", "Cancelado"]]), "duas Fibras: ambíguo")
         self.assertIsNone(fiber_contract_row(rows[:1]), "sem Fibra: sem vínculo")
 
     def test_sale_kind_never_links_fiber_and_mobile_contracts(self):
         fiber = ["(00) 00000-0000", "Fiber", "Ativo"]
-        mobile = ["(61) 96742-6127", "537732614", "Ativo"]
+        mobile = ["(61) 90000-6127", "537732614", "Ativo"]
         self.assertTrue(row_kind_compatible("fibra", fiber))
         self.assertFalse(row_kind_compatible("fibra", mobile))
         for kind in ("plano", "aparelho", "acessorio_tim"):
@@ -255,16 +255,16 @@ class SaleCheckTests(unittest.TestCase):
     def test_line_contract_links_several_mobile_sales_of_the_same_gsm(self):
         device = _sale(saleId="d1", contract="", saleKind="aparelho")
         upgrade = _sale(saleId="d2", contract="", saleKind="plano", saleDate="2026-11-12")
-        mobile = ["(61) 96742-6127", "537732614", "Ativo"]
+        mobile = ["(61) 90000-6127", "537732614", "Ativo"]
         fiber = ["(00) 00000-0000", "Fiber", "Ativo"]
-        self.assertEqual(line_contract_row([mobile], [device, upgrade], "61967426127"), 1)
-        self.assertEqual(line_contract_row([fiber, mobile], [device, upgrade], "61967426127"), 2, "pelo telefone")
-        self.assertIsNone(line_contract_row([fiber], [device, upgrade], "61967426127"), "contrato único de Fibra não serve")
-        self.assertIsNone(line_contract_row([mobile, ["(61) 96742-6127", "534575148", "Cancelado"]], [device, upgrade], "61967426127"),
+        self.assertEqual(line_contract_row([mobile], [device, upgrade], "61900006127"), 1)
+        self.assertEqual(line_contract_row([fiber, mobile], [device, upgrade], "61900006127"), 2, "pelo telefone")
+        self.assertIsNone(line_contract_row([fiber], [device, upgrade], "61900006127"), "contrato único de Fibra não serve")
+        self.assertIsNone(line_contract_row([mobile, ["(61) 90000-6127", "534575148", "Cancelado"]], [device, upgrade], "61900006127"),
                           "dois contratos do mesmo telefone: ambíguo")
-        self.assertIsNone(line_contract_row([mobile], [device], "61967426127"), "uma venda só usa as regras anteriores")
-        self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="fibra")], "61967426127"))
-        self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="plano", transactionMatched=False)], "61967426127"))
+        self.assertIsNone(line_contract_row([mobile], [device], "61900006127"), "uma venda só usa as regras anteriores")
+        self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="fibra")], "61900006127"))
+        self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="plano", transactionMatched=False)], "61900006127"))
         rows = [{"Criação": "11/11/2026", "Expiração": "11/11/2027", "Motivo": "Desconto Aparelho"}]
         contract = _contract(rows)
         contract.update(associationMethod="unique_line_contract", matchedSaleIds=["d1", "d2"], contractType="mobile")
@@ -278,27 +278,27 @@ class SaleCheckTests(unittest.TestCase):
     def test_client_list_pages_link_the_fiber_account(self):
         # Cliente com 4 códigos na tela "Buscar Clientes" (dados fictícios): móvel x2, Fibra e outra.
         pages = [
-            {"rowIndex": 1, "contractType": "mobile", "text": "Dados do Cliente Pós-Pago\nTelefone (61) 96742-6127\nContrato 537732614"},
-            {"rowIndex": 2, "contractType": "mobile", "text": "Dados do Cliente Controle\nTelefone (61) 90297-9994"},
+            {"rowIndex": 1, "contractType": "mobile", "text": "Dados do Cliente Pós-Pago\nTelefone (61) 90000-6127\nContrato 537732614"},
+            {"rowIndex": 2, "contractType": "mobile", "text": "Dados do Cliente Controle\nTelefone (61) 90000-9994"},
             {"rowIndex": 3, "contractType": "fiber", "text": "Dados do Cliente Fiber\nInstalação 70000-000"},
             {"rowIndex": 4, "contractType": "unknown", "text": "Conta encerrada"},
         ]
         fibra = _sale(saleId="f1", contract="12345102", saleKind="fibra")
         port = _sale(saleId="p1", contract="", saleKind="plano")
-        links = associate_client_pages(pages, [fibra, port], "61967426127")
+        links = associate_client_pages(pages, [fibra, port], "61900006127")
         self.assertIn((3, ["f1"], "unique_fiber_row"), links, "a Fibra vai para a única conta de Fibra")
         self.assertIn((1, ["p1"], "unique_phone_row"), links, "a linha móvel vai para a conta que mostra o GSM")
         # Número do contrato visível numa conta: vale o número.
-        self.assertEqual(associate_client_pages(pages, [_sale(saleId="x", contract="537732614", saleKind="plano")], "61967426127"),
+        self.assertEqual(associate_client_pages(pages, [_sale(saleId="x", contract="537732614", saleKind="plano")], "61900006127"),
                          [(1, ["x"], "exact_contract_in_page")])
         # Uma conta não lida: nada por tipo (só o número exato).
         broken = pages[:3] + [{"rowIndex": 4, "error": True}]
-        self.assertEqual(associate_client_pages(broken, [fibra], "61967426127"), [])
+        self.assertEqual(associate_client_pages(broken, [fibra], "61900006127"), [])
         # Duas contas de Fibra: ambíguo.
         two = pages + [{"rowIndex": 5, "contractType": "fiber", "text": ""}]
-        self.assertEqual(associate_client_pages(two, [fibra], "61967426127"), [])
+        self.assertEqual(associate_client_pages(two, [fibra], "61900006127"), [])
         # Venda sem vínculo com o Thalles nunca é associada por tipo.
-        self.assertEqual(associate_client_pages(pages, [_sale(saleId="f2", contract="", saleKind="fibra", transactionMatched=False)], "61967426127"), [])
+        self.assertEqual(associate_client_pages(pages, [_sale(saleId="f2", contract="", saleKind="fibra", transactionMatched=False)], "61900006127"), [])
 
     def test_client_list_without_link_is_pending_not_fidelity_error(self):
         result = {"status": "completed", "clientList": True, "contracts": []}
@@ -309,14 +309,14 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(classify_contract_headings(["", "Dados do Cliente Fiber"]), "fiber")
         self.assertEqual(classify_contract_headings(["Dados do Cliente Pós-Pago"]), "mobile")
         self.assertEqual(classify_contract_headings(["Contrato"]), "unknown")
-        self.assertTrue(page_shows_gsm("Telefone: (61) 96742-6127", "5561967426127"))
-        self.assertFalse(page_shows_gsm("Contrato 61967426127999", "61967426127"))
+        self.assertTrue(page_shows_gsm("Telefone: (61) 90000-6127", "5561900006127"))
+        self.assertFalse(page_shows_gsm("Contrato 61967426127999", "61900006127"))
 
     def test_contract_number_not_in_cbcf_falls_back_to_line_or_type(self):
         rows = [{"Criação": "10/11/2026", "Expiração": "10/11/2028", **PLAN_ROW}]
         contract = _contract(rows)
         contract["associationMethod"] = "unique_phone_row"
-        check = evaluate_sale_checks({"61999990001": [_sale(contract="44019823", saleKind="plano")]},
+        check = evaluate_sale_checks({"61999990001": [_sale(contract="00009823", saleKind="plano")]},
                                      {"61999990001": {"status": "completed", "contracts": [contract]}}, consulted_on=CONSULTED_ON)[0]
         self.assertEqual(check["status"], "fidelity_in_window")
         self.assertIn("não aparece no CBCF", check["label"])
@@ -324,9 +324,9 @@ class SaleCheckTests(unittest.TestCase):
         check = evaluate_sale_checks({"61999990001": [_sale(saleKind="plano")]}, {"61999990001": {"status": "completed", "contracts": [exact]}},
                                      consulted_on=CONSULTED_ON)[0]
         self.assertNotIn("não aparece no CBCF", check["label"])
-        mobile = ["(61) 96742-6127", "537732614", "Ativo"]
-        sales = [_sale(saleId="a", contract="44019823", saleKind="aparelho"), _sale(saleId="b", contract="", saleKind="plano")]
-        self.assertEqual(line_contract_row([mobile], sales, "61967426127"), 1)
+        mobile = ["(61) 90000-6127", "537732614", "Ativo"]
+        sales = [_sale(saleId="a", contract="00009823", saleKind="aparelho"), _sale(saleId="b", contract="", saleKind="plano")]
+        self.assertEqual(line_contract_row([mobile], sales, "61900006127"), 1)
 
 
 if __name__ == "__main__":

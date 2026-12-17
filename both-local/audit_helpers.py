@@ -143,7 +143,7 @@ def can_infer_unique_gsm_contract(sales_count: int, contracts_count: int, sale: 
 
 
 # A lista de contratos do CBCF traz uma linha por contrato: Telefone | Código do Contrato | Status
-# (ex.: "(61) 91023-3954 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
+# (ex.: "(61) 90000-3954 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
 # Quando o relatório não traz o número do contrato e o cadastro tem vários contratos, o contrato da
 # venda é a ÚNICA linha cujo telefone é exatamente o GSM da venda. Nenhuma ou mais de uma: sem vínculo.
 # Só aceita a célula formatada como telefone, com DDD entre parênteses; um número de contrato
@@ -195,6 +195,30 @@ def row_kind_compatible(sale_kind: Any, cells: list[Any]) -> bool:
     if sale_kind in MOBILE_SALE_KINDS:
         return not is_fiber_contract_row(cells)
     return True
+
+
+# Status "Cancelado" na lista de contratos do CBCF (Telefone | Código do Contrato | Status).
+# Regra 18: cancelamento ainda não tem regra da gerência — nunca vira erro nem aprovação.
+_CANCELLED_STATUS = re.compile(r"^cancelad[oa]s?\b")
+
+
+def contract_row_cancelled(cells: list[Any]) -> bool:
+    """True quando alguma célula da linha do contrato é um status de cancelamento ("Cancelado")."""
+    return any(_CANCELLED_STATUS.match(_plain(cell)) for cell in (cells or []))
+
+
+_FIDELITY_STATUS_HEADERS = {
+    "status", "situacao", "estado", "statusdafidelizacao", "situacaodafidelizacao",
+    "motivodoencerramento", "motivoencerramento", "motivodecancelamento", "motivocancelamento",
+}
+
+
+def fidelity_row_cancelled(row: dict[str, Any]) -> bool:
+    """Linha de fidelização com status ou motivo de cancelamento (não comprova a venda sem regra da gerência)."""
+    for key, value in (row or {}).items():
+        if normalized_header(key) in _FIDELITY_STATUS_HEADERS and "cancel" in _plain(value):
+            return True
+    return "cancel" in _plain(fidelity_reason_text(row or {}))
 
 
 def contract_type_mismatch(sale_kind: Any, contract_type: Any) -> bool:
@@ -428,10 +452,20 @@ def _evaluate_fidelity_rows(
     in_window = [(row, start) for row, start in zip(rows, starts) if start and window_start <= start <= window_end]
     compatible = [(row, start) for row, start in in_window if reason_compatible(sale.get("saleKind"), row) is True]
     if compatible:
-        row, start = min(compatible, key=lambda item: item[1])
+        active = [(row, start) for row, start in compatible if not fidelity_row_cancelled(row)]
+        row, start = min(active or compatible, key=lambda item: item[1])
         day = (start - window_start).days + 1
         reason = fidelity_reason(row) or fidelity_reason_text(row)
         evidence.update(fidelityStart=start.isoformat(), fidelityReason=reason, fidelityDay=day)
+        if not active:
+            # Regra 18: cancelamento sem regra definida — não aprova nem reprova (conservador).
+            evidence.update(fidelityCancelled=True)
+            return (
+                "fidelity_cancelled",
+                f"Fidelização compatível iniciada em {_format_date(start)} (dia {day} de {FIDELITY_WINDOW_DAYS}; motivo: {reason}), "
+                "mas registrada como cancelada no CBCF — regra de cancelamento aguardando a gerência",
+                evidence,
+            )
         return (
             "fidelity_in_window",
             f"Fidelização compatível iniciada em {_format_date(start)} (dia {day} de {FIDELITY_WINDOW_DAYS}; motivo: {reason})",
@@ -509,6 +543,19 @@ def evaluate_sale_checks(
                 sale_checks.append(_check(sale, "cbcf_lookup_error", "Falha técnica na consulta CBCF; requer nova tentativa"))
                 continue
             sale_matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
+            if gsm_result.get("lookup") == "document" and not sale_matches:
+                # Venda de Fibra sem GSM, consultada só pelo CPF/CNPJ (regra 15). A regra 8 exige GSM + CPF para
+                # concluir ausência, e a instalação da Fibra pode demorar a aparecer no CBCF: nunca vira erro aqui.
+                person_searches = gsm_result.get("personSearches") or []
+                if not person_searches or any(search.get("status") != "completed" for search in person_searches):
+                    sale_checks.append(_check(sale, "person_search_incomplete", "Fibra sem GSM: a pesquisa pelo CPF/CNPJ não foi concluída"))
+                elif any(int(search.get("clientCount") or 0) > 0 for search in person_searches):
+                    sale_checks.append(_check(sale, "person_records_unlinked", "Fibra sem GSM: o CPF/CNPJ tem cadastro no CBCF, mas nenhuma conta de Fibra pôde ser associada com segurança à venda; conferir manualmente"))
+                elif all(search.get("noResultConfirmed") is True for search in person_searches):
+                    sale_checks.append(_check(sale, "fiber_document_not_found", "Nenhum contrato de Fibra pelo CPF/CNPJ; a venda não tem GSM para a busca complementar — consultar de novo ou conferir"))
+                else:
+                    sale_checks.append(_check(sale, "search_result_unrecognized", "Fibra sem GSM: a busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                continue
             if gsm_result.get("status") == "no_contract_found" and not sale_matches:
                 person_searches = gsm_result.get("personSearches") or []
                 if not person_searches:
@@ -555,6 +602,9 @@ def evaluate_sale_checks(
             }
             if contract_type_mismatch(sale.get("saleKind"), contract.get("contractType")):
                 sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); contrato móvel não comprova Fibra", base_evidence))
+                continue
+            if contract.get("contractCancelled") is True:
+                sale_checks.append(_check(sale, "contract_cancelled", "Contrato associado à venda consta como cancelado no CBCF — regra de cancelamento aguardando a gerência", {**base_evidence, "contractCancelled": True}))
                 continue
             if contract.get("status") != "completed":
                 sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta", base_evidence))

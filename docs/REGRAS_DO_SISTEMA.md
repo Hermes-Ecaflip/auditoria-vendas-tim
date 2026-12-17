@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Regras oficiais da gerência (16/12/2026):** a matriz em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md` prevalece sobre este documento em caso de conflito. Mudaram, entre outras: o CBCF exige fidelização com motivo compatível iniciada em até 15 dias, com o dia da venda como dia 1 (não mais "vigência na data da venda"); Express/Controle Fit e o aparelho pré-pago da aba Diversos contam como venda; devolução fica só na aba Ignorados; e venda para CNPJ fica pendente. Este documento ainda descreve a versão 1.1.9 e será revisado quando as mudanças forem aprovadas.
+> **Regras oficiais da gerência (16/12/2026):** a versão **1.2.0** (regras `2026.12.16-r12`) aplica a matriz em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`, que prevalece sobre este documento em caso de conflito. Na 1.2.0 também mudaram: a documentação do Thalles precisa estar registrada no histórico do pacote (regra 4); a Fibra é consultada no CBCF pelo CPF/CNPJ; e contrato ou fidelização cancelados ficam pendentes. As questões ainda sem regra estão em `docs/DECISOES_GERENCIA_PENDENTES.md`. Mudaram, entre outras: o CBCF exige fidelização com motivo compatível iniciada em até 15 dias, com o dia da venda como dia 1 (não mais "vigência na data da venda"); Express/Controle Fit e o aparelho pré-pago da aba Diversos contam como venda; devolução fica só na aba Ignorados; e venda para CNPJ fica pendente. Este documento ainda descreve a versão 1.1.9 e será revisado quando as mudanças forem aprovadas.
 
 > Este documento descreve o comportamento encontrado no código. Uma regra documentada como “automática” só é considerada implementada quando existe lógica correspondente no sistema. Os pontos que dependem de autenticação, dados do portal, revisão humana ou que apresentam uma limitação conhecida estão identificados como tal.
 
@@ -257,7 +257,7 @@ O Thalles não tem nome do cliente: registros só do Thalles usam o nome do Data
 
 ### 6.2.2 Coluna "Contrato" do Datasys com número da linha ou protocolo (desde 1.1.2)
 
-No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da linha sem DDD (GSM 61944019823 → 44019823), o GSM completo ou o protocolo. Esse valor não é contrato CBCF: é desconsiderado como contrato (fica registrado no Cruzamento). Assim, a documentação de plano faturado não é reprovada por um "contrato" ausente no Thalles, e o CBCF pode usar o contrato único do GSM. Contratos que não coincidem com a linha nem com o protocolo continuam sendo exigidos e comparados pelo número completo.
+No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da linha sem DDD (GSM 61900009823 → 00009823), o GSM completo ou o protocolo. Esse valor não é contrato CBCF: é desconsiderado como contrato (fica registrado no Cruzamento). Assim, a documentação de plano faturado não é reprovada por um "contrato" ausente no Thalles, e o CBCF pode usar o contrato único do GSM. Contratos que não coincidem com a linha nem com o protocolo continuam sendo exigidos e comparados pelo número completo.
 
 Desde 1.1.8 a verificação também usa as duas fontes já lidas: o "Contrato" igual a **um telefone do mesmo cliente** (GSM no Datasys ou no Thalles, ou "Fone Cliente"), inteiro ou sem DDD, é o telefone — comum na venda de **Fibra**, cujo pacote no Thalles traz esse telefone no MSISDN e o "Número do Contrato" vazio. Exceção: número que também aparece como "Número do Contrato" no Thalles continua sendo contrato. O "Contrato" igual ao **protocolo de um pacote do Thalles** é usado como chave de vínculo (seção 6.2.3).
 

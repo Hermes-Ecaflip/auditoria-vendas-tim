@@ -1,4 +1,4 @@
-# Matriz de homologação — Telecel Both 1.1.0
+# Matriz de homologação — Telecel Both 1.2.0
 
 Este documento separa o que foi **validado automaticamente**, o que **precisa de teste manual** num ambiente real e o que **depende de decisão da TIM ou da gerência**. Nenhum item abaixo deve ser dado como homologado sem a evidência indicada.
 
@@ -21,6 +21,10 @@ Legenda de situação: **Automatizado OK** (coberto por teste na CI e passando) 
 | T09 | Servidor local da interface: só loopback, lista branca, sem listagem | `tests/test_static_server.py` | Automatizado OK |
 | T10 | Interface no Chromium: importação, CBCF simulado, rolagem preservada, celular, restauração após recarregar, Excel (8 abas, cores, filtros) | `tests/ui_import_smoke.py` | Automatizado OK |
 | T11 | Versão única em README, instalador, cache da interface, APIs e tag | `tests/test_version.py`, `scripts/check_version.py` | Automatizado OK |
+| T12 | Regras oficiais da gerência (16/12/2026) e itens A–G da missão: documentação do Thalles (regra 4), cancelados, Diversos, repetições, aparelho + acessório, vínculo, Fibra pelo CPF | `tests/test_regras_gerencia.js` (46 cenários) | Automatizado OK |
+| T13 | Fluxo do agente com CBCF **simulado**: Fibra sem GSM pelo CPF, plano e Fibra no mesmo GSM, contrato e fidelização cancelados, sessão expirada no meio do lote (nova tentativa única), login não confirmado (pausa sem perder consultas), resposta sem CPF/GSM completos | `tests/test_cbcf_agent_flow.py` (12 casos) | Automatizado OK |
+| T14 | Interface 1.2.0: avatar do Both (aguardando, trabalhando, problema, concluído), painel com ignoradas e conclusão real (nunca 100% com pendências), auditoria do histórico identificada, filtro por cliente, exportação só de erros, telas de 360 a 1920 px sem rolagem horizontal | `tests/ui_import_smoke.py` e verificação visual com Playwright | Automatizado OK |
+| T15 | Prevenção de dados pessoais: nenhum CPF/CNPJ válido, telefone, IMEI, ICCID ou planilha real nos arquivos versionados | `tests/test_sensitive_data.py`, `scripts/check_sensitive_data.py` | Automatizado OK |
 
 ## 2. Testes manuais em ambiente real
 
@@ -41,11 +45,19 @@ Legenda de situação: **Automatizado OK** (coberto por teste na CI e passando) 
 | H13 | Backup e restauração | `python server/backup_postgres.py`, restaurar em banco isolado e conferir auditorias e arquivos (volume `both-files` tem backup próprio) | TI | Pendente — manual |
 | H14 | Uso sem servidor central | Auditoria completa sem login; fechar e reabrir; restaurar do histórico local | Auditoria Telecel | Pendente — manual (coberto em parte por T10) |
 | H15 | Interface servida de outra origem (ex.: GitHub Pages) | Só se for usado: definir `BOTH_EXTRA_ORIGINS` no agente e `BOTH_CORS_ORIGINS` na API; por padrão essas origens são recusadas | TI | Pendente — manual |
-| H17 | Fidelização de aparelho e de Fibra (desde 1.1.3) | Consultar no CBCF uma venda de aparelho e uma de Fibra reais: conferir que a Fibra é associada à linha "Fiber" da lista ("Associação pelo tipo"), que o aparelho não é associado à Fibra e qual "Motivo" a fidelização do aparelho e da Fibra mostra. Hoje basta uma fidelização vigente no contrato na data da venda; se a gerência quiser exigir o motivo do produto (ex.: "Desc Aparelho"), a regra precisa dos motivos reais | Pendente |
-| H18 | Cliente com vários códigos na tela "Buscar Clientes" (desde 1.1.6) | Consultar o GSM de um cliente com Fibra e linha móvel em contas diferentes: conferir que a Fibra é associada à conta de Fibra e a linha à conta móvel, e que o título da conta de Fibra é reconhecido como Fibra. Caso real de 15/12/2026: Fibra fidelizada acusada como "Fidelidade não criada" na 1.1.5 | Pendente |
-| H16 | Cadastro com vários contratos e venda sem número de contrato | Pesquisar no CBCF um GSM cujo cadastro tenha mais de um contrato (ex.: móvel + Fibra + outra linha); conferir que o Both escolhe o contrato da linha cujo telefone é o GSM da venda e que a tela mostra "Associação pelo telefone". A estrutura da lista (Telefone · Código do Contrato · Status) foi vista nos logs de 9/12, ainda sem teste ponta a ponta | Pendente |
+| H16 | Cadastro com vários contratos e venda sem número de contrato | Pesquisar no CBCF um GSM cujo cadastro tenha mais de um contrato (ex.: móvel + Fibra + outra linha); conferir que o Both escolhe o contrato da linha cujo telefone é o GSM da venda e que a tela mostra "Associação pelo telefone". A estrutura da lista (Telefone · Código do Contrato · Status) foi vista nos logs de 9/12, ainda sem teste ponta a ponta | Operador | Pendente — manual |
+| H17 | Fidelização de aparelho e de Fibra (desde 1.1.3; regra atual desde 1.2.0) | Consultar no CBCF uma venda de aparelho e uma de Fibra reais: conferir que a Fibra é associada à linha "Fiber" da lista ("Associação pelo tipo"), que o aparelho não é associado à Fibra e qual "Motivo" a fidelização do aparelho e da Fibra mostra. Pela regra 6/7, a fidelização precisa ter motivo compatível com a operação e ter começado em até 15 dias (o dia da venda é o dia 1). Os motivos reais encontrados validam ou corrigem a tabela provisória de motivos (decisão G10) | Operador + gerência | Pendente — manual |
+| H18 | Cliente com vários códigos na tela "Buscar Clientes" (desde 1.1.6) | Consultar o GSM de um cliente com Fibra e linha móvel em contas diferentes: conferir que a Fibra é associada à conta de Fibra e a linha à conta móvel, e que o título da conta de Fibra é reconhecido como Fibra. Caso real de 15/12/2026: Fibra fidelizada acusada como "Fidelidade não criada" na 1.1.5 | Operador | Pendente — manual |
+| H19 | Fibra sem GSM consultada pelo CPF (desde 1.2.0) | Escolher uma venda de Fibra real sem GSM no Datasys: conferir que o Both acha a conta "Fiber" pelo CPF ("Associação pelo CPF/CNPJ") e que um CPF só com contas móveis fica pendente ("cadastro sem conta de Fibra"), nunca aprovado por contrato móvel | Operador | Pendente — manual |
+| H20 | Contrato e fidelização cancelados (desde 1.2.0) | Consultar um contrato com status "Cancelado" e uma fidelização cancelada: conferir que o texto real do CBCF é reconhecido e que a venda fica pendente (decisão G2), sem erro | Operador | Pendente — manual |
+| H21 | Sessão do CBCF expirada no meio do lote (desde 1.2.0) | Iniciar um lote grande e deixar a sessão expirar (cerca de 15 min sem interação): o Both pede novo login e repete a consulta uma vez; sem login, pausa com "AGUARDANDO LOGIN NO CBCF" e o botão Retomar continua de onde parou | Operador | Pendente — manual |
+| H22 | Instalador 1.2.0 | Instalar escolhendo outra pasta; atualizar por cima da 1.1.9 e conferir que o histórico continua; desinstalar respondendo "Não" (histórico mantido) e depois "Sim" (apaga `%LOCALAPPDATA%\Telecel\Both`) | TI | Pendente — manual |
+| H23 | Evidência de documentação no Thalles (decisão G1) | Para 20 pacotes green reais, comparar o portal do Thalles (documentos anexados) com o "Histórico de Alterações" exportado; levar o resultado à gerência para decidir G1 | Auditoria + gerência | Pendente — manual |
+| H24 | Painel e avatar no aplicativo instalado | Rodar uma auditoria real no app (WebView2): avatar muda de estado, a conclusão nunca mostra 100% com pendências, auditoria reaberta aparece como "Histórico" | Auditoria Telecel | Pendente — manual |
 
 ## 3. Regras que dependem da gerência ou da TIM
+
+> **1.2.0:** as decisões ainda abertas estão detalhadas, com alternativas, impacto, código dependente e comportamento provisório, em `docs/DECISOES_GERENCIA_PENDENTES.md` (G1 a G11). **G1 (evidência de envio da documentação no Thalles) é crítica:** com a regra 4 estrita e o relatório atual do Thalles, quase nenhuma venda com pacote pode ser aprovada. A tabela abaixo é o histórico das decisões anteriores.
 
 Todas estão implementadas do jeito mais conservador (na dúvida, pendência em vez de aprovação). Cada uma tem teste que fixa o comportamento atual; se a decisão for outra, mudar a regra e o teste juntos.
 
@@ -81,11 +93,13 @@ Todas estão implementadas do jeito mais conservador (na dúvida, pendência em 
 | S02 | **Limpeza do histórico do Git** desse arquivo (`git filter-repo --path auditoria-vendas-telecel-released.xlsx --invert-paths` + push forçado coordenado) e avaliação de comunicação conforme a LGPD | Pendente — decisão do responsável pelo repositório |
 | S03 | Segredos (`server/.env`), perfis de navegador e planilhas bloqueados no `.gitignore` | Feito |
 | S04 | Sessão CBCF, cookies e perfil nunca enviados à API central | Feito (por construção; conferir em H12) |
+| S05 | Verificador automático de dados pessoais na CI (`tests/test_sensitive_data.py`) e valores de teste fictícios | Feito (1.2.0) |
+| S06 | Histórico público, tags e instaladores antigos ainda contêm dados reais: **publicação bloqueada** até o saneamento autorizado (plano em `docs/SEGURANCA_DADOS_PESSOAIS.md`) | Pendente — autorização do responsável |
 
 ## 5. Critério para liberar em produção
 
 1. CI verde no commit da versão (validate + build Windows).
 2. H01–H08 e H10 concluídos com evidência (prints ou planilha de conferência) arquivada fora do repositório.
-3. D01–D10 respondidos pela gerência; regras e testes ajustados se a resposta for diferente do comportamento atual.
-4. S02 decidido.
-5. Release publicada só pela tag `v1.1.0` (ou superior) gerada pela CI, com SHA-256 conferido.
+3. G1 decidido pela gerência (sem isso, quase todas as vendas com pacote ficam pendentes); G2–G11 respondidos ou aceitos como provisórios; regras e testes ajustados se a resposta for diferente do comportamento atual.
+4. S02/S06 resolvidos: histórico, tags e instaladores antigos saneados com autorização específica (`docs/SEGURANCA_DADOS_PESSOAIS.md`).
+5. Release publicada só pela tag `v1.2.0` (ou superior) gerada pela CI, com SHA-256 conferido.

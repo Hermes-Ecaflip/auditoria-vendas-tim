@@ -17,7 +17,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, linkable_sale, associate_client_pages, classify_contract_headings, contract_number_matches, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_client_pages, classify_contract_headings, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -28,7 +28,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.1.9")
+app = FastAPI(title="Both Local Agent", version="1.2.0")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -184,6 +184,14 @@ async def _ensure_user_login() -> bool:
             _state.update(browser="running", cbcfsession="authenticated", message="CBCF autenticado. Consultas continuarão com a janela do navegador aberta.")
             return True
     return False
+
+
+async def _session_lost() -> bool:
+    """Depois de uma falha: a sessão CBCF expirou (sem o botão LOGOUT)? Falha na verificação conta como perdida."""
+    try:
+        return not await _has_authenticated_session()
+    except Exception:
+        return True
 
 
 @app.get("/health")
@@ -953,6 +961,11 @@ async def _link_fiber_sales_by_document(
             )
             rows = _page.locator(CONTRACT_ROW_SELECTOR) if _page and not _page.is_closed() else None
             count = await rows.count() if rows is not None else 0
+            row_cells: list[list[str]] = []
+            if rows is not None and count:
+                row_cells = await rows.evaluate_all("""rows => rows.map(row =>
+                  [...row.querySelectorAll(':scope > th, :scope > td')].map(cell => (cell.innerText || '').trim())
+                )""")
             pages: list[dict[str, Any]] = []
             for row_number in range(1, min(count, MAX_CLIENT_PAGES_PER_GSM) + 1):
                 try:
@@ -990,6 +1003,7 @@ async def _link_fiber_sales_by_document(
                     "matchesSaleContract": True,
                     "matchedSaleIds": [sale["saleId"]],
                     "associationMethod": "unique_fiber_row_by_document" if method == "unique_fiber_row" else method,
+                    "contractCancelled": contract_row_cancelled(row_cells[row_index - 1]) if 0 < row_index <= len(row_cells) else False,
                     "status": "partial" if fidelity_read_errors else "completed",
                     "fidelityReadErrors": fidelity_read_errors,
                     "fidelityTabsEmptyConfirmed": fidelity_empty_confirmed,
@@ -1012,7 +1026,9 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
     # Aceita string ou lista para manter compatibilidade com ambos os formatos.
     if isinstance(raw_gsms, str):
         raw_gsms = [raw_gsms]
-    if not isinstance(raw_gsms, list) or not raw_gsms:
+    if raw_gsms is None:
+        raw_gsms = []
+    if not isinstance(raw_gsms, list):
         raise HTTPException(status_code=422, detail="Envie um GSM ou uma lista não vazia em gsms.")
     if len(raw_gsms) > 200:
         raise HTTPException(status_code=422, detail="O limite por lote é de 200 GSMs.")
@@ -1032,6 +1048,8 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_sales, list) or len(raw_sales) > 5000:
         raise HTTPException(status_code=422, detail="sales deve ser uma lista com no máximo 5.000 registros.")
     expected_sales_by_gsm: dict[str, list[dict[str, str]]] = {}
+    # Regra 15: venda de Fibra é identificada pelo CPF/CNPJ. Sem GSM válido, é consultada só pelo documento.
+    document_sales: list[dict[str, Any]] = []
     for item in raw_sales:
         if not isinstance(item, dict):
             continue
@@ -1039,11 +1057,9 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
         if not sale_id or len(sale_id) > 80 or not re.fullmatch(r"[A-Za-z0-9_-]+", sale_id):
             continue
         sale_gsm = "".join(ch for ch in str(item.get("gsm", "")) if ch.isdigit())
-        if len(sale_gsm) < 10 or len(sale_gsm) > 13:
-            continue
         sale_contract = "".join(ch for ch in str(item.get("contract", "")) if ch.isdigit())
         sale_date = str(item.get("saleDate", "")).strip()[:20]
-        expected_sales_by_gsm.setdefault(sale_gsm, []).append({
+        sale_record = {
             "saleId": sale_id,
             "contract": sale_contract,
             "portability": item.get("portability") is True,
@@ -1057,7 +1073,14 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             "saleDate": sale_date,
             # Tipo da venda (plano, aparelho, acessorio_tim, fibra) para não associar Fibra a contrato móvel.
             "saleKind": str(item.get("saleKind", "")) if str(item.get("saleKind", "")) in {"plano", "aparelho", "acessorio_tim", "fibra"} else "",
-        })
+        }
+        if 10 <= len(sale_gsm) <= 13:
+            expected_sales_by_gsm.setdefault(sale_gsm, []).append(sale_record)
+        elif (sale_record["saleKind"] == "fibra" and len(sale_record["cpfCnpj"]) in (11, 14)
+              and not sale_record["cpfCnpjAmbiguous"] and len(document_sales) < 200):
+            document_sales.append(sale_record)
+    if not normalized and not document_sales:
+        raise HTTPException(status_code=422, detail="Envie um GSM ou uma lista não vazia em gsms (ou venda de Fibra com CPF/CNPJ).")
 
     # Remove duplicidades preservando a ordem, sem registrar os números em logs.
     source_indexes: dict[str, list[int]] = {}
@@ -1083,8 +1106,17 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
         processed_offset = 0
     _state["progress"] = {"running": True, "total": total_sales, "uniqueGsms": len(unique_gsms), "requested": len(normalized), "processed": processed_offset, "queriesProcessed": 0, "errors": 0, "pending": total_sales - processed_offset, "stage": "Preparando consultas no CBCF."}
     processed_sale_count = 0
+    totals["documents"] = len(document_sales)
 
-    for gsm_index, gsm in enumerate(unique_gsms, start=1):
+    # Sessão do CBCF dura ~15 min. Se ela expira no meio de um GSM, o login é pedido de novo
+    # (_ensure_user_login) e o mesmo GSM é repetido uma única vez; nada da tentativa interrompida é usado.
+    retried_gsms: set[str] = set()
+    queue_position = 0
+    while queue_position < len(unique_gsms):
+        gsm = unique_gsms[queue_position]
+        queue_position += 1
+        gsm_index = queue_position
+        totals_before_attempt = dict(totals)
         sales_for_gsm = expected_sales_by_gsm.get(gsm, [])
         expected_for_gsm = sales_for_gsm
         _state["progress"].update(queriesProcessed=gsm_index, stage=f"Consultando fidelizações no CBCF · GSM {gsm_index} de {len(unique_gsms)}.")
@@ -1236,23 +1268,27 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 association_methods_by_row[row_number] = method
 
-            # Vários contratos no cadastro: usa a única linha da lista cujo telefone é o GSM da venda
-            # (ver phone_contract_row). Nunca a linha de Fibra para plano, aparelho ou acessório.
-            if contract_count > 1 and len(open_sales) == 1 and lookup_gsm == gsm and open_sales[0].get("saleKind") != "fibra":
-                sale = open_sales[0]
+            # Vendas móveis e de Fibra do mesmo GSM são associadas separadamente: uma venda de Fibra no GSM
+            # não impede o vínculo da linha móvel, e a Fibra nunca usa a linha móvel (regra 15).
+            mobile_open = [sale for sale in open_sales if sale.get("saleKind") != "fibra"]
+            fiber_open = [sale for sale in open_sales if sale.get("saleKind") == "fibra"]
+            # Uma venda móvel: a única linha da lista cujo telefone é o GSM da venda (ver phone_contract_row).
+            # Nunca a linha de Fibra para plano, aparelho ou acessório.
+            if len(mobile_open) == 1 and contract_count >= 1 and lookup_gsm == gsm and (contract_count > 1 or fiber_open):
+                sale = mobile_open[0]
                 phone_row = phone_contract_row(visible_contract_rows, gsm)
                 if phone_row is not None and row_kind_compatible(
                     sale.get("saleKind"), visible_contract_rows[phone_row - 1]
                 ) and linkable_sale(sale):
                     link_open_sales(phone_row, [sale], "unique_phone_row")
             # Várias vendas móveis do mesmo GSM sem número de contrato: todas pertencem ao contrato da linha.
-            elif len(open_sales) > 1 and lookup_gsm == gsm:
-                line_row = line_contract_row(visible_contract_rows, open_sales, gsm)
+            elif len(mobile_open) > 1 and lookup_gsm == gsm:
+                line_row = line_contract_row(visible_contract_rows, mobile_open, gsm)
                 if line_row is not None:
-                    link_open_sales(line_row, open_sales, "unique_line_contract")
+                    link_open_sales(line_row, mobile_open, "unique_line_contract")
             # Venda de Fibra sem número de contrato: a única linha "Fiber" da lista do cadastro.
-            elif len(open_sales) == 1 and open_sales[0].get("saleKind") == "fibra":
-                sale = open_sales[0]
+            if len(fiber_open) == 1:
+                sale = fiber_open[0]
                 fiber_row = fiber_contract_row(visible_contract_rows)
                 if fiber_row is not None and linkable_sale(sale):
                     link_open_sales(fiber_row, [sale], "unique_fiber_row")
@@ -1332,6 +1368,9 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                     gsm_result["contracts"].append({
                         "rowIndex": row_index,
                         "contractType": contract_type,
+                        # Regra 18: "Cancelado" na lista de contratos → pendente (nunca erro nem aprovação).
+                        "contractCancelled": contract_row_cancelled(visible_contract_rows[row_index - 1])
+                        if not gsm_result.get("clientList") and 0 < row_index <= len(visible_contract_rows) else False,
                         "heading": heading,
                         "matchesSaleContract": bool(matched_sales_by_row.get(row_index)),
                         "matchedSaleIds": matched_sales_by_row.get(row_index, []),
@@ -1367,9 +1406,21 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                 else "partial"
             )
         except HTTPException as exc:
+            if exc.status_code != 401 and gsm not in retried_gsms and await _session_lost():
+                retried_gsms.add(gsm)
+                totals.update(totals_before_attempt)
+                queue_position -= 1
+                _state["progress"].update(stage="Sessão CBCF expirada durante a consulta; aguardando novo login para repetir o GSM.")
+                continue
             gsm_result.update(status="error", errorCode=exc.status_code, message=str(exc.detail))
             totals["errors"] += 1
         except Exception as exc:
+            if gsm not in retried_gsms and await _session_lost():
+                retried_gsms.add(gsm)
+                totals.update(totals_before_attempt)
+                queue_position -= 1
+                _state["progress"].update(stage="Sessão CBCF expirada durante a consulta; aguardando novo login para repetir o GSM.")
+                continue
             gsm_result.update(status="error", message=f"Falha técnica: {type(exc).__name__}")
             totals["errors"] += 1
 
@@ -1381,22 +1432,79 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
         if gsm_result.get("errorCode") == 401:
             break
 
+    # Regra 15: vendas de Fibra sem GSM são consultadas só pelo CPF/CNPJ, depois dos GSMs.
+    # O resultado fica por venda (documentResults), nunca misturado ao resultado de um GSM.
+    stopped_for_login = len(results) < len(unique_gsms) or any(item.get("errorCode") == 401 for item in results)
+    document_results_by_key: dict[str, dict[str, Any]] = {}
+    retried_documents: set[int] = set()
+    document_position = 0
+    while not stopped_for_login and document_position < len(document_sales):
+        sale = document_sales[document_position]
+        document_position += 1
+        key = f"doc:{document_position}"
+        totals_before_attempt = dict(totals)
+        document_result: dict[str, Any] = {
+            "item": document_position,
+            "lookup": "document",
+            "documentMasked": _masked_document(sale["cpfCnpj"]),
+            "saleIds": [sale["saleId"]],
+            "status": "pending",
+            "contracts": [],
+            "personSearches": [],
+        }
+        try:
+            if not await _ensure_user_login():
+                raise HTTPException(status_code=401, detail="O login CBCF não foi confirmado. As consultas restantes não foram realizadas.")
+            _state["progress"].update(stage=f"Fibra sem GSM: consultando pelo CPF/CNPJ · {document_position} de {len(document_sales)}.")
+            contracts = await _link_fiber_sales_by_document([sale], "", document_result, totals)
+            searches = document_result["personSearches"]
+            if any(search.get("status") != "completed" for search in searches) and document_position not in retried_documents and await _session_lost():
+                retried_documents.add(document_position)
+                totals.update(totals_before_attempt)
+                document_position -= 1
+                _state["progress"].update(stage="Sessão CBCF expirada durante a consulta; aguardando novo login para repetir a Fibra.")
+                continue
+            document_result["contracts"] = contracts
+            if contracts:
+                document_result["status"] = "completed" if all(contract.get("status") == "completed" for contract in contracts) else "partial"
+            elif searches and all(search.get("status") == "completed" for search in searches):
+                document_result["status"] = "no_contract_found"
+                totals["noContracts"] += 1
+            else:
+                document_result["status"] = "partial"
+        except HTTPException as exc:
+            document_result.update(status="error", errorCode=exc.status_code, message=str(exc.detail))
+            totals["errors"] += 1
+        except Exception as exc:
+            document_result.update(status="error", message=f"Falha técnica: {type(exc).__name__}")
+            totals["errors"] += 1
+        document_results_by_key[key] = document_result
+        if document_result.get("errorCode") == 401:
+            stopped_for_login = True
+            break
+        processed_sale_count += 1
+        processed_now = min(total_sales, processed_offset + processed_sale_count)
+        _state["progress"].update(processed=processed_now, errors=totals["errors"], pending=max(0, total_sales - processed_now))
+
     # Avaliação por venda (audit_helpers.evaluate_sale_checks, coberta por testes).
-    # GSMs não consultados (lote interrompido por login) ficam como cbcf_not_queried.
+    # GSMs e vendas de Fibra não consultados (lote interrompido por login) ficam como cbcf_not_queried.
     results_by_gsm: dict[str, dict[str, Any]] = {}
     for item in results:
         for index in item.get("sourceIndexes", []):
             if 1 <= index <= len(normalized):
                 results_by_gsm[normalized[index - 1]] = item
+    expected_by_key: dict[str, list[dict[str, Any]]] = {
+        gsm: sales for gsm, sales in expected_sales_by_gsm.items() if gsm in source_indexes
+    }
+    for position, sale in enumerate(document_sales, start=1):
+        key = f"doc:{position}"
+        expected_by_key[key] = [sale]
+        if key in document_results_by_key and document_results_by_key[key].get("errorCode") != 401:
+            results_by_gsm[key] = document_results_by_key[key]
     consulted_on = date.today()
-    sale_checks = evaluate_sale_checks(
-        {gsm: sales for gsm, sales in expected_sales_by_gsm.items() if gsm in source_indexes}, results_by_gsm,
-        consulted_on=consulted_on,
-    )
+    sale_checks = evaluate_sale_checks(expected_by_key, results_by_gsm, consulted_on=consulted_on)
 
     processed_sales = min(total_sales, processed_offset + processed_sale_count)
-
-    stopped_for_login = len(results) < len(unique_gsms) or any(item.get("errorCode") == 401 for item in results)
     _state["progress"].update(
         running=False, processed=processed_sales, pending=max(0, total_sales - processed_sales),
         errors=totals["errors"],
@@ -1406,9 +1514,11 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
         "ok": totals["errors"] == 0,
         "summary": totals,
         "results": results,
+        "documentResults": list(document_results_by_key.values()),
         "saleChecks": sale_checks,
         "consultedOn": consulted_on.isoformat(),
-        "privacy": "GSMs mascarados; números de contrato, dados cadastrais e valores identificadores não são retornados.",
+        "stoppedForLogin": stopped_for_login,
+        "privacy": "GSMs e documentos mascarados; números de contrato, dados cadastrais e valores identificadores não são retornados.",
         "validationNote": "A correspondência exige contrato exato ou associação única e segura. A fidelização precisa começar em até 15 dias contando a venda como dia 1, com motivo compatível; fidelização antiga não comprova a venda.",
     }
 

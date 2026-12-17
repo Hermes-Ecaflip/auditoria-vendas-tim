@@ -290,6 +290,7 @@
     return "";
   }
   const STOCK_HEADERS = ["Grupo Estoque", "Grupo de Estoque"];
+  const PRICE_GRID_HEADERS = ["Grade Preços", "Grade de Preços", "Tabela de Preços"];
   const PRODUCT_TYPE_HEADERS = ["Tipo Produto", "Tipo de Produto"];
   const PLAN_HEADERS = ["Plano Habilitação", "Nome do Plano", "Nome Plano", "Plano Habilita", "Plano Contratado", "Plano"];
   const stockOf = row => normalizeHeader(rawField(row, STOCK_HEADERS));
@@ -548,13 +549,25 @@
     return isExpressOrFitPlan(row);
   }
 
-  // Regra da gerência: aparelho pré-pago vendido na aba Diversos do Datasys fica fora do Thalles e do
-  // CBCF. Reconhecido pela modalidade "Diversos" / "Aparelho | Acessórios | Garantia/Seguro" ou por
-  // aparelho com plano/operação pré-pago.
-  function isPrepaidDiversosDevice(row) {
+  // Aparelho lançado na aba Diversos do Datasys (modalidade "Diversos" / "Aparelho | Acessórios | Garantia/Seguro").
+  function isDiversosDeviceRow(row) {
     if (!isDeviceSale(row)) return false;
     const op = operationText(row);
-    return /diversos/.test(op) || /aparelhoacessorios?garantia|garantiaseguro/.test(op) || isPrepaidPlanSale(row);
+    return /diversos/.test(op) || /aparelhoacessorios?garantia|garantiaseguro/.test(op);
+  }
+  // Evidência explícita de pré-pago: plano/operação pré-pago ou grade de preços pré-paga.
+  function hasPrepaidEvidence(row) {
+    if (isPrepaidPlanSale(row)) return true;
+    const grid = rawField(row, PRICE_GRID_HEADERS);
+    return /prepag|prepaid/.test(normalizeHeader(grid)) || tokensOf(grid).includes("pre");
+  }
+  // Regra oficial 2.3 (regra 3 da missão): o aparelho PRÉ-PAGO conta como venda sem Thalles e CBCF.
+  // Item F: a exceção vale só com evidência de pré-pago. Aparelho da aba Diversos com plano pós-pago ou sem
+  // nenhuma indicação de pré/pós segue a regra de aparelho (pacote no Thalles; sem pacote fica pendente, nunca
+  // aprovado sem evidência). Aparelho com plano/operação pré-pago fora da aba Diversos mantém o tratamento
+  // documentado desde 1.1.4 (a confirmar com a gerência).
+  function isPrepaidDiversosDevice(row) {
+    return isDeviceSale(row) && hasPrepaidEvidence(row);
   }
 
   // Motivo de exclusão de escopo de uma linha isolada ("" quando a linha está no escopo).
@@ -899,39 +912,47 @@
     return "";
   }
 
+  // Identificador da consulta CBCF (regra 15 e item A da missão): Fibra é localizada pelo CPF/CNPJ (o telefone,
+  // quando existe, é só apoio); linha móvel (plano, aparelho, acessório TIM) pelo GSM. "" sem o identificador exigido.
+  function cbcfLookupIdentifier(row) {
+    const gsm = String(row?.gsm ?? "").replace(/\D/g, "");
+    const validGsm = gsm.length >= 10 && gsm.length <= 13;
+    if (row?.eligibleKind === "fibra") {
+      const document = String(row?.cpfCnpj ?? "").replace(/\D/g, "");
+      if ([11, 14].includes(document.length) && row?.cpfCnpjAmbiguous !== true) return "cpf";
+      // Sem CPF, só o número exato do contrato na lista do GSM comprova a Fibra.
+      return validGsm && String(row?.contract ?? "").replace(/\D/g, "") ? "gsm_contrato" : "";
+    }
+    return validGsm ? "gsm" : "";
+  }
+
   // Seleciona somente vendas que atendem a todos os requisitos para consulta CBCF.
   // Vendas fora do escopo nunca são enviadas ao CBCF.
+  // Com contrato: correspondência exata. Sem contrato: linha móvel → contrato único da linha, confirmado pelo
+  // agente no CBCF; Fibra → única conta de Fibra do CPF/CNPJ. O agente separa as duas famílias do mesmo GSM, por
+  // isso um GSM com venda de Fibra e venda móvel sem contrato não bloqueia mais as consultas (21 vendas presas).
+  const CBCF_KNOWN_KINDS = ["plano", "aparelho", "acessorio_tim", "fibra"];
   function filterEligibleCbcfSales(rows) {
-    const candidates = rows.filter(row => {
+    const hasContract = row => Boolean(String(row.contract ?? "").replace(/\D/g, ""));
+    const candidates = (Array.isArray(rows) ? rows : []).filter(row => Boolean(cbcfLookupIdentifier(row))
+      && !isNonAuditableOperation(row)
+      && row.scopeExclusion === undefined
+      && row.transactionMatched === true
+      && row.greenConfirmed === true
+      && row.cbcfRequired === true
+      && row.duplicateConflict !== true
+      && row.contractAmbiguous !== true
+      && row.saleDateAmbiguous !== true
+      && Boolean(parseDateOnly(row.saleDate)));
+    // Venda sem contrato e sem tipo reconhecido: o agente não sabe qual contrato procurar; só vai quando é a única
+    // venda sem contrato do GSM (regra anterior, mantida para esse caso).
+    const contractlessPerGsm = new Map();
+    candidates.filter(row => !hasContract(row)).forEach(row => {
       const gsm = String(row.gsm ?? "").replace(/\D/g, "");
-      return gsm.length >= 10 && gsm.length <= 13
-        && !isNonAuditableOperation(row)
-        && row.scopeExclusion === undefined
-        && row.transactionMatched === true
-        && row.greenConfirmed === true
-        && row.cbcfRequired === true
-        && row.duplicateConflict !== true
-        && row.contractAmbiguous !== true
-        && row.saleDateAmbiguous !== true
-        && Boolean(parseDateOnly(row.saleDate));
+      contractlessPerGsm.set(gsm, (contractlessPerGsm.get(gsm) || 0) + 1);
     });
-    // Venda com contrato sempre vai (correspondência exata). Sem contrato, o GSM precisa ter uma só venda sem
-    // contrato, ou só vendas móveis sem contrato (plano, aparelho, acessório TIM):
-    // a linha pertence a um único contrato, que o agente confirma no CBCF (unique_line_contract).
-    const MOBILE_KINDS = ["plano", "aparelho", "acessorio_tim"];
-    const perGsm = new Map();
-    candidates.filter(row => !String(row.contract ?? "").replace(/\D/g, "")).forEach(row => {
-      const gsm = String(row.gsm).replace(/\D/g, "");
-      const entry = perGsm.get(gsm) || { count: 0, allMobile: true };
-      entry.count += 1;
-      entry.allMobile = entry.allMobile && MOBILE_KINDS.includes(row.eligibleKind);
-      perGsm.set(gsm, entry);
-    });
-    return candidates.filter(row => {
-      if (String(row.contract ?? "").replace(/\D/g, "")) return true;
-      const entry = perGsm.get(String(row.gsm).replace(/\D/g, ""));
-      return entry.count === 1 || entry.allMobile;
-    });
+    return candidates.filter(row => hasContract(row) || CBCF_KNOWN_KINDS.includes(row.eligibleKind) ||
+      contractlessPerGsm.get(String(row.gsm ?? "").replace(/\D/g, "")) === 1);
   }
 
   // Status da avaliação CBCF por venda (both-local/audit_helpers.py), regras oficiais 2.6–2.8:
@@ -943,8 +964,9 @@
   // Status de versões anteriores (regra antiga: vigência na data da venda): não aprovam nem reprovam.
   const CBCF_LEGACY_STATUSES = ["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"];
   // Pendências que uma nova consulta pode resolver (falha técnica, leitura incompleta, janela aberta, versão antiga).
+  // Fibra sem GSM e sem contrato pelo CPF também é consultada de novo: a instalação pode demorar a aparecer no CBCF.
   const CBCF_RETRY_STATUSES = ["pending", "cbcf_not_queried", "cbcf_lookup_error", "person_search_incomplete",
-    "search_result_unrecognized", "fidelity_read_incomplete", "fidelity_window_open", ...CBCF_LEGACY_STATUSES];
+    "search_result_unrecognized", "fidelity_read_incomplete", "fidelity_window_open", "fiber_document_not_found", ...CBCF_LEGACY_STATUSES];
   const cbcfStatusOf = status => String(status || "").toLowerCase();
   function isCbcfApprovalStatus(status) { return CBCF_APPROVAL_STATUSES.includes(cbcfStatusOf(status)); }
   function isCbcfFinalStatus(status) { return CBCF_FINAL_STATUSES.includes(cbcfStatusOf(status)); }
@@ -990,13 +1012,23 @@
         action: "Investigar o registro e aguardar a classificação da gerência (ignorado, pendente ou erro). Nada foi descartado."
       };
     }
+    if (item.pendingCommercialRule === "cancelamento" || item.pendingCommercialRule === "reativacao") {
+      const what = item.pendingCommercialRule === "cancelamento" ? "Cancelamento" : "Reativação";
+      return {
+        reason: appendLineInfo(what + " registrado na operação. A gerência ainda não definiu como " + (item.pendingCommercialRule === "cancelamento" ? "cancelamentos" : "reativações") +
+          " entram na auditoria (regra 18): o registro fica pendente, sem aprovação nem erro." + duplicateNote),
+        action: "Conferir a operação e aguardar a regra da gerência para " + (item.pendingCommercialRule === "cancelamento" ? "cancelamentos" : "reativações") + ". Nada foi descartado."
+      };
+    }
+    const repeatNote = item.possibleDuplicateLatest === true ? " Esta é a ocorrência mais recente (pela data e hora do lançamento)."
+      : item.possibleDuplicateLatest === false ? " Existe ocorrência mais recente; esta é a anterior." : " Não foi possível definir a mais recente (mesma data, sem hora).";
     if (item.auditPath === "datasys_only") {
       const kind = item.datasysOnlyReason === "aparelho_pre_diversos"
         ? "Aparelho pré-pago vendido na aba Diversos (regra 2.3)"
         : "Plano Express/Controle Fit (regra 2.2)";
       if (item.possibleDuplicate) {
         return {
-          reason: appendLineInfo(kind + ". Há outro lançamento com o mesmo GSM, operação, plano e data em protocolo diferente: possível venda repetida."),
+          reason: appendLineInfo(kind + ". Há outro lançamento do mesmo cliente, operação e plano, em protocolo diferente e até 15 dias: possível venda repetida." + repeatNote),
           action: "Comparar pedido, protocolo, produto, cliente, data e hora. Nenhum registro foi descartado; a eliminação depende da confirmação da gerência."
         };
       }
@@ -1009,6 +1041,13 @@
       return {
         reason: appendLineInfo(kind + ": lançada no Datasys e contada como venda. Thalles e CBCF não são exigidos; a falta deles não é erro."),
         action: "Nenhuma ação pendente."
+      };
+    }
+
+    if (item.thallesCancelled) {
+      return {
+        reason: appendLineInfo("Pacote cancelado no Thalles (status: " + (statuses || "cancelado") + "). Cancelamento não é erro: a regra de cancelamentos aguarda a gerência (regra 18)." + duplicateNote),
+        action: "Conferir no Thalles o motivo do cancelamento e se houve novo pacote para a venda; aguardar a regra da gerência."
       };
     }
 
@@ -1052,15 +1091,25 @@
 
     if (item.possibleDuplicate) {
       return {
-        reason: appendLineInfo("Possível venda repetida: outro lançamento tem o mesmo GSM, operação, plano, tipo de produto e data, com protocolo diferente. Nenhum registro foi descartado." + duplicateNote),
+        reason: appendLineInfo("Possível venda repetida: outro lançamento do mesmo cliente tem a mesma operação, plano e produto, com protocolo diferente e até 15 dias de diferença. Nenhum registro foi descartado." + repeatNote + duplicateNote),
         action: "Comparar pedido, protocolo, produto, operação, cliente, linha, data e hora. Se for repetição comprovada, a gerência decide; vendas legítimas do mesmo CPF/GSM continuam separadas."
+      };
+    }
+
+    if (item.packageOrderUndetermined) {
+      return {
+        reason: appendLineInfo("Há mais de um pacote do mesmo item no mesmo protocolo e não há data/hora para definir o mais recente; nenhum pacote foi descartado." + duplicateNote),
+        action: "Conferir no Thalles qual pacote é o válido (o mais recente) e reprocessar."
       };
     }
 
     const transactionMatched = item.transactionMatched === true;
     if (!transactionMatched && item.unmatchedConclusion === "sem_pacote_produto_base") {
       return {
-        reason: appendLineInfo("Produto vendido na base (aparelho ou acessório TIM, sem operação de plano) sem pacote do mesmo GSM ou CPF/CNPJ no Thalles. A exigência do Thalles para produto da base aguarda confirmação da gerência (regra 2.13), por isso não é erro."),
+        reason: appendLineInfo((item.diversosWithoutPrepaid
+          ? "Aparelho lançado na aba Diversos sem indicação de pré-pago (plano, operação ou grade de preços). A exceção da regra 2.3 vale só para aparelho pré-pago; sem essa evidência o aparelho segue a regra de aparelho e "
+          : "Produto vendido na base (aparelho ou acessório TIM, sem operação de plano) ") +
+          "sem pacote do mesmo GSM ou CPF/CNPJ no Thalles. A exigência do Thalles para produto da base aguarda confirmação da gerência (regra 2.13), por isso não é erro."),
         action: "Conferir se há pacote no Thalles para a venda e aguardar a definição da gerência sobre a exigência do Thalles para produtos da base."
       };
     }
@@ -1084,6 +1133,21 @@
         reason: appendLineInfo("Operação sem regra de auditoria definida (ex.: serviço digital) e sem pacote do mesmo GSM ou CPF/CNPJ no Thalles."),
         action: "Analisar manualmente se esta operação exige pacote no Thalles; se exigir, informar a regra para inclusão na auditoria."
       };
+    }
+    const unmatchedTexts = {
+      possivel_pacote_repetido: ["Pacote do Thalles sem venda correspondente no Datasys, mas o mesmo cliente tem venda do mesmo tipo já vinculada até 15 dias antes ou depois: pode ser reenvio do pacote da mesma venda (regra 16). Sem prova, não é erro nem é descartado.",
+        "Conferir no Thalles se o pacote repete a venda já vinculada (mesmo atendimento) ou se é outra venda não lançada no Datasys."],
+      pacote_candidato: ["Venda sem vínculo seguro com o Thalles. Há pacote do mesmo cliente, do mesmo tipo e até 15 dias que pode ser desta venda (" +
+        (Array.isArray(item.pairCandidates) ? item.pairCandidates.map(info => (info.packageId || "linha " + info.sourceRow) + ", " + info.status).join("; ") : "") +
+        "); ele não é contado como outra venda.", "Conferir protocolo/Siebel, GSM e CPF do pacote candidato e confirmar o vínculo manualmente."],
+      pacote_nao_aprovado_sem_venda: ["Pacote do Thalles ainda não aprovado (status: " + (statuses || "não informado") + ") e sem venda no Datasys. A venda pode não ter sido concluída; não há erro comprovado.",
+        "Conferir no Thalles a situação do pacote e se a venda foi concluída e lançada no Datasys."],
+      pacote_falha_tecnica_sem_venda: ["Pacote do Thalles com falha técnica (status: " + (statuses || "não informado") + ") e sem venda no Datasys. Falha técnica não é decisão comercial.",
+        "Reprocessar o pacote no Thalles e conferir se a venda foi concluída."]
+    };
+    if (!transactionMatched && unmatchedTexts[item.unmatchedConclusion]) {
+      const [reason, action] = unmatchedTexts[item.unmatchedConclusion];
+      return { reason: appendLineInfo(reason + duplicateNote), action };
     }
     if (!transactionMatched) {
       if (gsm.length < 10 || gsm.length > 13) {
@@ -1111,6 +1175,24 @@
       return { reason: appendLineInfo(reason + duplicateNote), action };
     }
 
+    if (item.cbcfRequired && item.eligibleKind === "fibra" && !cbcfLookupIdentifier(item)) {
+      return {
+        reason: appendLineInfo("Venda de Fibra sem CPF/CNPJ válido. O contrato de Fibra é localizado no CBCF pelo CPF do cliente (regra 15); o telefone não comprova Fibra." + duplicateNote),
+        action: "Completar o CPF do cliente na origem (Datasys ou Thalles) e reprocessar a consulta CBCF."
+      };
+    }
+    if (item.cbcfRequired && item.eligibleKind !== "fibra" && (gsm.length < 10 || gsm.length > 13)) {
+      return {
+        reason: appendLineInfo("Venda vinculada, mas sem GSM válido para a consulta CBCF da linha." + duplicateNote),
+        action: "Completar o GSM da venda na origem e reprocessar a consulta CBCF."
+      };
+    }
+    if (item.greenConfirmed !== true && item.thallesTechnicalFailure) {
+      return {
+        reason: appendLineInfo("Pacote localizado com falha técnica no Thalles (status: " + (statuses || "não informado") + "). Falha técnica não é reprovação comercial." + duplicateNote),
+        action: "Reprocessar ou conferir o pacote no Thalles; depois reprocessar a auditoria."
+      };
+    }
     if (item.greenConfirmed !== true) {
       return {
         reason: appendLineInfo("Pacote localizado, mas não aprovado no Thalles (a existência do pacote não aprova a venda)." +
@@ -1119,10 +1201,22 @@
       };
     }
 
-    if (item.documentNotSentGreen) {
+    if (item.documentNotSentGreen || item.documentationEvidence === "nao_enviada") {
       return {
-        reason: appendLineInfo("Pacote aprovado (green), mas o histórico do Thalles registra documentação não enviada e não registra a liberação do documento. Sem documentação enviada o pacote não comprova a venda (regra 2.4)." + duplicateNote),
+        reason: appendLineInfo("Pacote aprovado (green), mas o registro de documentação mais recente no histórico do Thalles é de documentação não enviada. O status aprovado contradiz o histórico; sem documentação enviada o pacote não comprova a venda (regra 4)." + duplicateNote),
         action: "Conferir no Thalles se a documentação foi enviada depois do registro de não envio; se não foi, solicitar o envio à loja."
+      };
+    }
+    if (item.documentationEvidence === "ambigua") {
+      return {
+        reason: appendLineInfo("O histórico do Thalles tem registros de documentação liberada e não enviada sem data/hora que permita saber qual vale." + duplicateNote),
+        action: "Conferir no Thalles a situação atual da documentação do pacote."
+      };
+    }
+    if (item.eligibleKind === "nao_classificada") {
+      return {
+        reason: appendLineInfo("Operação sem regra de auditoria definida; o vínculo existe, mas não há como aprovar ou reprovar automaticamente." + duplicateNote),
+        action: "Analisar manualmente e informar a regra da operação para inclusão na auditoria."
       };
     }
     if (item.documentationMissing) {
@@ -1138,6 +1232,11 @@
         action: "Conferir se o plano do Thalles corresponde ao plano dependente lançado no Datasys."
       };
     }
+    const ambiguity = item.documentationAmbiguous ? ["O Datasys traz mais de um número de contrato para a venda.", "Confirmar o contrato correto da venda na origem."]
+      : item.cpfCnpjAmbiguous ? ["Mais de um CPF/CNPJ possível para a venda.", "Confirmar o CPF/CNPJ do cliente na origem."]
+      : item.saleDateAmbiguous ? ["Mais de uma data possível para a venda.", "Confirmar a data correta da venda entre as fontes."]
+      : item.contractAmbiguous ? ["Mais de um número de contrato entre as fontes.", "Confirmar o contrato exato da venda."] : null;
+    if (ambiguity) return { reason: appendLineInfo(ambiguity[0] + duplicateNote), action: ambiguity[1] };
 
     if (item.cbcfRequired && !isCbcfApprovalStatus(checkStatus)) {
       const statusActions = {
@@ -1161,7 +1260,10 @@
         no_fidelity_on_sale_date: "Repetir a consulta CBCF: o resultado gravado usa a regra anterior (vigência na data da venda).",
         cbcf_lookup_error: "Repetir a consulta CBCF e verificar o erro de acesso/leitura.",
         fidelity_read_incomplete: "Abrir e conferir as abas de fidelizações correntes e terminadas no CBCF.",
-        period_indeterminate: "Conferir no CBCF a data de início e o motivo de cada fidelização do contrato."
+        period_indeterminate: "Conferir no CBCF a data de início e o motivo de cada fidelização do contrato.",
+        fidelity_cancelled: "Conferir no CBCF o cancelamento da fidelização e aguardar a regra da gerência para vendas canceladas (regra 18).",
+        contract_cancelled: "Conferir no CBCF o cancelamento do contrato e aguardar a regra da gerência para vendas canceladas (regra 18).",
+        fiber_document_not_found: "Conferir no CBCF, pelo CPF/CNPJ, se a Fibra já foi cadastrada ou instalada; a consulta é repetida na próxima rodada. Se possível, completar o GSM da venda na origem."
       };
       const statusReasons = {
         sale_contract_missing: "Número do contrato ausente nos relatórios.",
@@ -1184,9 +1286,16 @@
         no_fidelity_on_sale_date: "Resultado CBCF gravado por versão anterior (regra antiga); precisa de nova consulta.",
         cbcf_lookup_error: "Ocorreu erro durante a consulta CBCF.",
         fidelity_read_incomplete: "A leitura das abas de fidelização do CBCF não foi concluída.",
-        period_indeterminate: "A data de início de alguma fidelização não foi reconhecida; não é possível confirmar a janela de 15 dias."
+        period_indeterminate: "A data de início de alguma fidelização não foi reconhecida; não é possível confirmar a janela de 15 dias.",
+        fidelity_cancelled: "A fidelização compatível foi criada no prazo e depois cancelada; a regra para cancelamentos ainda não foi definida pela gerência.",
+        contract_cancelled: "O contrato da venda consta como cancelado no CBCF. Cancelamento não é erro de fidelidade; a regra para cancelamentos aguarda a gerência.",
+        fiber_document_not_found: "A venda de Fibra não tem GSM e a busca pelo CPF/CNPJ não encontrou contrato de Fibra. Sem a busca complementar pelo GSM, a ausência não é erro (regra 8)."
       };
-      const reason = statusReasons[checkStatus] || checkLabel || "A consulta CBCF ainda não confirmou fidelização compatível iniciada em até 15 dias da venda.";
+      const blocked = (!checkStatus || checkStatus === "pending") && {
+        sem_identificador: "A venda não tem o identificador exigido para a consulta (GSM da linha ou CPF da Fibra).",
+        data_invalida: "A data da venda não é válida para calcular a janela de 15 dias."
+      }[item.cbcfBlockedReason];
+      const reason = blocked || statusReasons[checkStatus] || checkLabel || "A consulta CBCF ainda não confirmou fidelização compatível iniciada em até 15 dias da venda.";
       const action = statusActions[checkStatus] || "Consultar o CBCF com operador autorizado e conferir contrato, GSM, CPF, data de início e motivo da fidelização.";
       return { reason: appendLineInfo("Validação CBCF pendente: " + reason + duplicateNote), action };
     }
@@ -1205,8 +1314,17 @@
       };
     }
 
+    if (item.documentationEvidence !== "enviada" && item.documentationPolicy !== "green_comprova") {
+      return {
+        reason: appendLineInfo("Pacote aprovado (green) e demais validações concluídas, mas o relatório do Thalles não registra o envio da documentação. O status aprovado sozinho não prova o envio (regra 4) e número de contrato vazio não prova o não envio." + duplicateNote),
+        action: "Conferir no Thalles se a documentação foi enviada (registro \"Documento liberado\") ou exportar o relatório com o registro de documentação. Se a gerência decidir que o pacote aprovado basta como prova, aplicar essa decisão na auditoria."
+      };
+    }
     return {
       reason: appendLineInfo("Vínculo e validações concluídos com os dados disponíveis; status Liberado." +
+        (item.documentationEvidence === "enviada" ? " Documentação liberada registrada no histórico do Thalles."
+          : item.documentationPolicy === "green_comprova" ? " Documentação aceita pelo pacote aprovado (green), conforme decisão da gerência aplicada nesta auditoria." : "") +
+        (Array.isArray(item.supersededPackages) && item.supersededPackages.length ? " Pacote reenviado: vale o mais recente; " + item.supersededPackages.length + " anterior(es) preservado(s) como evidência." : "") +
         (item.planNamingNote ? " Plano dependente com nomenclatura diferente entre Datasys e Thalles; correspondência comprovada pelo protocolo e pelo GSM ou CPF/CNPJ (regra 2.1)." : "") +
         duplicateNote),
       action: "Nenhuma ação pendente. Manter os relatórios e as evidências da auditoria arquivados."
@@ -1228,7 +1346,7 @@
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, isExpressOrFitPlan, isDependentPlan,
-    isPrepaidDiversosDevice, isWarrantyInsuranceSale, planOperationRequiresCbcf,
+    isPrepaidDiversosDevice, isDiversosDeviceRow, hasPrepaidEvidence, isWarrantyInsuranceSale, planOperationRequiresCbcf, cbcfLookupIdentifier,
     isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
     itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS, isReturnOrder,

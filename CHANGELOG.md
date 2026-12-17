@@ -1,8 +1,62 @@
 # Histórico de versões
 
-## Não lançado — regras oficiais da gerência (16/12/2026)
+## 1.2.0 — 17/12/2026
 
-Sem alteração de versão: aguarda revisão e autorização para commit. Matriz completa em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`.
+Preparada localmente, **sem tag nem release**: a publicação fica bloqueada enquanto o histórico público do repositório tiver dados pessoais reais (ver `docs/SEGURANCA_DADOS_PESSOAIS.md`). Regras `2026.12.16-r12`. Matriz completa em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`; o que ainda depende da gerência está em `docs/DECISOES_GERENCIA_PENDENTES.md`.
+
+### Motor de auditoria
+
+- **Documentação do Thalles (regra 4):** o pacote aprovado só libera a venda quando o envio da documentação está registrado no histórico do pacote ("Documento liberado"). Sem esse registro, a venda fica pendente e não vira erro. A política "estrita" é a padrão. A alternativa "pacote green comprova" existe no motor e aguarda a decisão G1.
+- **Seis situações do Thalles:** pacote inexistente, não aprovado, aprovado com documentação enviada, aprovado com documentação não enviada, sem informação conclusiva e contrato vazio. Contrato vazio sozinho não é erro.
+- **Cancelamento e reativação** (Thalles e CBCF) ficam pendentes até a regra da gerência. Falha técnica não é tratada como reprovação comercial.
+- **Pacote reenviado:** vale o mais recente. Sem data e hora para decidir, fica pendente.
+- **Repetições na janela de 15 dias:** todas são sinalizadas e a mais recente é indicada. Nada é excluído automaticamente.
+- **Aparelho + acessório no mesmo pedido:** cada item é vinculado ao seu pacote e o conjunto conta uma vez.
+- **Aba Diversos:** a exceção vale só para aparelho pré-pago comprovado. O pós-pago segue a regra normal.
+- **Fibra:** é consultada no CBCF pelo CPF/CNPJ, sem depender do GSM. Contrato móvel nunca comprova Fibra. Nos dados reais, as 21 vendas presas em "Aguardando consulta CBCF" passam a ser consultadas.
+
+### Agente CBCF
+
+- **Fibra sem GSM:** vai em lote próprio, pesquisada só pelo CPF/CNPJ. Não encontrar contrato vira pendência apenas depois da busca completa.
+- **Contrato cancelado ou fidelização só com registros cancelados:** vira pendência de decisão comercial, nunca erro nem aprovação.
+- **Sessão expirada no meio do lote:** o agente faz uma nova tentativa depois do login. Se o login não for confirmado, o lote para e a tela pede novo login, sem perder as consultas.
+- **Progresso:** nunca mostra 100% antes de terminarem todas as consultas possíveis.
+
+### Interface
+
+- **Avatar do Both:** rosto laranja circular com olhos e quatro estados (aguardando, trabalhando, problema e concluído), com texto acessível. Corrigido o painel que voltava a mostrar "CBCF NÃO CONECTADO" a cada atualização.
+- **Painel com seis indicadores:** total, aprovadas, com erro, pendentes, ignoradas e conclusão real. O percentual nunca arredonda para 100% e não mostra valores pequenos como 0%.
+- **Histórico:** auditoria aberta do histórico aparece identificada na tela e no seletor, nunca como a atual.
+- **Filtros:** novo filtro por cliente (nome ou parte do CPF/CNPJ), além de loja, vendedor, operação e situação.
+- **Relatório:** método do vínculo em linguagem do operador, coluna "Documentação no Thalles (regra 4)" e a política de documentação na aba Resumo.
+- **Telas estreitas (320 a 420 px):** o botão "Entrar no Both" não fica mais espremido no cabeçalho.
+
+### Instalador
+
+- **Idioma:** assistente em português do Brasil. O script passou a ser salvo em UTF-8 com BOM, para os acentos aparecerem corretamente.
+- **Atualização:** a nova versão é instalada na mesma pasta da anterior e mantém o histórico. Esse já era o comportamento padrão do Inno Setup; agora `UsePreviousAppDir=yes` está explícito no script.
+- **Desinstalação:** fecha o aplicativo e pergunta se também apaga os dados locais (histórico com dados de clientes, perfil do navegador do CBCF e registro). O padrão é manter os dados. Na desinstalação silenciosa, nada é apagado.
+
+### Segurança
+
+- **Verificador de dados pessoais:** `scripts/check_sensitive_data.py` roda no CI (`tests/test_sensitive_data.py`). Ele falha se encontrar planilha versionada, CPF/CNPJ com dígito verificador válido, celular fora da faixa fictícia ou IMEI/ICCID não sintético. A saída é sempre mascarada.
+- **Inventário e plano de saneamento:** registrados em `docs/SEGURANCA_DADOS_PESSOAIS.md`, sem valores reais.
+
+### Testes
+
+- **`tests/test_regras_gerencia.js`:** 46 cenários.
+- **`tests/test_regras_gerencia_cbcf.py`:** 20 testes.
+- **`tests/test_cbcf_agent_flow.py`:** 12 casos, com CBCF simulado.
+- **Smoke test da interface:** cobre indicadores, estado do Both, histórico, filtro por cliente e exportação só de erros.
+- Todos os testes usam dados fictícios. Nenhum teste consulta o CBCF real: a homologação com o CBCF segue `docs/HOMOLOGACAO.md`.
+
+### Achado para a gerência (G1, crítico)
+
+- Nos pacotes reais, o histórico do Thalles está vazio em 189 de 197 e em 539 de 559 pacotes. Das 163 vendas com pacote green, só 3 têm "Documento liberado".
+- Na política estrita, a maioria das vendas com pacote green fica pendente, mesmo com o CBCF confirmando.
+- Os números estão em `docs/DECISOES_GERENCIA_PENDENTES.md` (G1). A gerência precisa definir qual evidência comprova o envio da documentação.
+
+### Regras oficiais da gerência (16/12/2026)
 
 - **Quatro status distintos** (aprovado, erro, pendente, ignorado). Devolução ignorada e listada na nova aba **Ignorados**, que não entra nos totais.
 - **Express/Controle Fit** e **aparelho pré-pago da aba Diversos** contam como venda, sem Thalles e CBCF.
@@ -85,7 +139,7 @@ Regras enviadas pela gerência:
 
 Correções a partir de uma auditoria real (96 registros, 22 com erro e 52 pendentes antes da correção):
 
-- **Contrato do Datasys:** quando a coluna "Contrato" traz o número da linha sem DDD (ex.: GSM 61944019823 → 44019823) ou o protocolo, o valor não é mais usado como contrato. Antes isso gerava "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e "Contrato exato não localizado no CBCF". O valor original aparece no campo Cruzamento.
+- **Contrato do Datasys:** quando a coluna "Contrato" traz o número da linha sem DDD (ex.: GSM 61900009823 → 00009823) ou o protocolo, o valor não é mais usado como contrato. Antes isso gerava "Documentação não enviada" (o Thalles não traz contrato nos pacotes de plano) e "Contrato exato não localizado no CBCF". O valor original aparece no campo Cruzamento.
 - **Tentativas do Thalles sem pacote** (sem operação, GSM e plano: AbandonedAPP, Pending, NOT_SAMEPERSON, LIVENESS_ERROR, CPF_NOTFOUND…) saem das vendas e aparecem no resumo "Fora do escopo", separadas entre abandonadas e com identidade reprovada.
 - **Alteração cadastral / perfil de fatura** (`alt_cadastro`, `alt_pfl_fatura`) sai das vendas.
 - **Vínculos alternativos novos:** mesmo IMEI (troca de aparelho × `fid_base` com protocolos diferentes), mesmo número de contrato (Fibra × pacote "Contrato de Permanência") e GSM + tipo de operação + plano com até 3 dias de diferença (upgrade lançado no Datasys depois do pacote).
