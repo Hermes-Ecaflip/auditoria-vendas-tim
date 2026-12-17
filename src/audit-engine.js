@@ -1710,8 +1710,18 @@
     return { applied: true, evidenceApplied, checksApplied };
   }
 
+  // Percentual exibido no painel: nunca arredonda para 100% antes da hora (199 de 200 = 99%) nem esconde
+  // um valor pequeno como 0% (1 de 500 = "<1%"). 100% só quando value >= total.
+  function safePercent(value, total) {
+    const part = Number(value) || 0, whole = Number(total) || 0;
+    if (whole <= 0 || part <= 0) return "0%";
+    if (part >= whole) return "100%";
+    const pct = Math.floor(part / whole * 100);
+    return pct < 1 ? "<1%" : pct + "%";
+  }
+
   return {
-    RULES_VERSION, SCHEMA_VERSION, aliases, canonicalGsm, findColumn, findHeaderRow, isThallesSheet, convertSheet,
+    RULES_VERSION, SCHEMA_VERSION, safePercent, aliases, canonicalGsm, findColumn, findHeaderRow, isThallesSheet, convertSheet,
     thallesValidationFailures, compareOperationFields, classifyPrimaryOperation, compareReports, resultState,
     categoryOf, summarizeResults, runAudit, sourceEvidence, collectDatasysCopies, migrateAuditRecord, CBCF_PENDING_LABELS,
     CBCF_ERROR_LABELS, CBCF_BLOCKED_LABELS, freezeResultStates, applyCbcfBatchResponse, cbcfEvidenceFromItem, markPossibleDuplicates, buildDatasysOnlyResults,

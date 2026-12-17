@@ -37,11 +37,45 @@
     "Operação", "Operação principal", "Plano", "Produto(s) do pedido", "Protocolo / ordem Siebel", "ID do pacote Thalles", "Data da venda",
     "IMEI do aparelho", "Serial do acessório", "ICCID",
     "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
-    "Documentação exigida", "CBCF exigido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)", "Buscas CBCF realizadas",
+    "Documentação exigida", "Documentação no Thalles (regra 4)", "CBCF exigido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)", "Buscas CBCF realizadas",
     "Origem", "Método do vínculo",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
     "Ação na planilha", "Observação do usuário"
   ];
+
+  // Método de vínculo Datasys × Thalles em linguagem do operador (prioridade: Siebel/Protocolo, depois
+  // combinações únicas de GSM, CPF/CNPJ, IMEI, contrato e plano). Código desconhecido aparece como está.
+  const MATCH_METHOD_LABELS = {
+    transaction: "Siebel/Protocolo (mesmo pedido nas duas fontes)",
+    transaction_group: "Siebel/Protocolo (pedido com várias linhas)",
+    imei_unique: "IMEI do aparelho (único nas duas fontes)",
+    gsm_cpf_plan_date: "GSM + CPF/CNPJ + plano + data (únicos)",
+    cpf_plan_date: "CPF/CNPJ + plano + data (únicos; uma fonte sem GSM)",
+    customer_gsm_unique: "GSM + CPF/CNPJ (únicos; último recurso)",
+    contract_unique: "Número do contrato (único nas duas fontes)",
+    gsm_operation_plan_window: "GSM + operação + plano (até 3 dias; único)",
+    gsm_cpf_family_window: "GSM + CPF/CNPJ + tipo de operação (janela de datas; único)",
+    cpf_fiber_window: "CPF/CNPJ da Fibra (janela de datas; único)",
+    datasys_only: "Somente Datasys (operação que não exige Thalles)",
+    unmatched: "Sem vínculo entre Datasys e Thalles"
+  };
+  const matchMethodLabel = method => {
+    const codes = String(method || "").split(/,\s*/).filter(Boolean);
+    return codes.length ? codes.map(code => MATCH_METHOD_LABELS[code] || code).join(" | ") : MATCH_METHOD_LABELS.unmatched;
+  };
+  // Regra 4: pacote aprovado e documentação enviada são requisitos; pacote green sozinho não prova envio.
+  const DOCUMENTATION_LABELS = {
+    enviada: "Documentação liberada no histórico do Thalles",
+    nao_enviada: "Documentação não enviada (histórico do Thalles)",
+    ambigua: "Registros de documentação contraditórios — conferir",
+    sem_registro: "Sem registro de envio no histórico do Thalles"
+  };
+  function documentationLabel(result) {
+    if (!(Number(result.thallesRowCount) > 0)) return "Não aplicável (sem pacote Thalles)";
+    const label = DOCUMENTATION_LABELS[result.documentationEvidence] || "Sem registro de envio no histórico do Thalles";
+    return result.documentationPolicy === "green_comprova" && result.documentationEvidence !== "enviada"
+      ? label + " · política alternativa da gerência: pacote green aceito como envio" : label;
+  }
 
   const BR_DATE = iso => /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "";
   const ASSOCIATION_LABELS = {
@@ -123,12 +157,13 @@
       checks.planStatus || "sem dados",
       checks.serialStatus || "sem dados",
       (result.documentationTypes || []).join(", ") || "Não exigida",
+      documentationLabel(result),
       result.cbcfRequired ? "Sim" : "Não",
       result.cbcfRequired ? (result.cbcfSaleCheck?.label || "Aguardando consulta CBCF") : "Não aplicável",
       result.cbcfRequired ? cbcfDecisionEvidence(result) : "",
       result.cbcfRequired ? cbcfSearchesSummary(cbcfEvidence(result, context.cbcfByGsm)) : "",
       result.source || "",
-      result.mergeMethod || "sem vínculo",
+      matchMethodLabel(result.mergeMethod),
       (result.sourceRows?.datasys || []).join(", ") + ((result.sourceRows?.datasysAssociated || []).length
         ? " (plano associado ao produto: " + result.sourceRows.datasysAssociated.join(", ") + ")" : ""),
       (result.sourceRows?.thalles || []).join(", "),
@@ -180,6 +215,9 @@
       ["Indicador", "Quantidade"],
       ["Data de geração", generatedAt || new Date().toISOString()],
       ["Versão das regras", sourceSummary.rulesVersion || E.RULES_VERSION],
+      ["Documentação do Thalles (regra 4)", (sourceSummary.documentationPolicy || E.DEFAULT_DOCUMENTATION_POLICY) === "green_comprova"
+        ? "Política alternativa da gerência: pacote green aceito como envio"
+        : "Estrita: pacote aprovado + registro de documentação liberada (green sozinho não prova envio)"],
       ["Vendas auditadas (após exclusões)", summary.total],
       ["Aprovadas", summary.released],
       ["Com erro", summary.error],
@@ -259,5 +297,5 @@
     ];
   }
 
-  return { SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
+  return { MATCH_METHOD_LABELS, matchMethodLabel, documentationLabel, SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
 });

@@ -737,6 +737,34 @@ test("M13", "Item A / Fase 4: resposta CBCF da Fibra consultada só pelo CPF val
   assert.match(Match.describeAuditResult(fiberRow).reason, /regra 8/);
 });
 
+test("M14", "Painel: percentual nunca chega a 100% (nem some em 0%) antes da hora", () => {
+  assert.equal(Engine.safePercent(0, 0), "0%");
+  assert.equal(Engine.safePercent(0, 10), "0%");
+  assert.equal(Engine.safePercent(199, 200), "99%", "199 de 200 não é 100%");
+  assert.equal(Engine.safePercent(42, 44), "95%");
+  assert.equal(Engine.safePercent(1, 500), "<1%", "valor pequeno não vira 0%");
+  assert.equal(Engine.safePercent(200, 200), "100%");
+  assert.equal(Engine.safePercent(201, 200), "100%");
+});
+
+test("M15", "Relatório: método do vínculo e documentação do Thalles em linguagem do operador", () => {
+  assert.equal(Report.matchMethodLabel("transaction"), "Siebel/Protocolo (mesmo pedido nas duas fontes)");
+  assert.equal(Report.matchMethodLabel("cpf_fiber_window"), "CPF/CNPJ da Fibra (janela de datas; único)");
+  assert.equal(Report.matchMethodLabel(""), "Sem vínculo entre Datasys e Thalles");
+  assert.equal(Report.matchMethodLabel("codigo_novo"), "codigo_novo", "código desconhecido aparece como está");
+  const header = Report.SALE_HEADERS.indexOf("Método do vínculo");
+  const docHeader = Report.SALE_HEADERS.indexOf("Documentação no Thalles (regra 4)");
+  assert.ok(header > 0 && docHeader > 0);
+  const base = { id: "x1", errors: [], thallesRowCount: 1, mergeMethod: "gsm_cpf_plan_date", documentationPolicy: "estrita" };
+  assert.equal(Report.saleRow({ ...base, documentationEvidence: "enviada" }, {})[docHeader], "Documentação liberada no histórico do Thalles");
+  assert.equal(Report.saleRow({ ...base, documentationEvidence: "sem_registro" }, {})[docHeader], "Sem registro de envio no histórico do Thalles");
+  assert.equal(Report.saleRow({ ...base, documentationEvidence: "nao_enviada" }, {})[docHeader], "Documentação não enviada (histórico do Thalles)");
+  assert.equal(Report.saleRow({ ...base, thallesRowCount: 0, documentationEvidence: "" }, {})[docHeader], "Não aplicável (sem pacote Thalles)");
+  assert.match(Report.saleRow({ ...base, documentationEvidence: "sem_registro", documentationPolicy: "green_comprova" }, {})[docHeader],
+    /política alternativa da gerência/, "política alternativa fica explícita no relatório");
+  assert.equal(Report.saleRow(base, {})[header], "GSM + CPF/CNPJ + plano + data (únicos)");
+});
+
 // ---------------------------------------------------------------------------
 let passed = 0;
 for (const item of cases) {

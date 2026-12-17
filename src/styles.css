@@ -472,3 +472,64 @@ html.theme-animating body *::after{
   .progress-stats{font-size:10px}.progress-heading strong{font-size:15px}
   .sales-search input{font-size:16px}
 }
+/* ===== Both: avatar laranja com olhos e quatro estados (aguardando, trabalhando, problema, concluído).
+   O estado também aparece em texto ao lado (cor nunca é o único indicador); movimento reduzido desliga as animações. ===== */
+.both-avatar-wrap{flex:0 0 56px;width:56px;height:56px;display:grid;place-items:center}
+.both-avatar{display:block;width:100%;height:100%;overflow:visible}
+.both-avatar-small{width:44px;height:44px;flex:0 0 44px}
+.both-avatar .ba-face{fill:var(--orange)}
+.both-avatar .ba-halo{fill:none;stroke:#ffd8c7;stroke-width:2.5}
+.both-avatar .ba-sclera{fill:#fff}
+.both-avatar .ba-pupil{fill:#20232b}
+.both-avatar .ba-line{fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+.both-avatar .ba-mouth-o{fill:#7a2306}
+.both-avatar .ba-badge circle{stroke:#fff;stroke-width:2}
+.both-avatar .ba-badge path{fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.both-avatar .ba-badge-done circle{fill:var(--green)}
+.both-avatar .ba-badge-error circle{fill:var(--red)}
+.both-avatar .ba-eyes-done,.both-avatar .ba-eyes-error,.both-avatar .ba-mouth-smile,.both-avatar .ba-mouth-frown,.both-avatar .ba-mouth-o,.both-avatar .ba-badge{display:none}
+.both-avatar .ba-eye,.both-avatar .ba-pupil{transform-box:fill-box;transform-origin:center}
+.both-avatar[data-state="waiting"] .ba-eye{animation:ba-blink 5s infinite}
+.both-avatar[data-state="working"]{animation:ba-bob 1.5s ease-in-out infinite}
+.both-avatar[data-state="working"] .ba-halo{stroke:var(--orange);stroke-dasharray:12 7;transform-origin:32px 32px;animation:ba-spin 2.4s linear infinite}
+.both-avatar[data-state="working"] .ba-pupil{animation:ba-scan 1.5s ease-in-out infinite}
+.both-avatar[data-state="working"] .ba-mouth-flat{display:none}
+.both-avatar[data-state="working"] .ba-mouth-o{display:inline}
+.both-avatar[data-state="error"] .ba-halo{stroke:var(--red)}
+.both-avatar[data-state="error"] .ba-eyes,.both-avatar[data-state="error"] .ba-mouth-flat{display:none}
+.both-avatar[data-state="error"] .ba-eyes-error,.both-avatar[data-state="error"] .ba-mouth-frown,.both-avatar[data-state="error"] .ba-badge-error{display:inline}
+.both-avatar[data-state="done"] .ba-halo{stroke:var(--green)}
+.both-avatar[data-state="done"] .ba-eyes,.both-avatar[data-state="done"] .ba-mouth-flat{display:none}
+.both-avatar[data-state="done"] .ba-eyes-done,.both-avatar[data-state="done"] .ba-mouth-smile,.both-avatar[data-state="done"] .ba-badge-done{display:inline}
+@keyframes ba-blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.12)}}
+@keyframes ba-scan{0%,100%{transform:translateX(-2.6px)}50%{transform:translateX(2.6px)}}
+@keyframes ba-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes ba-spin{to{transform:rotate(360deg)}}
+.progress-heading>.progress-title{display:flex;align-items:center;gap:12px}
+.progress-title>div{display:grid;gap:5px}
+:root[data-theme="dark"] .both-avatar .ba-halo{stroke:#5a3a2c}
+:root[data-theme="dark"] .both-avatar[data-state="working"] .ba-halo{stroke:var(--orange)}
+:root[data-theme="dark"] .both-avatar[data-state="error"] .ba-halo{stroke:var(--red)}
+:root[data-theme="dark"] .both-avatar[data-state="done"] .ba-halo{stroke:var(--green)}
+/* Painel: seis indicadores (total, aprovadas, com erro, pendentes, ignoradas, conclusão real) e aviso
+   de qual auditoria está na tela (atual ou aberta do histórico). */
+.metrics{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media(max-width:1280px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.icon-gray{background:#eef0f3;color:#59616e}
+.icon-navy{background:#e9ebf3;color:#242833}
+.audit-context{margin:14px max(8vw,28px) 0;padding:10px 14px;border:1px solid #f0dfd6;border-left:4px solid var(--orange);border-radius:8px;background:#fffaf7;color:#4b535e;font-size:11px;line-height:1.5}
+.audit-context.historic{border-color:#e7d7a6;border-left-color:#c47a12;background:#fffbef}
+.audit-context[hidden]{display:none}
+:root[data-theme="dark"] .audit-context{background:#292621;border-color:#514137;color:#e4e8ee}
+@media(max-width:650px){.audit-context{margin-inline:14px}}
+/* Cabeçalho em telas estreitas: só o botão de tema vira ícone; "Entrar no Both" mantém o texto inteiro. */
+@media(max-width:420px){
+ .workspace-label{display:none}
+ #theme-toggle .theme-toggle-label{display:none}
+ #theme-toggle{width:30px;padding:0}
+ #central-login-toggle{width:auto;padding:0 9px;white-space:nowrap}
+ .central-login{margin-left:auto}
+}
+.progress-footer p,.audit-progress .progress-footer>p{margin:9px 0 0;color:#737b88;font-size:10px;line-height:1.5}
+:root[data-theme="dark"] .progress-footer p{color:#b8bec8}

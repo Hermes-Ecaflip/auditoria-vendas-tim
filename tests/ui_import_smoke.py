@@ -165,6 +165,27 @@ async def run() -> None:
                 # Só a venda consultável conta na barra: chega a 100% quando ela foi consultada.
                 assert progress_text.startswith("100%"), progress_text
                 assert "1 de 1 vendas consultáveis consultadas" in await page.locator("#progress-processed").inner_text()
+                # Painel: contagens, ignoradas fora dos totais e conclusão real (42 de 44 com decisão = 95%, nunca 100% com pendências).
+                metrics = {key: (await page.locator(f"#metric-{key}").inner_text()).strip()
+                           for key in ("total", "release", "errors", "pending", "ignored", "progress")}
+                assert metrics == {"total": "44", "release": "2", "errors": "40", "pending": "2", "ignored": "1", "progress": "95%"}, metrics
+                assert "2 pendente(s) impedem 100%" in await page.locator("#metric-progress-note").inner_text()
+                # Both: avatar com estado "concluído" e texto acessível; o painel não volta para "não conectado".
+                avatar = page.locator("#cbc-bot [data-both-avatar]")
+                assert await avatar.get_attribute("data-state") == "done", await avatar.get_attribute("data-state")
+                assert "concluiu" in (await avatar.get_attribute("aria-label") or ""), await avatar.get_attribute("aria-label")
+                assert await page.locator(".progress-title [data-both-avatar]").get_attribute("data-state") == "done"
+                assert "PENDÊNCIA" in await page.locator("#bot-status").inner_text()
+                context_text = await page.locator("#audit-context").inner_text()
+                assert context_text.startswith("Auditoria atual"), context_text
+                # Filtro por cliente (nome ou parte do CPF/CNPJ) e limpeza dos filtros.
+                await page.locator('button[data-view="overview"]').first.click()
+                await page.locator("#filter-customer").fill("cliente teste")
+                filtered = await page.locator("#filter-count").inner_text()
+                assert filtered.startswith("Mostrando ") and not filtered.startswith("Mostrando 44 "), filtered
+                await page.locator("#clear-filters").click()
+                assert (await page.locator("#filter-customer").input_value()) == ""
+                assert (await page.locator("#filter-count").inner_text()).startswith("Mostrando 44 de 44"), await page.locator("#filter-count").inner_text()
                 # Selecionar uma venda não recria a lista nem perde a rolagem.
                 await page.locator('button[data-view="conferencia"]').first.click()
                 await page.set_viewport_size({"width": 1280, "height": 800})
@@ -208,7 +229,20 @@ async def run() -> None:
                 )
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "44"
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
+                # Auditoria reaberta do histórico nunca aparece como a atual.
+                context_text = await page.locator("#audit-context").inner_text()
+                assert context_text.startswith("Histórico: auditoria salva em"), context_text
+                assert await page.locator("#audit-history option").first.inner_text() == "Auditoria aberta do histórico"
                 await page.locator('button[data-view="overview"]').first.click()
+                # Exportação só de erros: uma aba de vendas com as 40 vendas com erro (+ cabeçalho) e as instruções.
+                async with page.expect_download() as errors_info:
+                    await page.locator("#export-errors").click()
+                errors_path = test_data / "errors.xlsx"
+                await (await errors_info.value).save_as(errors_path)
+                with zipfile.ZipFile(errors_path) as errors_report:
+                    sheet_xml = errors_report.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                    assert sheet_xml.count("<row ") == 41, sheet_xml.count("<row ")
+                    assert 'name="Instruções"' in errors_report.read("xl/workbook.xml").decode("utf-8")
                 async with page.expect_download() as download_info:
                     await page.locator("#export-two-source").click()
                 download = await download_info.value
