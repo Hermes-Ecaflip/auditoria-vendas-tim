@@ -22,6 +22,16 @@ Regras `2026.12.17-r14`. São decisões do responsável sobre o terceiro relató
   - Só vale quando a venda não tem nenhum outro correspondente (mesmo protocolo, ou mesmo GSM/CPF até 15 dias). A troca de chip sozinha continua fora da auditoria.
   - No relatório real: 23 vendas. 3 eram vendas do Datasys sem pacote, e 20 eram pacotes de plano do Thalles que eram ignorados como troca de chip. Dessas, 17 vão ao CBCF.
 
+### Pacote green e pacote certo
+
+- **Pacote green comprova a liberação (decisão de 17/12/2026, G1):** o pacote aprovado (green) da venda indica que ela está liberada no Thalles.
+  - A opção "Pacote aprovado (green) comprova o envio da documentação" passa a vir marcada. Quem desmarcar volta à regra estrita, e a mudança fica registrada na auditoria.
+  - Registro explícito de "documentação não enviada", ou registros contraditórios no histórico, continuam pendentes.
+  - Auditorias antigas reabertas mantêm o resultado gravado.
+- **Pacote certo quando o cliente tem várias vendas no mesmo dia:** o vínculo alternativo (sem protocolo comum) só junta venda e pacote do mesmo grupo: produto (aparelho/acessório), plano ou Fibra.
+  - Antes, a venda de aparelho ou acessório podia "pegar" o pacote da migração do mesmo cliente (mesmo GSM, CPF, plano e data). A venda de plano ficava sem pacote, e a de aparelho era julgada pelo pacote errado.
+  - Na venda de aparelho ou acessório, o plano da linha não impede o vínculo com o pacote do produto (`fid_base`).
+
 ## 1.2.1 — 17/12/2026
 
 Regras `2026.12.17-r13`. Correções feitas a partir do terceiro relatório real conferido pelo responsável. O relatório tinha a observação dele em cada linha, e cada mudança foi medida contra essas observações, só com contagens agregadas e sem dados de cliente. As decisões tomadas pelo responsável nessa conferência estão marcadas como "decisão de 17/12/2026".

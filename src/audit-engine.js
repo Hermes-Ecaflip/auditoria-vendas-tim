@@ -931,7 +931,7 @@
   // "green_comprova": decisão registrada da gerência de aceitar o pacote green como prova do envio.
   // Não é escolha do sistema: muda só por ação do usuário, fica gravada na auditoria e aparece no relatório.
   const DOCUMENTATION_POLICIES = ["estrita", "green_comprova"];
-  const DEFAULT_DOCUMENTATION_POLICY = "estrita";
+  const DEFAULT_DOCUMENTATION_POLICY = "green_comprova";
   const UNMATCHED_PENDING_LABELS = {
     fora_periodo_thalles: "Fora do período do Thalles",
     pacote_vinculado_outra_venda: "Pacote do cliente vinculado a outra venda",

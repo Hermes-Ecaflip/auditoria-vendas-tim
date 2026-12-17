@@ -83,7 +83,12 @@
       const diff = Math.abs(dayNumber(a) - dayNumber(b));
       return Number.isFinite(diff) && diff <= window;
     };
-    const addTier = (keyOf, method, allowDifferentTransactions, requireMissingGsm = false, dateWindow = 0) => {
+    // Mesmo cliente com várias vendas no mesmo dia (ex.: plano + aparelho): cada venda só pode receber pacote do
+    // mesmo grupo — produto (aparelho/acessório), plano ou Fibra. Sem isso a venda do aparelho podia "pegar" o
+    // pacote da migração (mesmo GSM, CPF, plano e data) e a venda do plano ficava sem pacote.
+    const productGroupOf = row => { const family = familyOf(row); return family === "aparelho" || family === "acessorio" ? "produto" : family; };
+    const addTier = (baseKeyOf, method, allowDifferentTransactions, requireMissingGsm = false, dateWindow = 0) => {
+      const keyOf = method === "imei_unique" ? baseKeyOf : row => { const key = baseKeyOf(row); return key ? key + "|" + productGroupOf(row) : ""; };
       const leftIndex = indexRows(datasys, keyOf, reservedDatasys);
       const rightIndex = indexRows(thalles, keyOf, reservedThalles);
       for (const [key, leftRows] of leftIndex) {
@@ -203,8 +208,10 @@
         if (leftGsm && rightGsm && leftGsm !== rightGsm) continue;
         // Plano: pode faltar em uma fonte, mudar só a versão do catálogo ou vir com nome genérico no Datasys
         // ("TIM CONTROLE" × "TIM Controle Smart", plansCompatible). Plano realmente diferente não vincula.
+        // Aparelho/acessório vendido na base: o plano é só o da linha do cliente e não identifica o pacote do produto.
         const leftPlan = planOf(left.row), rightPlan = planOf(right.row);
-        if (leftPlan && rightPlan && leftPlan !== rightPlan && !plansCompatible(left.row?.plan, right.row?.plan)) continue;
+        if (leftPlan && rightPlan && leftPlan !== rightPlan && !plansCompatible(left.row?.plan, right.row?.plan) &&
+          linkFamily(left.row) !== "produto_base") continue;
         const leftTransaction = transactionOf(left.row), rightTransaction = transactionOf(right.row);
         matches.set(left.index, {
           row: right.row, index: right.index,

@@ -18,7 +18,9 @@ A matriz oficial vigente está em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md` (reg
 
 ## G1 — O que comprova o envio da documentação no Thalles (regra 4) · **CRÍTICO**
 
-> **1.2.1:** a tela tem a opção "Pacote aprovado (green) comprova o envio da documentação". Desmarcada (padrão) = alternativa 1 (estrita). Marcar é a decisão da gerência e fica registrada na auditoria. No terceiro relatório real, **603 vendas** ficam pendentes só por esta regra.
+> **Decidido em 17/12/2026 (responsável, 1.2.2):** "quando o pacote está green, é porque a venda está liberada no sistema Thalles" — desde que seja o pacote certo da venda (o mesmo cliente pode ter várias vendas e vários pacotes no mesmo dia). A opção "Pacote aprovado (green) comprova o envio da documentação" passa a vir **marcada** (padrão `green_comprova`); desmarcar volta à alternativa 1 (estrita) e fica registrado na auditoria. Registro explícito de documentação não enviada ou contraditória continua pendente. Para achar o pacote certo, o vínculo alternativo só junta venda e pacote do mesmo grupo (produto, plano ou Fibra). Testes: `test_regras_gerencia.js` M01, M03 e N19.
+>
+> **1.2.1:** a tela tinha a opção desmarcada (estrita); no terceiro relatório real, 603 vendas ficavam pendentes só por esta regra.
 
 **Problema.** A regra 4 diz: "pacote aprovado e documentação enviada são requisitos; pacote verde sozinho não prova envio". O relatório exportado do Thalles, porém, não tem uma coluna que registre o envio da documentação. A única evidência explícita encontrada é o texto "Documento liberado" no "Histórico de Alterações".
 
