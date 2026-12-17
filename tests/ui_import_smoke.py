@@ -77,6 +77,7 @@ async def run() -> None:
             ["GSM", "Nome Cliente", "Loja", "Vendedor", "Pedido", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação", "Grupo Estoque", "Serial", "Número do Contrato"],
             ["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "APARELHOS", "350000035643804", ""],
             ["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "PV-9002", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", ""],
+            ["61999990003", "Cliente Aguardando", "Loja Teste", "Ana Teste", "PV-9003", "PV-9003", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", ""],
             ["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", "123456"],
         ] + [
             # Volume para testar a rolagem da lista: vendas sem nenhum pacote no Thalles (erro "Sem pacote no Thalles").
@@ -90,8 +91,10 @@ async def run() -> None:
             released = "alterado por Analista Ficticio em 09/12/2026 10:05 Documento liberado"
             writer.writerow(["GSM", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação", "IMEI", "Número do Contrato", "Histórico de Alterações"])
             writer.writerow(["61999990000", "Cliente Teste", "Loja Teste", "Ana Teste", "PV-9001", "09/12/2026", "", "Green", "Venda de aparelho", "350000035643804", "", released])
-            # Mesmo GSM da venda "Cliente Pendente", mas outro plano: há candidato sem vínculo seguro → pendente.
-            writer.writerow(["61999990002", "Cliente Thales", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Controle", "Green", "Ativação", "", "", released])
+            # Pacotes ainda não aprovados no Thalles (status Pending): as duas vendas ficam pendentes, não vão ao CBCF.
+            # (Venda sem pacote que confira e pacote sem venda são erro desde a decisão de 17/12/2026.)
+            writer.writerow(["61999990002", "Cliente Pendente", "Loja Teste", "Ana Teste", "PV-9002", "09/12/2026", "TIM Black", "Pending", "Ativação", "", "", ""])
+            writer.writerow(["61999990003", "Cliente Aguardando", "Loja Teste", "Ana Teste", "PV-9003", "09/12/2026", "TIM Black", "Pending", "Ativação", "", "", ""])
             writer.writerow(["61999990004", "Troca de chip ignorada", "Loja Teste", "Ana Teste", "PV-9004", "09/12/2026", "", "Green", "troca_tit", "", "", ""])
             writer.writerow(["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "123456", released])
 
@@ -280,7 +283,7 @@ async def run() -> None:
                 await page.evaluate("() => { delete window.pywebview; }")
                 assert not page_errors, page_errors
                 print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO "
-                      "(fidelização no dia 1 de 15, lote com auditId/batchId); 2 pendentes com candidato; 40 sem par concluídas como erro; "
+                      "(fidelização no dia 1 de 15, lote com auditId/batchId); 2 pendentes com pacote não aprovado; 40 sem par concluídas como erro; "
                       "troca de titularidade só na aba Ignorados; seleção preserva rolagem; celular sem rolagem horizontal; "
                       "Resumo + 7 abas + Ignorados + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha.")
                 await browser.close()

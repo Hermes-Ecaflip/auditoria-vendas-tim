@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versões 1.2.1 a 1.2.3 (regras `2026.12.17-r15`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 a 1.2.3 (regras `2026.12.17-r16`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
 > - venda duplicada;
 > - pacote a mais sem venda;
 > - Fibra sem pacote decidida pelo CBCF;
@@ -266,9 +266,11 @@ Depois dos vínculos, cada registro sem par recebe uma conclusão:
 | Pacote do Thalles sem nenhuma venda livre do mesmo GSM ou CPF/CNPJ | Erro — **Não lançada no Datasys** |
 | Venda do Datasys sem par em data **fora do período coberto pelo Thalles** importado (pela "Data de Criação" dos pacotes) | Pendente — **Fora do período do Thalles** (exportar o Thalles do mesmo período). A falta do contrato nesse relatório também não vira "Documentação não enviada". Desde 1.1.8 |
 | Venda do Datasys de operação não classificada (TIM Play…) sem pacote | Pendente — **Operação não classificada — análise manual**. Desde 1.1.8 |
-| Venda do Datasys sem pacote livre, mas o cliente (GSM/CPF) tem pacote até 3 dias da venda já vinculado a outra venda | Pendente — **Pacote do cliente vinculado a outra venda** (item lançado com protocolo próprio no mesmo atendimento ou lançamento repetido). Desde 1.1.8 |
+| Venda do Datasys sem pacote livre, mas o cliente (GSM/CPF) tem pacote até 3 dias da venda já vinculado a outra venda | Erro — **Sem pacote no Thalles** (a venda não tem pacote próprio). Dependente continua pendente — **Pacote do cliente vinculado a outra venda** (pode estar no pacote da linha titular). Desde 1.2.3 |
 | Venda do Datasys sem nenhum pacote livre do mesmo GSM ou CPF/CNPJ (demais casos) | Erro — **Sem pacote no Thalles** |
-| Existe candidato do mesmo GSM/CPF do outro lado, mas sem vínculo seguro | Pendente de vínculo (revisão manual) |
+| Existe candidato do mesmo GSM/CPF do outro lado, mas ele não confere com a venda (protocolo, plano ou data) | Erro dos dois lados: a venda do Datasys fica **Sem pacote no Thalles** (o pacote candidato aparece no motivo) e o pacote do Thalles fica **Não lançada no Datasys**. Par único do mesmo tipo e plano até 15 dias conta uma vez só (item G), como **Sem pacote no Thalles**. Decisão do responsável de 17/12/2026, desde 1.2.3 |
+| Produto da base (aparelho ou acessório) sem pacote no Thalles | Erro — **Sem pacote no Thalles**. Aparelho da aba Diversos sem indicação de pré-pago continua pendente. Desde 1.2.3 |
+| Venda vinculada a pacote green que não traz número de contrato, com o contrato do Datasys ausente em todo o relatório Thalles | Erro — **Contrato não gerado no Thalles**. Se o pacote traz outro número de contrato: pendente — **Contrato do pacote no Thalles diferente do Datasys — conferir**. Desde 1.2.3 |
 
 O Thalles não tem nome do cliente: registros só do Thalles usam o nome do Datasys com o mesmo CPF/CNPJ ou GSM.
 
@@ -858,7 +860,7 @@ Exemplos de interpretação:
 
 | Situação | Tratamento |
 |---|---|
-| Datasys e Thalles sem protocolo comum, sem fallback único | Pendente de vínculo; não aprovar pelo GSM sozinho. |
+| Datasys e Thalles sem protocolo comum, sem fallback único | Não aprovar pelo GSM sozinho. Desde 1.2.3: venda sem pacote que confira é **Sem pacote no Thalles** e pacote sem venda que confira é **Não lançada no Datasys** (erro). |
 | Mais de um pacote com mesma chave, campos divergentes | Revisão manual de duplicidade. |
 | Status Thalles diferente de Green | Pendente de liberação no Thalles. |
 | Contrato exato não localizado no CBCF | Erro de fidelidade se a venda exigir CBCF; conferir o número e a criação. |

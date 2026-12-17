@@ -216,7 +216,7 @@ test("R15", "Vínculos alternativos: mesmo IMEI, mesmo contrato e upgrade com at
   assert.equal(notLaunched[0].customer, "Cliente Upgrade", "nome buscado no Datasys pelo CPF");
   assert.equal(audit.results.filter(row => Engine.categoryOf(row, {}) === "pending" && !row.cbcfRequired).length, 0, "nenhuma pendência sem CBCF");
 });
-test("R16", "Sem par: fora do período, sem pacote no Thalles e candidato ambíguo continua pendente", () => {
+test("R16", "Sem par: fora do período sai; sem pacote é erro; candidato que não confere (plano e data) é erro dos dois lados (decisão de 17/12/2026)", () => {
   const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente"],
     ["61990000021", "2026900000021", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "Com par"],
     ["61990000022", "", "2026-12-01", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "90000000200", "Sem pacote"],
@@ -229,10 +229,11 @@ test("R16", "Sem par: fora do período, sem pacote no Thalles e candidato ambíg
   assert.equal(reasons(audit).fora_do_periodo, 1, "pacote de 18/11 fora do período 02–10/12");
   const noPackage = audit.results.find(row => row.customer === "Sem pacote");
   assert.equal(Engine.resultState(noPackage, {}).label, "Sem pacote no Thalles");
-  // Mesmo GSM/CPF dos dois lados, mas plano e data diferentes: não há vínculo seguro.
+  // Mesmo GSM/CPF dos dois lados, mas plano e data diferentes: não há vínculo. Decisão do responsável (17/12/2026):
+  // venda sem pacote no Thalles e pacote sem venda no Datasys são erro.
   const ambiguous = audit.results.filter(row => row.customer === "Ambíguo");
   assert.equal(ambiguous.length, 2);
-  ambiguous.forEach(row => assert.equal(Engine.categoryOf(row, {}), "pending"));
+  assert.deepEqual(ambiguous.map(row => Engine.resultState(row, {}).label).sort(), ["Não lançada no Datasys", "Sem pacote no Thalles"]);
 });
 // ---- Correções do relatório real nº 2 (dados sintéticos com o mesmo formato) ----
 const DS2 = ["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Fone Cliente", "Tipo Produto", "Grupo Estoque", "Cod Produto", "Serial"];
@@ -308,7 +309,7 @@ test("N6", "Pacote Thalles combinado (migração + troca de chip) continua no es
   assert.notEqual(row.mergeMethod, "unmatched");
   assert.equal(require("../src/audit-match.js").isChipSwapOperation({ operation: "trc_chip" }), true, "troca de chip pura continua fora");
 });
-test("N7", "Sem pacote livre, mas pacote do cliente no mesmo dia já comprova outra venda: pendente, não erro", () => {
+test("N7", "Sem pacote livre e o pacote do cliente no mesmo dia já comprova outra venda: erro Sem pacote no Thalles (decisão de 17/12/2026)", () => {
   const audit = audit2(
     [["61990000110", "2026800000110", "2026-11-12", "PORTABILIDADE CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000300", "Mesmo atendimento", "", "", "", "", "", ""],
      ["", "2026800000111", "2026-11-12", "ACESSÓRIOS TIM", "", "LOJA CENTRO", "90000000300", "Mesmo atendimento", "", "", "AC", "ACESSORIOS TIM", "4014927", ""],
@@ -316,7 +317,8 @@ test("N7", "Sem pacote livre, mas pacote do cliente no mesmo dia já comprova ou
     [["61990000110", "90000000300", "95110", "ativ_cont_fat", "TIM Controle Smart 9 0", "green", "C1", "2026800000110", "", "12/11/2026 10:00", "12112026"],
      ["61990000150", "90000000500", "95111", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000950", "", "10/11/2026 10:00", "10112026"]]);
   const accessory = byCustomer(audit, "Mesmo atendimento").find(row => row.mergeMethod === "unmatched");
-  assert.equal(Engine.resultState(accessory, {}).label, "Pacote do cliente vinculado a outra venda");
+  assert.equal(Engine.resultState(accessory, {}).label, "Sem pacote no Thalles");
+  assert.equal(accessory.missingRecordFrom, "pacote_vinculado_outra_venda");
   assert.equal(byCustomer(audit, "Seguro").length, 0, "garantia/seguro fica fora da auditoria");
   assert.equal(audit.sourceSummary.ignoredReasons.garantia_seguro, 1);
 });
@@ -458,14 +460,21 @@ test(25, "Thalles duplicado com conflito fica pendente", () => {
 });
 // Regra oficial 2.4: a ausência do número do contrato no Thalles não é erro por si só (pendente para conferência).
 // "Documentação não enviada" só é erro quando o Thalles registra o não envio (tests/test_regras_gerencia.js).
-test(26, "Contrato do Datasys ausente no pacote Thalles aprovado fica pendente, sem erro", () => {
+test(26, "Pacote green sem contrato e contrato do Datasys fora do Thalles: erro 'Contrato não gerado'; contrato diferente fica pendente", () => {
+  // Decisão do responsável (17/12/2026): a venda que não gera contrato no Thalles é erro.
   const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "" }] });
   const audit = run([s], { cbcf: "fidelity_in_window" });
   const row = only(audit, s);
   assert.equal(row.documentationMissing, true);
-  assert.deepEqual(row.errors, []);
-  assert.equal(category(audit, row), "pending");
-  assert.equal(Engine.resultState(row).label, "Contrato do Datasys não consta no Thalles");
+  assert.equal(row.contractNotGenerated, true);
+  assert.equal(category(audit, row), "error");
+  assert.equal(Engine.resultState(row).label, "Contrato não gerado no Thalles");
+  // O pacote traz outro número de contrato: o contrato foi gerado; a diferença fica para conferência.
+  const other = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "70999999" }] });
+  const auditOther = run([other], { cbcf: "fidelity_in_window" });
+  const rowOther = only(auditOther, other);
+  assert.deepEqual(rowOther.errors, []);
+  assert.equal(Engine.resultState(rowOther).label, "Contrato do pacote no Thalles diferente do Datasys — conferir");
 });
 test(27, "Falha técnica de CBCF fica pendente", () => {
   const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });

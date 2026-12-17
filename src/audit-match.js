@@ -1170,6 +1170,8 @@
           ? "Solicitar à loja o envio do pacote/documentação da venda no Thalles; se a venda não ocorreu, corrigir o lançamento no Datasys."
           : item.unmatchedConclusion === "nao_lancada_datasys"
           ? "Solicitar à loja o lançamento da venda no Datasys (ou justificar o pacote do Thalles sem venda) e reprocessar."
+          : item.contractNotGenerated
+          ? "Conferir com a loja por que o pacote não gerou o contrato da venda no Thalles e regularizar o envio; depois reprocessar a venda."
           : documentationMissing
           ? "Solicitar à loja o envio da documentação no Thalles. Após o envio e a aprovação (status green), reprocessar a venda."
           : errors.some(error => normalizeHeader(error).includes("pacotereprovadonothalles"))
@@ -1334,7 +1336,7 @@
     if (item.documentationMissing) {
       return {
         reason: appendLineInfo("Pacote aprovado (green), mas o número do contrato do Datasys (" + (item.expectedContractNumber || "não informado") +
-          ") não consta no relatório Thalles. Número de contrato ausente não é erro por si só (regra 2.4)." + duplicateNote),
+          ") não consta no relatório Thalles" + (item.thallesContractDiffers ? "; o pacote traz outro número de contrato (o contrato foi gerado, mas não confere com o Datasys)." : ".") + duplicateNote),
         action: "Conferir no Thalles se a documentação do contrato foi enviada e se o número foi registrado no pacote."
       };
     }

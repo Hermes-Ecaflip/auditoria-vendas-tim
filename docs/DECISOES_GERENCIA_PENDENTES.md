@@ -109,7 +109,7 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 
 **Código dependente.** `unmatchedConclusion === "sem_pacote_produto_base"` em `resultState`.
 
-**Provisório (seguro).** Pendente, com o motivo "Produto da base sem pacote no Thalles — regra a confirmar". Teste: `test_regras_gerencia.js` T20.
+**Decidido (17/12/2026, versão 1.2.3).** O responsável definiu: "quando a venda não gera contrato no Thalles ou não tem a venda no Datasys, é erro". Produto da base sem pacote é erro "Sem pacote no Thalles". O aparelho da aba Diversos sem indicação de pré-pago (G5) continua pendente. Teste: `test_regras_gerencia.js` T20.
 
 ---
 
@@ -231,4 +231,4 @@ Motivo de Fibra nunca vale para venda móvel.
 ## Pendências operacionais (não são regra comercial)
 
 - **"Fora do período do Thalles"** (32 vendas no conjunto 2): a data da venda não está coberta pelo relatório do Thalles importado. Exporte o Thalles cobrindo todo o período do Datasys.
-- **"Pendente de vínculo"** e **"Sem vínculo e sem GSM"**: faltam chaves para casar Datasys e Thalles com segurança. A conferência é manual; o sistema não escolhe um par ambíguo (item G da missão).
+- **Venda sem pacote e pacote sem venda** (antes "Pendente de vínculo", "Sem vínculo e sem GSM" e "pacote candidato"): desde 1.2.3 são erro, por decisão do responsável (17/12/2026): a venda do Datasys sem pacote que confira fica "Sem pacote no Thalles" e o pacote do Thalles sem venda que confira fica "Não lançada no Datasys". O sistema continua sem escolher um par ambíguo: o pacote candidato aparece no motivo para conferência. Continuam pendentes o dependente cujo pacote do cliente é o da linha titular, a Fibra (o CBCF decide), a venda fora do período do Thalles e a operação não classificada.
