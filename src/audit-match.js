@@ -1106,7 +1106,9 @@
           ? " nos campos: " + item.duplicateConflictFields.join(", ") : "") + "."
       : "")
       + (item.possibleDuplicate && item.duplicateOccurrence !== true ? " Existe outro lançamento do mesmo cliente, operação e plano em até 15 dias (protocolo diferente), marcado como venda duplicada; esta é a ocorrência auditada." + repeatNote : "")
-      + (item.contractShowsMigration ? " No Thalles a operação consta como migração; como a linha já tinha um plano, é troca de plano/upgrade (não é divergência)." : "");
+      + (item.contractShowsMigration ? " No Thalles a operação consta como migração; como a linha já tinha um plano, é troca de plano/upgrade (não é divergência)." : "")
+      + (item.chipSwapEvidence === "thalles" ? " Venda feita com troca de chip: o pacote de troca de chip do Thalles, da mesma linha, comprova a venda." : "")
+      + (item.chipSwapEvidence === "datasys" ? " Venda feita com troca de chip: o lançamento de troca de chip no Datasys, da mesma linha, conta como o lançamento da venda." : "");
 
     if (item.duplicateOccurrence === true) {
       return {

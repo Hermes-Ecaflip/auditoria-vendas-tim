@@ -2,7 +2,7 @@
 
 ## 1.2.2 — 17/12/2026
 
-Regras `2026.12.17-r14`. São duas decisões do responsável sobre o terceiro relatório real, medidas só com contagens agregadas.
+Regras `2026.12.17-r14`. São decisões do responsável sobre o terceiro relatório real, medidas só com contagens agregadas.
 
 ### Menos pendências e erros falsos
 
@@ -15,6 +15,12 @@ Regras `2026.12.17-r14`. São duas decisões do responsável sobre o terceiro re
   - Quando o Datasys informa o "Plano Antigo", ele decide a operação, mesmo que a modalidade ou o contrato digam o contrário. Exemplo: "UPGRADE PÓS-PÓS" saindo de "TIM PRÉ" é migração.
   - Troca de plano no Datasys com pacote de migração no Thalles é a mesma operação, e o motivo registra que no Thalles consta migração.
   - O pacote de migração sem venda, da linha que tem troca de plano/upgrade no Datasys, deixa de ser "Não lançada no Datasys". Antes isso valia só para o plano Família; agora vale para qualquer plano.
+- **Venda feita com troca de chip (decisão de 17/12/2026):** ativação, migração, troca de plano, aparelho ou acessório feitos junto com a troca de chip estavam corretos, mas ficavam como erro, pendentes ou fora da auditoria.
+  - Às vezes a venda está num sistema e o outro registrou só a troca de chip da mesma linha (mesmo protocolo, ou mesmo GSM até 3 dias). Nesse caso a troca de chip vale como evidência da venda.
+  - O pacote `trc_chip` do Thalles comprova a venda do Datasys. O lançamento "TROCA DE CHIP" do Datasys conta como o lançamento do pacote de plano, aparelho ou acessório do Thalles.
+  - A operação, o produto e a exigência de CBCF vêm da venda. Os campos (plano, IMEI) não são comparados com o registro da troca de chip.
+  - Só vale quando a venda não tem nenhum outro correspondente (mesmo protocolo, ou mesmo GSM/CPF até 15 dias). A troca de chip sozinha continua fora da auditoria.
+  - No relatório real: 23 vendas. 3 eram vendas do Datasys sem pacote, e 20 eram pacotes de plano do Thalles que eram ignorados como troca de chip. Dessas, 17 vão ao CBCF.
 
 ## 1.2.1 — 17/12/2026
 

@@ -958,6 +958,58 @@ test("N14", "Pacote de migração (plano individual) sem venda, com troca de pla
   assert.ok(audit.ignoredList.some(item => item.reason === "upgrade_familia_migracao"));
 });
 
+const CHIP_DS = { operation: "TROCA_CHIP", modality: "TROCA DE CHIP POS", plan: "TIM Black" };
+const CHIP_TH = { operation: "trc_chip", plan: "TIM Black" };
+test("N15", "Troca de plano feita com troca de chip: o pacote de troca de chip do Thalles comprova a venda (não é erro nem pendente)", () => {
+  const s = sale({ datasys: [{ operation: "TRC_PLANO", modality: "UPGRADE PÓS-PÓS", plan: "TIM Black A" }], thalles: [CHIP_TH] });
+  const audit = run([s], { cbcf: IN_WINDOW });
+  const row = only(audit, s);
+  assert.equal(row.transactionMatched, true);
+  assert.equal(row.chipSwapEvidence, "thalles");
+  assert.equal(row.primaryOperation, "Troca de plano");
+  assert.deepEqual(row.errors, []);
+  assert.equal(category(row), "released");
+  assert.match(Match.describeAuditResult(row).reason, /troca de chip/);
+  assert.ok(!audit.ignoredList.some(item => item.reason === "troca_chip"), "o pacote de troca de chip deixa de ser ignorado");
+});
+test("N16", "Aparelho, acessório, migração e ativação com troca de chip (mesma linha, protocolo diferente, até 3 dias) também contam", () => {
+  const n = 9511;
+  const device = sale({ gsm: gsmOf(n), cpf: cpf(n), datasys: [DEVICE(n)], thalles: [] });
+  const deviceChip = sale({ gsm: gsmOf(n), cpf: cpf(n), protocol: "2-99511", datasys: [], thalles: [{ ...CHIP_TH, date: "2026-11-11 10:00:00" }] });
+  const accessory = sale({ datasys: [ACCESSORY], thalles: [CHIP_TH] });
+  const migration = sale({ datasys: [{ operation: "MIGR_PRE_POS", modality: "MIGRAÇÃO PRÉ-PÓS", plan: "TIM Black" }], thalles: [CHIP_TH] });
+  const activation = sale({ datasys: [ATIV], thalles: [CHIP_TH] });
+  const audit = run([device, deviceChip, accessory, migration, activation]);
+  const deviceRow = audit.results.find(item => item.gsm === gsmOf(n));
+  assert.equal(deviceRow.transactionMatched, true);
+  assert.equal(deviceRow.chipSwapEvidence, "thalles");
+  assert.equal(deviceRow.eligibleKind, "aparelho");
+  assert.deepEqual(deviceRow.errors, [], "o pacote de troca de chip não tem IMEI: os campos não são comparados com ele");
+  [accessory, migration, activation].forEach(item => {
+    const row = only(audit, item);
+    assert.equal(row.chipSwapEvidence, "thalles", item.name);
+    assert.notEqual(category(row), "error", item.name);
+  });
+  assert.equal(only(audit, accessory).eligibleKind, "acessorio_tim");
+});
+test("N17", "Venda lançada no Datasys só como troca de chip, com pacote de migração no Thalles: conta como a venda (com CBCF)", () => {
+  const s = sale({ datasys: [CHIP_DS], thalles: [{ operation: "migr_pre_pos_fat", plan: "TIM Black" }] });
+  const waiting = run([s]);
+  const row = only(waiting, s);
+  assert.equal(row.chipSwapEvidence, "datasys");
+  assert.equal(row.transactionMatched, true);
+  assert.equal(row.eligibleKind, "plano");
+  assert.equal(row.cbcfRequired, true);
+  assert.equal(state(row).label, "Aguardando consulta CBCF");
+  assert.equal(category(only(run([s], { cbcf: IN_WINDOW }), s)), "released");
+});
+test("N18", "Troca de chip sozinha (Datasys e Thalles) continua fora da auditoria", () => {
+  const s = sale({ datasys: [CHIP_DS], thalles: [CHIP_TH] });
+  const audit = run([s]);
+  assert.equal(byName(audit, s).length, 0);
+  assert.equal(audit.ignoredList.filter(item => item.reason === "troca_chip").length, 2);
+});
+
 for (const item of cases) {
   try {
     item.fn();
