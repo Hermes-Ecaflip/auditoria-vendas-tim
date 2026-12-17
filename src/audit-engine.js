@@ -875,7 +875,8 @@
     fidelity_active_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     no_fidelity_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     fidelity_cancelled: "Fidelização criada no prazo e depois cancelada — regra aguardando a gerência",
-    contract_cancelled: "Contrato cancelado no CBCF — regra de cancelamento aguardando a gerência"
+    contract_cancelled: "Contrato cancelado no CBCF — regra de cancelamento aguardando a gerência",
+    fiber_document_not_found: "Fibra sem GSM: nenhum contrato pelo CPF — consultar de novo"
   };
   // Venda exigida no CBCF que ainda não pode ser enviada (motivo explícito em vez de "aguardando" sem fim).
   const CBCF_BLOCKED_LABELS = {
@@ -1684,6 +1685,14 @@
       const evidence = cbcfEvidenceFromItem(item);
       target.cbcfByGsm[gsm] = evidence;
       results.forEach(row => { if (digits(row.gsm) === gsm && saleIds.has(String(row.id))) row.cbcfBatch = evidence; });
+      evidenceApplied += 1;
+    });
+    // Fibra consultada só pelo CPF/CNPJ (sem GSM): a evidência fica na própria venda, não em cbcfByGsm.
+    (Array.isArray(response.documentResults) ? response.documentResults : []).forEach(item => {
+      const ids = (Array.isArray(item.saleIds) ? item.saleIds : []).map(String).filter(id => saleIds.has(id));
+      if (!ids.length) return;
+      const evidence = cbcfEvidenceFromItem(item);
+      results.forEach(row => { if (ids.includes(String(row.id))) row.cbcfBatch = { ...evidence, lookup: "document" }; });
       evidenceApplied += 1;
     });
     (Array.isArray(response.saleChecks) ? response.saleChecks : []).forEach(check => {

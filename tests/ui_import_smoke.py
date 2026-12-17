@@ -168,7 +168,13 @@ async def run() -> None:
                 # Selecionar uma venda não recria a lista nem perde a rolagem.
                 await page.locator('button[data-view="conferencia"]').first.click()
                 await page.set_viewport_size({"width": 1280, "height": 800})
-                await page.evaluate("document.querySelector('#sales-rows').scrollIntoView({block: 'start'})")
+                # Durante uma animação (entrada da tela, scroll-behavior:smooth) o Playwright considera o item
+                # "instável" e repete o clique forçando outro alinhamento (block end/center), o que mudaria a
+                # rolagem da lista por causa do teste, não do aplicativo. Espera as animações finitas e rola sem animação.
+                await page.evaluate("""() => Promise.all(document.getAnimations()
+                  .filter(animation => animation.effect && animation.effect.getTiming().iterations !== Infinity)
+                  .map(animation => animation.finished.catch(() => null)))""")
+                await page.evaluate("document.querySelector('#sales-rows').scrollIntoView({block: 'start', behavior: 'instant'})")
                 await page.evaluate("document.querySelector('#sales-rows').scrollTop = 400")
                 before = await page.evaluate("document.querySelector('#sales-rows').scrollTop")
                 assert before > 0, "lista sem rolagem suficiente para o teste"

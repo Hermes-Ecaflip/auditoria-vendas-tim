@@ -709,6 +709,34 @@ test("M12", "Item A / regra 15: Fibra é consultada pelo CPF mesmo sem GSM; vend
   assert.equal(category(only(audit2, dependent)), "released", "dependente vinculado não precisa de GSM (não vai ao CBCF)");
 });
 
+test("M13", "Item A / Fase 4: resposta CBCF da Fibra consultada só pelo CPF vale por venda; sem contrato pelo CPF fica pendente e é reconsultada", () => {
+  const FIBER = { operation: "ATIV_FIBRA", modality: "Ativação Ultrafibra", plan: "TIM Ultrafibra 500 Mega" };
+  const TH_FIBER = { operation: "Ativação", plan: "TIM Ultrafibra 500 Mega" };
+  const fiber = sale({ gsm: "", contract: "", datasys: [FIBER], thalles: [{ ...TH_FIBER, gsm: "" }] });
+  const other = sale({ gsm: "", contract: "", datasys: [FIBER], thalles: [{ ...TH_FIBER, gsm: "" }] });
+  const audit = run([fiber, other]);
+  const fiberRow = only(audit, fiber), otherRow = only(audit, other);
+  const target = { auditId: "a-1", batchId: "b-1", results: audit.results, cbcfByGsm: {} };
+  const otherBefore = JSON.stringify(otherRow.cbcfSaleCheck);
+  const response = {
+    auditId: "a-1", batchId: "b-1", results: [], consultedOn: "2026-12-16",
+    documentResults: [{ item: 1, lookup: "document", saleIds: [String(fiberRow.id), String(otherRow.id)], status: "no_contract_found",
+      contracts: [], personSearches: [{ status: "completed", clientCount: 0, noResultConfirmed: true, documentMasked: "***0108" }] }],
+    saleChecks: [{ saleId: String(fiberRow.id), status: "fiber_document_not_found", label: "Nenhum contrato de Fibra pelo CPF/CNPJ" },
+      { saleId: String(otherRow.id), status: "fidelity_in_window", label: "não pedida neste lote" }]
+  };
+  const outcome = Engine.applyCbcfBatchResponse(target, response, { auditId: "a-1", batchId: "b-1", gsms: [], saleIds: [String(fiberRow.id)] });
+  assert.deepEqual([outcome.applied, outcome.evidenceApplied, outcome.checksApplied], [true, 1, 1]);
+  assert.equal(fiberRow.cbcfBatch.lookup, "document", "evidência gravada na venda, não em cbcfByGsm");
+  assert.deepEqual(Object.keys(target.cbcfByGsm), []);
+  assert.equal(JSON.stringify(otherRow.cbcfSaleCheck), otherBefore, "venda fora do lote não é alterada");
+  assert.equal(otherRow.cbcfBatch, undefined);
+  assert.equal(category(fiberRow), "pending", "sem GSM, ausência pelo CPF não é erro (regra 8)");
+  assert.equal(state(fiberRow).label, "Fibra sem GSM: nenhum contrato pelo CPF — consultar de novo");
+  assert.ok(Match.cbcfNeedsQuery(fiberRow), "volta para a fila na próxima rodada (a instalação pode demorar)");
+  assert.match(Match.describeAuditResult(fiberRow).reason, /regra 8/);
+});
+
 // ---------------------------------------------------------------------------
 let passed = 0;
 for (const item of cases) {
