@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versão 1.2.1 (regras `2026.12.17-r13`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 e 1.2.2 (regras `2026.12.17-r14`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
 > - venda duplicada;
 > - pacote a mais sem venda;
 > - Fibra sem pacote decidida pelo CBCF;
