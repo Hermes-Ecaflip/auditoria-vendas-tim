@@ -83,7 +83,12 @@
       const diff = Math.abs(dayNumber(a) - dayNumber(b));
       return Number.isFinite(diff) && diff <= window;
     };
-    const addTier = (keyOf, method, allowDifferentTransactions, requireMissingGsm = false, dateWindow = 0) => {
+    // Mesmo cliente com várias vendas no mesmo dia (ex.: plano + aparelho): cada venda só pode receber pacote do
+    // mesmo grupo — produto (aparelho/acessório), plano ou Fibra. Sem isso a venda do aparelho podia "pegar" o
+    // pacote da migração (mesmo GSM, CPF, plano e data) e a venda do plano ficava sem pacote.
+    const productGroupOf = row => { const family = familyOf(row); return family === "aparelho" || family === "acessorio" ? "produto" : family; };
+    const addTier = (baseKeyOf, method, allowDifferentTransactions, requireMissingGsm = false, dateWindow = 0) => {
+      const keyOf = method === "imei_unique" ? baseKeyOf : row => { const key = baseKeyOf(row); return key ? key + "|" + productGroupOf(row) : ""; };
       const leftIndex = indexRows(datasys, keyOf, reservedDatasys);
       const rightIndex = indexRows(thalles, keyOf, reservedThalles);
       for (const [key, leftRows] of leftIndex) {
@@ -203,8 +208,10 @@
         if (leftGsm && rightGsm && leftGsm !== rightGsm) continue;
         // Plano: pode faltar em uma fonte, mudar só a versão do catálogo ou vir com nome genérico no Datasys
         // ("TIM CONTROLE" × "TIM Controle Smart", plansCompatible). Plano realmente diferente não vincula.
+        // Aparelho/acessório vendido na base: o plano é só o da linha do cliente e não identifica o pacote do produto.
         const leftPlan = planOf(left.row), rightPlan = planOf(right.row);
-        if (leftPlan && rightPlan && leftPlan !== rightPlan && !plansCompatible(left.row?.plan, right.row?.plan)) continue;
+        if (leftPlan && rightPlan && leftPlan !== rightPlan && !plansCompatible(left.row?.plan, right.row?.plan) &&
+          linkFamily(left.row) !== "produto_base") continue;
         const leftTransaction = transactionOf(left.row), rightTransaction = transactionOf(right.row);
         matches.set(left.index, {
           row: right.row, index: right.index,
@@ -1163,6 +1170,8 @@
           ? "Solicitar à loja o envio do pacote/documentação da venda no Thalles; se a venda não ocorreu, corrigir o lançamento no Datasys."
           : item.unmatchedConclusion === "nao_lancada_datasys"
           ? "Solicitar à loja o lançamento da venda no Datasys (ou justificar o pacote do Thalles sem venda) e reprocessar."
+          : item.contractNotGenerated
+          ? "Conferir com a loja por que o pacote não gerou o contrato da venda no Thalles e regularizar o envio; depois reprocessar a venda."
           : documentationMissing
           ? "Solicitar à loja o envio da documentação no Thalles. Após o envio e a aprovação (status green), reprocessar a venda."
           : errors.some(error => normalizeHeader(error).includes("pacotereprovadonothalles"))
@@ -1327,7 +1336,7 @@
     if (item.documentationMissing) {
       return {
         reason: appendLineInfo("Pacote aprovado (green), mas o número do contrato do Datasys (" + (item.expectedContractNumber || "não informado") +
-          ") não consta no relatório Thalles. Número de contrato ausente não é erro por si só (regra 2.4)." + duplicateNote),
+          ") não consta no relatório Thalles" + (item.thallesContractDiffers ? "; o pacote traz outro número de contrato (o contrato foi gerado, mas não confere com o Datasys)." : ".") + duplicateNote),
         action: "Conferir no Thalles se a documentação do contrato foi enviada e se o número foi registrado no pacote."
       };
     }

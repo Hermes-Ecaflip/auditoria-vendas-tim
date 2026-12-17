@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.2.2
+# Decisões pendentes da gerência — versão 1.2.3
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 
@@ -18,7 +18,9 @@ A matriz oficial vigente está em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md` (reg
 
 ## G1 — O que comprova o envio da documentação no Thalles (regra 4) · **CRÍTICO**
 
-> **1.2.1:** a tela tem a opção "Pacote aprovado (green) comprova o envio da documentação". Desmarcada (padrão) = alternativa 1 (estrita). Marcar é a decisão da gerência e fica registrada na auditoria. No terceiro relatório real, **603 vendas** ficam pendentes só por esta regra.
+> **Decidido em 17/12/2026 (responsável, 1.2.3):** "quando o pacote está green, é porque a venda está liberada no sistema Thalles" — desde que seja o pacote certo da venda (o mesmo cliente pode ter várias vendas e vários pacotes no mesmo dia). A opção "Pacote aprovado (green) comprova o envio da documentação" passa a vir **marcada** (padrão `green_comprova`); desmarcar volta à alternativa 1 (estrita) e fica registrado na auditoria. Registro explícito de documentação não enviada ou contraditória continua pendente. Para achar o pacote certo, o vínculo alternativo só junta venda e pacote do mesmo grupo (produto, plano ou Fibra). Testes: `test_regras_gerencia.js` M01, M03 e N19.
+>
+> **1.2.1:** a tela tinha a opção desmarcada (estrita); no terceiro relatório real, 603 vendas ficavam pendentes só por esta regra.
 
 **Problema.** A regra 4 diz: "pacote aprovado e documentação enviada são requisitos; pacote verde sozinho não prova envio". O relatório exportado do Thalles, porém, não tem uma coluna que registre o envio da documentação. A única evidência explícita encontrada é o texto "Documento liberado" no "Histórico de Alterações".
 
@@ -107,7 +109,7 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 
 **Código dependente.** `unmatchedConclusion === "sem_pacote_produto_base"` em `resultState`.
 
-**Provisório (seguro).** Pendente, com o motivo "Produto da base sem pacote no Thalles — regra a confirmar". Teste: `test_regras_gerencia.js` T20.
+**Decidido (17/12/2026, versão 1.2.3).** O responsável definiu: "quando a venda não gera contrato no Thalles ou não tem a venda no Datasys, é erro". Produto da base sem pacote é erro "Sem pacote no Thalles". O aparelho da aba Diversos sem indicação de pré-pago (G5) continua pendente. Teste: `test_regras_gerencia.js` T20.
 
 ---
 
@@ -229,4 +231,4 @@ Motivo de Fibra nunca vale para venda móvel.
 ## Pendências operacionais (não são regra comercial)
 
 - **"Fora do período do Thalles"** (32 vendas no conjunto 2): a data da venda não está coberta pelo relatório do Thalles importado. Exporte o Thalles cobrindo todo o período do Datasys.
-- **"Pendente de vínculo"** e **"Sem vínculo e sem GSM"**: faltam chaves para casar Datasys e Thalles com segurança. A conferência é manual; o sistema não escolhe um par ambíguo (item G da missão).
+- **Venda sem pacote e pacote sem venda** (antes "Pendente de vínculo", "Sem vínculo e sem GSM" e "pacote candidato"): desde 1.2.3 são erro, por decisão do responsável (17/12/2026): a venda do Datasys sem pacote que confira fica "Sem pacote no Thalles" e o pacote do Thalles sem venda que confira fica "Não lançada no Datasys". O sistema continua sem escolher um par ambíguo: o pacote candidato aparece no motivo para conferência. Continuam pendentes o dependente cujo pacote do cliente é o da linha titular, a Fibra (o CBCF decide), a venda fora do período do Thalles e a operação não classificada.

@@ -80,7 +80,8 @@ function run(sales, options = {}) {
   const thallesSheets = [{ sheetName: "Original", matrix: original }];
   const copies = options.copySheet || [];
   if (copies.length) thallesSheets.push({ sheetName: "Cópia", matrix: [TH, ...copies] });
-  const audit = Engine.runAudit({ datasysSheet: { sheetName: "relPlanilhaVendasTimExport", matrix: datasys }, thallesSheets });
+  const audit = Engine.runAudit({ datasysSheet: { sheetName: "relPlanilhaVendasTimExport", matrix: datasys }, thallesSheets,
+    ...(options.policy ? { policy: { documentation: options.policy } } : {}) });
   if (options.cbcf) applyCbcf(audit.results, options.cbcf);
   return audit;
 }
@@ -207,11 +208,12 @@ test("T07", "Documentação não enviada: green com registro de não envio fica 
   assert.equal(state(only(audit, green)).label, "Pacote aprovado, mas o histórico do Thalles registra documentação não enviada — conferir");
   assert.equal(category(only(audit, red)), "error");
   assert.equal(state(only(audit, red)).label, "Documentação não enviada");
-  // Contrato do Datasys ausente no pacote (campo vazio) não é erro por si só.
+  // Pacote green sem número de contrato e contrato do Datasys fora do Thalles: a venda não gerou contrato no
+  // Thalles — erro (decisão do responsável, 17/12/2026).
   const empty = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "" }] });
   const audit2 = run([empty], { cbcf: IN_WINDOW });
-  assert.equal(category(only(audit2, empty)), "pending");
-  assert.deepEqual(only(audit2, empty).errors, []);
+  assert.equal(category(only(audit2, empty)), "error");
+  assert.equal(state(only(audit2, empty)).label, "Contrato não gerado no Thalles");
 });
 test("T08", "Pacote localizado mas não aprovado fica pendente (não é aprovado pela existência); reprovado é erro", () => {
   const items = ["Pending", "AbandonedAPP", "DISABLED", ""].map(status => sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status }] }));
@@ -345,16 +347,16 @@ test("T19", "Troca de plano conta como venda e exige CBCF", () => {
 // ---------------------------------------------------------------------------
 // 2.12–2.15 Produtos e Fibra
 // ---------------------------------------------------------------------------
-test("T20", "Aparelho vendido na base: sem CBCF; com pacote green aprova; sem pacote fica pendente (regra a confirmar)", () => {
+test("T20", "Aparelho vendido na base: sem CBCF; com pacote green aprova; sem pacote é erro (decisão de 17/12/2026)", () => {
   const withPackage = sale({ datasys: [DEVICE(20)], thalles: [TH_DEVICE(20)] });
   const audit = run([withPackage], { cbcf: neverCbcf });
   assert.equal(only(audit, withPackage).cbcfRequired, false);
   assert.equal(category(only(audit, withPackage)), "released");
   const noPackage = sale({ datasys: [DEVICE(21)], thalles: [] });
   const audit2 = run([noPackage]);
-  assert.equal(category(only(audit2, noPackage)), "pending");
-  assert.equal(state(only(audit2, noPackage)).label, "Produto da base sem pacote no Thalles — regra a confirmar");
-  assert.deepEqual(only(audit2, noPackage).errors, []);
+  assert.equal(category(only(audit2, noPackage)), "error");
+  assert.equal(state(only(audit2, noPackage)).label, "Sem pacote no Thalles");
+  assert.equal(only(audit2, noPackage).missingRecordFrom, "sem_pacote_produto_base");
 });
 test("T21", "Acessório TIM exige fidelização compatível: na janela aprova; motivo não comprovado fica pendente", () => {
   const s = sale({ datasys: [ACCESSORY], thalles: [TH_ACCESSORY] });
@@ -525,20 +527,19 @@ test("X01", "Totais: devolução e acessório de terceiro fora; Express e depend
 // MISSÃO 16/12/2026 — regras confirmadas (§3) e problemas B–G (§4). Dados fictícios; CBCF simulado.
 // ---------------------------------------------------------------------------
 const AT = (day, time) => "alterado por Analista Ficticio em " + day + "/11/2026 " + time + " ";
-test("M01", "Regra 4 / item B: seis estados do Thalles — só aprovado + documentação enviada aprova", () => {
+test("M01", "Regra 4 / item B (política estrita, opcional): seis estados do Thalles — só aprovado + documentação enviada aprova", () => {
   const sent = sale({ datasys: [ATIV], thalles: [TH_ATIV] });                                     // aprovado + doc enviada
   const noRecord = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: "" }] });                // aprovado sem informação conclusiva
   const emptyContract = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "", history: "" }] }); // contrato vazio
   const notSent = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: AT(10, "10:05") + "documento do cliente não enviado" }] });
   const notApproved = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "Pending" }] });       // não aprovado
   const missing = sale({ datasys: [ATIV], thalles: [] });                                            // inexistente
-  const audit = run([sent, noRecord, emptyContract, notSent, notApproved, missing], { cbcf: IN_WINDOW });
+  const audit = run([sent, noRecord, emptyContract, notSent, notApproved, missing], { cbcf: IN_WINDOW, policy: "estrita" });
   assert.equal(only(audit, sent).documentationEvidence, "enviada");
   assert.equal(category(only(audit, sent)), "released");
   assert.equal(only(audit, noRecord).documentationEvidence, "sem_registro");
   assert.equal(state(only(audit, noRecord)).label, "Pacote aprovado sem registro de envio da documentação");
-  assert.equal(category(only(audit, emptyContract)), "pending", "contrato vazio não é erro nem prova de envio");
-  assert.deepEqual(only(audit, emptyContract).errors, []);
+  assert.equal(state(only(audit, emptyContract)).label, "Contrato não gerado no Thalles", "pacote sem contrato: a venda não gerou contrato");
   assert.equal(category(only(audit, notSent)), "pending", "green com não envio registrado: contradição, conferir");
   assert.equal(state(only(audit, notApproved)).label, "Pacote não aprovado no Thalles");
   assert.equal(state(only(audit, missing)).label, "Sem pacote no Thalles");
@@ -557,12 +558,17 @@ test("M02", "Regra 4: vale o registro de documentação mais recente; registros 
   assert.equal(only(audit, noTime).documentationEvidence, "ambigua");
   assert.equal(state(only(audit, noTime)).label, "Histórico do Thalles com registros de documentação contraditórios — conferir");
 });
-test("M03", "Regra 4: a decisão 'green comprova a documentação' só vale quando aplicada pelo usuário e fica registrada", () => {
+test("M03", "Regra 4 (decisão de 17/12/2026): pacote green do pacote certo comprova a liberação; a política estrita continua opcional e registrada", () => {
   const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: "" }] });
-  const strict = run([s], { cbcf: IN_WINDOW });
+  const byDefault = run([s], { cbcf: IN_WINDOW });
+  assert.equal(byDefault.sourceSummary.documentationPolicy, "green_comprova", "padrão: green comprova");
+  assert.equal(category(only(byDefault, s)), "released");
+  const notSent = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: AT(10, "10:05") + "documento do cliente não enviado" }] });
+  assert.equal(category(only(run([notSent], { cbcf: IN_WINDOW }), notSent)), "pending", "registro explícito de não envio continua pendente");
+  const strict = run([s], { cbcf: IN_WINDOW, policy: "estrita" });
   assert.equal(strict.sourceSummary.documentationPolicy, "estrita");
   assert.equal(category(only(strict, s)), "pending");
-  const audit = { results: strict.results, sourceSummary: strict.sourceSummary };
+  const audit = { results: strict.results, sourceSummary: strict.sourceSummary, documentationPolicy: "estrita" };
   const change = Engine.setDocumentationPolicy(audit, "green_comprova", "2026-12-16T12:00:00Z");
   assert.equal(change.applied, true);
   assert.equal(category(only(audit, s)), "released");
@@ -570,8 +576,8 @@ test("M03", "Regra 4: a decisão 'green comprova a documentação' só vale quan
   assert.match(Match.describeAuditResult(only(audit, s)).reason, /decisão da gerência/);
   assert.equal(Engine.setDocumentationPolicy(audit, "qualquer").applied, false, "valor desconhecido é recusado");
   // Auditoria antiga reaberta (regras anteriores, resultado gravado) não muda com a política.
-  const old = { results: [{ ...only(strict, s), documentationPolicy: "estrita", useFrozenState: true, frozenState: { label: "Aprovada na auditoria", className: "ok", released: true, category: "released" } }] };
-  Engine.setDocumentationPolicy(old, "green_comprova");
+  const old = { documentationPolicy: "green_comprova", results: [{ ...only(strict, s), documentationPolicy: "estrita", useFrozenState: true, frozenState: { label: "Aprovada na auditoria", className: "ok", released: true, category: "released" } }] };
+  Engine.setDocumentationPolicy(old, "estrita");
   assert.equal(old.results[0].documentationPolicy, "estrita");
 });
 test("M04", "Item C / regra 18: cancelamento e reativação ficam pendentes, nunca erro", () => {
@@ -689,16 +695,18 @@ test("M10", "Pacote do Thalles sem venda, do cliente com venda do mesmo tipo vin
   assert.equal(lateRow.unmatchedConclusion, "nao_lancada_datasys", "20 dias depois: não é repetição");
   assert.equal(category(lateRow), "error");
 });
-test("M11", "Item G: venda sem pacote e pacote sem venda do mesmo cliente e tipo (protocolos diferentes, até 15 dias) contam uma vez", () => {
+test("M11", "Item G: venda sem pacote e pacote sem venda do mesmo cliente e tipo (protocolos diferentes, até 15 dias) contam uma vez, como erro Sem pacote no Thalles", () => {
   const gsm = gsmOf(9301), document = cpf(9301);
   const ds = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [] });
   const th = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-18 10:00:00" }] });
   const audit = run([ds, th], { cbcf: IN_WINDOW });
   const rows = audit.results.filter(row => [ds.protocol, th.protocol].includes(row.protocol));
   assert.equal(rows.length, 1, "o par não é contado duas vezes");
-  assert.equal(rows[0].unmatchedConclusion, "pacote_candidato");
+  assert.equal(rows[0].unmatchedConclusion, "sem_pacote_thalles");
+  assert.equal(rows[0].missingRecordFrom, "pacote_candidato");
   assert.equal(rows[0].pairCandidates.length, 1);
-  assert.equal(state(rows[0]).label, "Pendente de vínculo — pacote candidato no Thalles (conferir)");
+  assert.equal(state(rows[0]).label, "Sem pacote no Thalles");
+  assert.ok(/pacote do mesmo cliente encontrado no Thalles/.test(rows[0].errors.join(" ")), "o pacote candidato aparece no motivo");
   assert.equal(audit.sourceSummary.pairsFolded, 1);
   assert.equal(Engine.summarizeResults(audit.results).total, audit.results.length);
 });
@@ -1008,6 +1016,45 @@ test("N18", "Troca de chip sozinha (Datasys e Thalles) continua fora da auditori
   const audit = run([s]);
   assert.equal(byName(audit, s).length, 0);
   assert.equal(audit.ignoredList.filter(item => item.reason === "troca_chip").length, 2);
+});
+
+test("N19", "Mesmo cliente com troca de plano e aparelho no mesmo dia (protocolos diferentes nos dois sistemas): cada venda fica com o próprio pacote", () => {
+  const gsm = gsmOf(9521), document = cpf(9521);
+  const upgrade = sale({ gsm, cpf: document, datasys: [{ operation: "TRC_PLANO", modality: "UPGRADE PÓS-PÓS", plan: "TIM Controle Redes" }], thalles: [] });
+  const device = sale({ gsm, cpf: document, datasys: [{ ...DEVICE(9521), plan: "TIM Controle Redes" }], thalles: [] });
+  const planPackage = sale({ gsm, cpf: document, protocol: "2-99521", datasys: [], thalles: [{ packageId: "PKG-PLANO", operation: "trc_plano", plan: "TIM Controle Redes", contract: contractOf(upgrade.n) }] });
+  const devicePackage = sale({ gsm, cpf: document, protocol: "2-99522", datasys: [], thalles: [{ packageId: "PKG-APARELHO", operation: "fid_base", plan: "TIM Controle Smart", contract: contractOf(device.n) }] });
+  const audit = run([upgrade, device, planPackage, devicePackage], { cbcf: IN_WINDOW });
+  const rows = audit.results.filter(item => item.gsm === gsm);
+  assert.equal(rows.length, 2, "nenhum pacote sobra como Não lançada e nenhuma venda fica sem pacote");
+  const upgradeRow = rows.find(item => item.primaryOperation === "Troca de plano");
+  const deviceRow = rows.find(item => item.eligibleKind === "aparelho");
+  assert.equal(Report.packageIdsOf(upgradeRow), "PKG-PLANO");
+  assert.equal(Report.packageIdsOf(deviceRow), "PKG-APARELHO");
+  assert.equal(category(upgradeRow), "released");
+});
+test("N20", "Venda sem pacote e pacote sem venda são erro (decisão de 17/12/2026); dependente no pacote do titular e Fibra seguem as exceções", () => {
+  const document = cpf(9531);
+  // Titular com pacote próprio e dependente do mesmo CPF, no mesmo dia, sem pacote: o pacote do cliente pode ser o
+  // da linha titular — continua pendente para conferência.
+  const titular = sale({ gsm: gsmOf(9531), cpf: document, datasys: [{ operation: "ATIV_POS_FAT", modality: "ATIVAÇÃO PÓS PURO", plan: "TIM Black Família" }],
+    thalles: [{ operation: "Ativação", plan: "TIM Black Família" }] });
+  const dependent = sale({ gsm: gsmOf(9532), cpf: document, datasys: [{ operation: "ATIV_POS_FAT", modality: "DEPENDENTE FAMILIA + CHIP", plan: "TIM Black Dependente" }], thalles: [] });
+  // Plano sem nenhum pacote do cliente: erro. Pacote sem nenhuma venda do cliente: erro.
+  const noPackage = sale({ gsm: gsmOf(9533), cpf: cpf(9533), datasys: [ATIV], thalles: [] });
+  const noSale = sale({ gsm: gsmOf(9534), cpf: cpf(9534), datasys: [], thalles: [TH_ATIV] });
+  // Fibra sem pacote: Thalles dispensado; o CBCF (pelo CPF) decide.
+  const fiber = sale({ gsm: gsmOf(9535), cpf: cpf(9535), datasys: [FIBER], thalles: [] });
+  const audit = run([titular, dependent, noPackage, noSale, fiber], { cbcf: IN_WINDOW });
+  assert.equal(category(only(audit, titular)), "released");
+  assert.equal(state(only(audit, dependent)).label, "Pacote do cliente vinculado a outra venda");
+  assert.deepEqual(only(audit, dependent).errors, []);
+  assert.equal(state(only(audit, noPackage)).label, "Sem pacote no Thalles");
+  const noSaleRows = audit.results.filter(row => row.gsm === noSale.gsm);
+  assert.equal(noSaleRows.length, 1);
+  assert.equal(state(noSaleRows[0]).label, "Não lançada no Datasys");
+  assert.equal(only(audit, fiber).thallesWaived, "fibra_sem_pacote");
+  assert.notEqual(category(only(audit, fiber)), "error");
 });
 
 for (const item of cases) {

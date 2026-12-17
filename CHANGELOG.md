@@ -1,5 +1,28 @@
 # Histórico de versões
 
+## 1.2.3 — 17/12/2026
+
+Regras `2026.12.17-r16`. Decisões do responsável sobre o pacote green e sobre venda sem pacote ou pacote sem venda, e correção do pacote certo quando o cliente tem várias vendas no mesmo dia.
+
+### Pacote green e pacote certo
+
+- **Pacote green comprova a liberação (decisão de 17/12/2026, G1):** o pacote aprovado (green) da venda indica que ela está liberada no Thalles.
+  - A opção "Pacote aprovado (green) comprova o envio da documentação" passa a vir marcada. Quem desmarcar volta à regra estrita, e a mudança fica registrada na auditoria.
+  - Registro explícito de "documentação não enviada", ou registros contraditórios no histórico, continuam pendentes.
+  - Auditorias antigas reabertas mantêm o resultado gravado.
+- **Pacote certo quando o cliente tem várias vendas no mesmo dia:** o vínculo alternativo (sem protocolo comum) só junta venda e pacote do mesmo grupo: produto (aparelho/acessório), plano ou Fibra.
+  - Antes, a venda de aparelho ou acessório podia "pegar" o pacote da migração do mesmo cliente (mesmo GSM, CPF, plano e data). A venda de plano ficava sem pacote, e a de aparelho era julgada pelo pacote errado.
+  - Na venda de aparelho ou acessório, o plano da linha não impede o vínculo com o pacote do produto (`fid_base`).
+
+### Venda sem pacote ou pacote sem venda é erro
+
+- **Decisão de 17/12/2026:** "quando a venda não gera contrato no Thalles ou não tem a venda no Datasys, é erro".
+  - Venda do Datasys sem pacote que confira no Thalles: erro **Sem pacote no Thalles**. Vale também quando há pacote candidato do cliente que não confere (protocolo, plano ou data), quando o único pacote do cliente já comprova outra venda e para o produto da base (aparelho ou acessório). O pacote candidato aparece no motivo.
+  - Pacote do Thalles sem venda que confira no Datasys: erro **Não lançada no Datasys**.
+  - Venda vinculada a pacote green que não traz número de contrato, com o contrato do Datasys ausente em todo o relatório Thalles: erro **Contrato não gerado no Thalles**. Se o pacote traz outro número de contrato, a venda fica pendente para conferência.
+  - Continuam pendentes: o dependente cujo pacote do cliente é o da linha titular, a Fibra (o CBCF decide), a venda fora do período do Thalles importado, a operação não classificada, o aparelho da aba Diversos sem indicação de pré-pago e o pacote só não aprovado, cancelado ou com falha técnica.
+  - No relatório real, as pendências caíram de 587 para 485 (102 viraram erro; nenhuma venda liberada mudou). A concordância com o relatório conferido subiu de 651 para 705 de 910 vendas.
+
 ## 1.2.2 — 17/12/2026
 
 Regras `2026.12.17-r14`. São decisões do responsável sobre o terceiro relatório real, medidas só com contagens agregadas.

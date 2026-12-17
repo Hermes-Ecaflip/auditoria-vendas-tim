@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.17-r14";
+  const RULES_VERSION = "2026.12.17-r16";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;
@@ -568,8 +568,9 @@
     const errors = [];
     let documentation = { required: false, types: [], contract: "", found: false, missing: false, ambiguous: false };
     if (dsRows.length) {
-      // Regra 2.4: o número do contrato do Datasys ausente no Thalles não é erro por si só (no relatório
-      // exportado o campo vem vazio na maioria dos pacotes green). Fica pendente para conferência;
+      // Regra 2.4: o número do contrato do Datasys ausente no Thalles é conferido em todo o relatório. Desde a decisão
+      // de 17/12/2026, pacote green sem contrato e contrato ausente em todo o Thalles é erro "Contrato não gerado no
+      // Thalles" (markMissingRecordErrors); pacote com outro número de contrato fica pendente para conferência.
       // "Documentação não enviada" só com registro explícito no Thalles (thallesValidationFailures).
       documentation = M.evaluateThallesDocumentation(dsRows, thallesContracts || thallesUniverse || thRows);
       // Fibra (ATIVAÇÃO LIVE TIM): o pacote de Fibra do Thalles (ativ_fibra_pf) não traz o número do contrato
@@ -931,7 +932,7 @@
   // "green_comprova": decisão registrada da gerência de aceitar o pacote green como prova do envio.
   // Não é escolha do sistema: muda só por ação do usuário, fica gravada na auditoria e aparece no relatório.
   const DOCUMENTATION_POLICIES = ["estrita", "green_comprova"];
-  const DEFAULT_DOCUMENTATION_POLICY = "estrita";
+  const DEFAULT_DOCUMENTATION_POLICY = "green_comprova";
   const UNMATCHED_PENDING_LABELS = {
     fora_periodo_thalles: "Fora do período do Thalles",
     pacote_vinculado_outra_venda: "Pacote do cliente vinculado a outra venda",
@@ -977,6 +978,7 @@
       const errorText = row.errors.map(normalize).join("|");
       const label = row.unmatchedConclusion === "nao_lancada_datasys" ? "Não lançada no Datasys"
         : row.unmatchedConclusion === "sem_pacote_thalles" ? "Sem pacote no Thalles"
+        : errorText.includes("contratonaogeradonothalles") ? "Contrato não gerado no Thalles"
         : errorText.includes("documentacaonaoenviada") ? "Documentação não enviada"
         : errorText.includes("pacotereprovadonothalles") ? "Pacote reprovado no Thalles" : "Reprovada na auditoria";
       return { label, className: "error", released: false, category: "error" };
@@ -1027,7 +1029,9 @@
     }
     if (row.documentationEvidence === "ambigua") return pending("Histórico do Thalles com registros de documentação contraditórios — conferir");
     if (row.eligibleKind === "nao_classificada") return pending("Operação não classificada — análise manual");
-    if (row.documentationMissing) return pending("Contrato do Datasys não consta no Thalles");
+    if (row.documentationMissing) {
+      return pending(row.thallesContractDiffers ? "Contrato do pacote no Thalles diferente do Datasys — conferir" : "Contrato do Datasys não consta no Thalles");
+    }
     if (row.planNamingDiffers) return pending("Plano com nome diferente (dependente) — conferir");
     if (row.documentationAmbiguous) return pending("Contrato ambíguo no Datasys");
     if (row.cpfCnpjAmbiguous) return pending("CPF/CNPJ ambíguo");
@@ -1153,7 +1157,8 @@
   // - Thalles com data fora do período do Datasys e sem venda livre do mesmo GSM/CPF: outro período.
   // - Thalles sem nenhuma venda livre do mesmo GSM/CPF no Datasys: erro "Não lançada no Datasys".
   // - Datasys sem nenhum pacote livre do mesmo GSM/CPF no Thalles: erro "Sem pacote no Thalles".
-  // Só continua pendente o que tem candidato do outro lado que não pôde ser vinculado com segurança.
+  // O que tem candidato do outro lado que não pôde ser vinculado com segurança também vira erro, em
+  // markMissingRecordErrors (decisão de 17/12/2026); as exceções estão descritas lá.
   function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = [], allThallesRows = []) {
     // Pacote errado: venda vinculada só a pacote não aprovado (abandonado, desativado, pendente) enquanto o mesmo
     // cliente tem, sem venda, um pacote aprovado (green) do mesmo tipo até 15 dias. O pacote aprovado passa a ser o
@@ -1428,8 +1433,63 @@
       row.thallesWaived = "fibra_sem_pacote";
     });
     const keptFinal = kept.filter(row => !folded.has(row));
+    markMissingRecordErrors(keptFinal);
     results.forEach(row => { delete row.__dsRows; delete row.__thRows; });
     return { kept: keptFinal, excluded, excludedRows, periodStart, periodEnd, thallesStart, thallesEnd, pairsFolded };
+  }
+
+  // Decisão do responsável (17/12/2026): "quando a venda não gera contrato no Thalles ou não tem a venda no Datasys,
+  // é erro". Depois de todos os vínculos:
+  // - venda do Datasys sem pacote próprio no Thalles (com pacote candidato do cliente que não confere, sem vínculo
+  //   seguro, produto da base ou item cujo único pacote do cliente já comprova outra venda): erro "Sem pacote no Thalles";
+  // - pacote do Thalles (não cancelado nem só não aprovado) sem venda no Datasys: erro "Não lançada no Datasys";
+  // - venda vinculada a pacote aprovado (green) que não traz número de contrato, com o contrato do Datasys ausente em
+  //   todo o relatório Thalles: erro "Contrato não gerado no Thalles".
+  // Continuam pendentes: Fibra (Thalles dispensado; o CBCF decide), dependente cujo pacote do cliente é o da linha
+  // titular, venda fora do período do Thalles importado, operação não classificada, aparelho da aba Diversos sem
+  // indicação de pré-pago, troca de chip usada como evidência e pacote com contrato diferente do Datasys.
+  const MISSING_RECORD_CONCLUSIONS = ["", "pacote_candidato", "pacote_vinculado_outra_venda", "sem_pacote_produto_base"];
+  function markMissingRecordErrors(rows) {
+    const M = Match();
+    const packageLabel = info => (info.packageId || "linha " + info.sourceRow) + ", " + info.status;
+    rows.forEach(row => {
+      if ((row.errors || []).length || row.thallesWaived || row.cnpjSale || row.pendingCommercialRule || row.duplicateOccurrence ||
+        row.duplicateConflict || row.packageOrderUndetermined || row.thallesCancelled) return;
+      const ds = row.__dsRows || [], th = row.__thRows || [];
+      if (row.transactionMatched === true) {
+        // Pacote green sem número de contrato e contrato do Datasys em nenhum pacote do relatório: não gerou contrato.
+        if (row.documentationMissing && row.greenConfirmed === true && !row.chipSwapEvidence && th.length &&
+          !th.some(item => digits(item.contract))) {
+          row.contractNotGenerated = true;
+          row.errors.push("Contrato não gerado no Thalles: o pacote aprovado (green) não traz número de contrato e o contrato do Datasys (" +
+            (row.expectedContractNumber || "não informado") + ") não consta em nenhum pacote do relatório Thalles.");
+        } else if (row.documentationMissing && th.some(item => digits(item.contract))) {
+          row.thallesContractDiffers = true;
+        }
+        return;
+      }
+      if (row.eligibleKind === "nao_classificada") return;
+      const conclusion = row.unmatchedConclusion || "";
+      if (ds.length && !th.length) {
+        if (!MISSING_RECORD_CONCLUSIONS.includes(conclusion)) return;
+        if (conclusion === "sem_pacote_produto_base" && row.diversosWithoutPrepaid) return;
+        if (conclusion === "pacote_vinculado_outra_venda" && ds.some(item => M.isDependentPlan(item))) return;
+        const detail = {
+          pacote_candidato: "o pacote do mesmo cliente encontrado no Thalles (" + (row.pairCandidates || []).map(packageLabel).join("; ") +
+            ") não confere com esta venda (protocolo, plano ou data) e não foi vinculado a ela",
+          pacote_vinculado_outra_venda: "o único pacote do cliente nessa data já comprova outra venda do Datasys; esta venda não tem pacote próprio",
+          sem_pacote_produto_base: "produto vendido na base (aparelho ou acessório) sem pacote do mesmo GSM ou CPF/CNPJ"
+        }[conclusion] || "nenhum pacote do Thalles confere com esta venda (mesmo cliente, protocolo, tipo e data)";
+        row.missingRecordFrom = conclusion || (row.gsmMissing ? "sem_vinculo_sem_gsm" : "sem_vinculo");
+        row.unmatchedConclusion = "sem_pacote_thalles";
+        if (conclusion === "pacote_vinculado_outra_venda") row.sharedPackageOfOtherSale = true;
+        row.errors.push("Sem pacote no Thalles: " + detail + ".");
+      } else if (!ds.length && th.length && !conclusion) {
+        row.missingRecordFrom = row.gsmMissing ? "sem_vinculo_sem_gsm" : "sem_vinculo";
+        row.unmatchedConclusion = "nao_lancada_datasys";
+        row.errors.push("Venda não lançada no Datasys: o pacote do Thalles não confere com nenhuma venda do Datasys (mesmo cliente, protocolo, tipo e data).");
+      }
+    });
   }
 
   // Regras 2.2 e 2.3: vendas que contam só pelo Datasys (Express/Controle Fit, aparelho pré da aba Diversos).
