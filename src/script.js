@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.1";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -422,6 +422,8 @@
       state.results = state.readOnlyHistory ? audit.results : window.TelecelAuditMatch.filterNonAuditableAuditResults(audit.results);
       state.ignoredList = Array.isArray(audit.ignoredList) ? audit.ignoredList : [];
       state.sourceSummary = audit.sourceSummary || {};
+      const policyBox = $("#policy-green-doc");
+      if (policyBox) policyBox.checked = (state.sourceSummary.documentationPolicy || Engine.DEFAULT_DOCUMENTATION_POLICY) === "green_comprova";
       state.duplicateRecords = (Array.isArray(audit.duplicateRecords) ? audit.duplicateRecords : [])
         .filter(item => !window.TelecelAuditMatch.isNonAuditableOperation(item));
       state.cbcfByGsm = audit.cbcfByGsm || {};
@@ -792,7 +794,8 @@
         readFile(state.datasysFile, "Datasys"),
         readFile(state.thallesFile, "Thalles"),
       ]);
-      const audit = Engine.runAudit({ datasysSheet: datasysFile.sheets[0], thallesSheets: thallesFile.sheets });
+      const audit = Engine.runAudit({ datasysSheet: datasysFile.sheets[0], thallesSheets: thallesFile.sheets,
+        policy: { documentation: $("#policy-green-doc")?.checked ? "green_comprova" : "estrita" } });
       const summary = audit.sourceSummary;
       state.datasys = audit.datasysRows;
       state.datasysAllRows = audit.datasysRows;
@@ -821,7 +824,8 @@
         "Planos Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thales e sem CBCF. Dependentes são conferidos no Datasys e no Thales, sem CBCF; nome de plano diferente fica pendente para conferência. " +
         "O pacote do Thales só comprova a venda quando está aprovado (green); pacote reprovado ou com documentação não enviada registrada é erro; pacote não aprovado fica pendente. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales), exceto venda em data que o Thales importado não cobre. " +
         "Ativação, portabilidade, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem no CBCF fidelização com motivo compatível iniciada em até 15 dias corridos (o dia da venda é o dia 1). Sem contrato só vira erro depois da busca completa por GSM e CPF; falha técnica fica pendente. " +
-        "Produto vendido na base sem pacote, aparelho + acessório no mesmo pedido, possíveis vendas repetidas e vendas para CNPJ ficam pendentes até a definição da gerência. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
+        "Venda repetida (mesmo cliente, operação, plano e aparelho em até 15 dias, protocolo diferente): uma ocorrência é auditada e as outras ficam como \"Venda duplicada\". Fibra sem pacote no Thales é decidida pelo CBCF (consulta pelo CPF). " +
+        "Produto vendido na base sem pacote, aparelho + acessório no mesmo pedido e vendas para CNPJ ficam pendentes até a definição da gerência. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
       await persistAudit();
       await startAuditBot();
@@ -835,6 +839,27 @@
     }
   }
   $("#analyze-files")?.addEventListener("click", analyze);
+  // Regra 4: política de comprovação da documentação escolhida pelo usuário (decisão da gerência). Vale para a
+  // auditoria na tela e para as próximas importações; cada mudança fica registrada em sourceSummary.policyLog.
+  $("#policy-green-doc")?.addEventListener("change", async event => {
+    const value = event.target.checked ? "green_comprova" : "estrita";
+    if (!state.analyzed) return;
+    if (state.readOnlyHistory) {
+      event.target.checked = (state.sourceSummary?.documentationPolicy || Engine.DEFAULT_DOCUMENTATION_POLICY) === "green_comprova";
+      $("#import-status").textContent = "Auditoria do histórico com regras anteriores: somente leitura. Reimporte os relatórios para aplicar a política.";
+      return;
+    }
+    const holder = { results: state.results, documentationPolicy: state.sourceSummary?.documentationPolicy,
+      sourceSummary: state.sourceSummary, policyLog: state.sourceSummary?.policyLog };
+    const outcome = Engine.setDocumentationPolicy(holder, value);
+    if (!outcome.applied) return;
+    if (state.sourceSummary) state.sourceSummary.policyLog = holder.policyLog;
+    updateDashboard();
+    $("#import-status").textContent = value === "green_comprova"
+      ? "Política aplicada: pacote aprovado (green) comprova o envio da documentação. A mudança foi registrada nesta auditoria."
+      : "Política aplicada: só o registro explícito de envio no histórico do Thalles comprova a documentação. A mudança foi registrada nesta auditoria.";
+    await persistAudit();
+  });
 
 
   // Gera e baixa a planilha Excel.
@@ -1087,8 +1112,9 @@
         contractAmbiguous: row.contractAmbiguous === true,
         cpfCnpj: digits(row.cpfCnpj || ""),
         cpfCnpjAmbiguous: row.cpfCnpjAmbiguous === true,
-        transactionMatched: row.transactionMatched === true,
-        greenConfirmed: row.greenConfirmed === true,
+        // Fibra sem pacote no Thalles: o Thalles foi dispensado e a venda segue para o CBCF como vinculada.
+        transactionMatched: row.transactionMatched === true || row.thallesWaived === "fibra_sem_pacote",
+        greenConfirmed: row.greenConfirmed === true || row.thallesWaived === "fibra_sem_pacote",
         saleDate: String(row.saleDate || ""),
         saleDateAmbiguous: row.saleDateAmbiguous === true,
         saleKind: String(row.eligibleKind || "")

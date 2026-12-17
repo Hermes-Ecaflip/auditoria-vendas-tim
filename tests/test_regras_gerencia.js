@@ -413,16 +413,16 @@ test("T26", "Duas vendas legítimas do mesmo CPF/GSM contam as duas; repetição
   assert.equal(audit.results.length, 2);
   assert.ok(audit.results.every(row => !row.possibleDuplicate), "operações diferentes não são repetição");
   assert.equal(Engine.summarizeResults(audit.results).released, 2);
-  // Mesmo GSM, plano, operação e data em pedidos diferentes, sem prova: os dois ficam pendentes.
+  // Mesmo GSM, plano, operação e data em pedidos diferentes (decisão de 17/12/2026): uma ocorrência segue a
+  // auditoria normal e a outra fica marcada "Venda duplicada"; nenhuma linha é eliminada.
   const a = sale({ datasys: [{ operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }], thalles: [] });
   const b = sale({ gsm: a.gsm, cpf: a.document, name: "Cliente Ficticio repetido",
     datasys: [{ operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }], thalles: [] });
   const repeated = run([a, b]);
-  assert.equal(repeated.results.length, 2, "nada é eliminado sem prova");
-  repeated.results.forEach(row => {
-    assert.equal(row.possibleDuplicate, true);
-    assert.equal(category(row), "pending");
-  });
+  assert.equal(repeated.results.length, 2, "nada é eliminado");
+  repeated.results.forEach(row => assert.equal(row.possibleDuplicate, true));
+  assert.deepEqual(repeated.results.map(row => state(row).label).sort(), ["Aprovada — Express/Controle Fit (sem Thalles e CBCF)", "Venda duplicada"]);
+  assert.equal(repeated.results.filter(row => row.duplicateOccurrence).length, 1);
   assert.equal(repeated.sourceSummary.possibleDuplicates, 2);
 });
 test("T26b", "Venda para CNPJ nunca é tratada como venda normal de CPF (pendente para classificação)", () => {
@@ -606,7 +606,7 @@ test("M05", "Item C: falha técnica no Thalles não é reprovação comercial", 
   assert.equal(row.unmatchedConclusion, "pacote_nao_aprovado_sem_venda", "pacote não aprovado sem venda não é 'não lançada'");
   assert.equal(category(row), "pending");
 });
-test("M06", "Item D / regra 16: repetição em datas diferentes (até 15 dias) fica pendente com a mais recente indicada; nada é eliminado", () => {
+test("M06", "Item D / regra 16: repetição em até 15 dias — uma ocorrência é auditada e a outra vira \"Venda duplicada\"; nada é eliminado", () => {
   const gsm = gsmOf(9101), document = cpf(9101);
   const first = sale({ gsm, cpf: document, date: "10/11/2026 09:00", datasys: [ATIV], thalles: [TH_ATIV] });
   const second = sale({ gsm, cpf: document, date: "16/11/2026 15:30", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-16 15:40:00" }] });
@@ -616,15 +616,25 @@ test("M06", "Item D / regra 16: repetição em datas diferentes (até 15 dias) f
   assert.equal(audit.results.length, 4, "nenhuma ocorrência é descartada");
   assert.equal(only(audit, first).possibleDuplicateLatest, false);
   assert.equal(only(audit, second).possibleDuplicateLatest, true);
-  assert.equal(state(only(audit, second)).label, "Possível venda repetida — ocorrência mais recente (conferir)");
-  assert.equal(state(only(audit, first)).label, "Possível venda repetida — ocorrência anterior (conferir)");
+  // Os dois têm pacote aprovado: fica o primeiro lançamento; o outro é a venda duplicada (erro).
+  assert.equal(category(only(audit, first)), "released");
+  assert.equal(state(only(audit, second)).label, "Venda duplicada");
+  assert.equal(category(only(audit, second)), "error");
+  assert.equal(only(audit, second).duplicateKeeperId, only(audit, first).id);
+  assert.ok(/Venda duplicada/.test(Match.describeAuditResult(only(audit, second)).reason));
   assert.equal(only(audit, far).possibleDuplicate, undefined, "24 dias de diferença: vendas legítimas, não marcadas");
   assert.equal(category(only(audit, farLater)), "released");
   const sameDayA = sale({ gsm: gsmOf(9103), cpf: cpf(9103), date: "12/11/2026", datasys: [ATIV], thalles: [TH_ATIV] });
   const sameDayB = sale({ gsm: gsmOf(9103), cpf: cpf(9103), date: "12/11/2026", datasys: [ATIV], thalles: [TH_ATIV] });
   const audit2 = run([sameDayA, sameDayB], { cbcf: IN_WINDOW });
   assert.equal(only(audit2, sameDayA).possibleDuplicateLatest, undefined, "mesma data sem hora: mais recente indefinida");
-  assert.equal(state(only(audit2, sameDayB)).label, "Possível venda repetida — conferir");
+  assert.deepEqual([only(audit2, sameDayA), only(audit2, sameDayB)].map(row => state(row).label).sort(), ["Aprovada na auditoria", "Venda duplicada"]);
+  // Fica a ocorrência com pacote aprovado, mesmo que seja o lançamento mais recente.
+  const noPackage = sale({ gsm: gsmOf(9104), cpf: cpf(9104), date: "05/11/2026 09:00", datasys: [ATIV], thalles: [] });
+  const withPackage = sale({ gsm: gsmOf(9104), cpf: cpf(9104), date: "08/11/2026 09:00", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-08 09:10:00" }] });
+  const audit3 = run([noPackage, withPackage], { cbcf: IN_WINDOW });
+  assert.equal(category(only(audit3, withPackage)), "released");
+  assert.equal(state(only(audit3, noPackage)).label, "Venda duplicada");
 });
 test("M07", "Regra 16: pacote reenviado no mesmo protocolo — vale o mais recente; sem data/hora, pendente", () => {
   const fixed = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "red", history: "", date: "2026-11-10 10:00:00" }, { ...TH_ATIV, date: "2026-11-10 12:00:00" }] });
@@ -660,7 +670,7 @@ test("M09", "Item F: só o aparelho pré-pago da aba Diversos é exceção; sem 
   assert.deepEqual(only(audit, postpaid).errors, []);
   assert.equal(category(only(audit, withPackage)), "released", "com pacote aprovado e documentação, aprova pela regra de aparelho");
 });
-test("M10", "Regra 16: pacote do Thalles sem venda, do cliente com venda do mesmo tipo vinculada até 15 dias, fica pendente", () => {
+test("M10", "Pacote do Thalles sem venda, do cliente com venda do mesmo tipo vinculada até 15 dias: Não lançada no Datasys (decisão de 17/12/2026)", () => {
   const gsm = gsmOf(9201), document = cpf(9201);
   const linked = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [TH_ATIV] });
   const extra = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-14 10:00:00" }] });
@@ -670,8 +680,10 @@ test("M10", "Regra 16: pacote do Thalles sem venda, do cliente com venda do mesm
   const endOfMonth = sale({ date: "30/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-30 09:00:00" }] });
   const audit = run([linked, extra, late, lateExtra, endOfMonth], { cbcf: IN_WINDOW });
   const extraRow = audit.results.find(row => row.protocol === extra.protocol);
-  assert.equal(extraRow.unmatchedConclusion, "possivel_pacote_repetido");
-  assert.equal(category(extraRow), "pending");
+  assert.equal(extraRow.unmatchedConclusion, "nao_lancada_datasys");
+  assert.equal(extraRow.repeatedPackageOfLinkedSale, true);
+  assert.equal(category(extraRow), "error");
+  assert.equal(state(extraRow).label, "Não lançada no Datasys");
   assert.equal(audit.sourceSummary.possibleRepeatedPackages, 1);
   const lateRow = audit.results.find(row => row.protocol === lateExtra.protocol);
   assert.equal(lateRow.unmatchedConclusion, "nao_lancada_datasys", "20 dias depois: não é repetição");
@@ -767,6 +779,131 @@ test("M15", "Relatório: método do vínculo e documentação do Thalles em ling
 
 // ---------------------------------------------------------------------------
 let passed = 0;
+// ---------------------------------------------------------------------------
+// Relatório conferido de 17/12/2026 (decisões do responsável): menos pendências e erros falsos
+// ---------------------------------------------------------------------------
+const FIBER = { operation: "VENDA_FIBRA", modality: "ATIVAÇÃO LIVE TIM", plan: "TIM Fibra 600M 24" };
+test("N01", "Fibra sem nenhum pacote no Thalles: Thalles dispensado, decidida pelo CBCF (pelo CPF)", () => {
+  const s = sale({ gsm: "", datasys: [FIBER], thalles: [] });
+  const waiting = run([s]);
+  const row = only(waiting, s);
+  assert.equal(row.thallesWaived, "fibra_sem_pacote");
+  assert.deepEqual(row.errors, [], "não é mais erro \"Sem pacote no Thalles\"");
+  assert.equal(category(row), "pending");
+  assert.equal(Match.filterEligibleCbcfSales([row]).length, 1, "vai ao CBCF pelo CPF");
+  const approved = run([s], { cbcf: { status: "fidelity_in_window", evidence: { ...IN_WINDOW.evidence, contractType: "fiber", fidelityReason: "Fidelização Fibra" } } });
+  assert.equal(state(only(approved, s)).label, "Aprovada — Fibra sem pacote no Thalles (CBCF confirmado)");
+  assert.match(Match.describeAuditResult(only(approved, s)).reason, /Fibra sem pacote no Thalles/);
+  const denied = run([s], { cbcf: "no_fidelity_in_window" });
+  assert.equal(category(only(denied, s)), "error");
+});
+test("N02", "Pacote de Fibra livre do mesmo CPF não deixa a venda móvel \"Pendente de vínculo\"", () => {
+  const document = cpf(9401);
+  const mobile = sale({ gsm: gsmOf(9401), cpf: document, datasys: [ATIV], thalles: [] });
+  const fiber = sale({ gsm: gsmOf(9402), cpf: document, datasys: [], thalles: [{ operation: "ativ_fibra_pf", plan: "TIM Fibra 600M 24" }] });
+  const audit = run([mobile, fiber]);
+  const row = audit.results.find(item => item.protocol === mobile.protocol);
+  assert.equal(row.unmatchedConclusion, "sem_pacote_thalles");
+  assert.equal(state(row).label, "Sem pacote no Thalles");
+});
+test("N03", "Venda vinculada a pacote abandonado com pacote aprovado do mesmo cliente sem venda: vale o aprovado (ID do pacote certo)", () => {
+  const gsm = gsmOf(9411), document = cpf(9411);
+  const s = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [{ ...TH_ATIV, packageId: "PKG-ABANDONADO", status: "AbandonedTIM", date: "2026-11-12 10:00:00" }] });
+  const green = sale({ gsm, cpf: document, protocol: "2-99411", datasys: [], thalles: [{ ...TH_ATIV, packageId: "PKG-APROVADO", date: "2026-11-09 10:00:00" }] });
+  const audit = run([s, green], { cbcf: IN_WINDOW });
+  const rows = audit.results.filter(item => item.gsm === gsm);
+  assert.equal(rows.length, 1, "o pacote aprovado não vira \"Não lançada no Datasys\"");
+  assert.equal(rows[0].packageReplaced, true);
+  assert.equal(category(rows[0]), "released");
+  assert.equal(Report.packageIdsOf(rows[0]), "PKG-APROVADO");
+  assert.equal(rows[0].supersededPackages[0].packageId, "PKG-ABANDONADO");
+});
+test("N04", "Pacote desativado sem venda, com pacote aprovado do mesmo cliente até 15 dias: substituído (fora da auditoria)", () => {
+  const gsm = gsmOf(9421), document = cpf(9421);
+  const linked = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [TH_ATIV] });
+  const disabled = sale({ gsm, cpf: document, protocol: "2-99421", datasys: [], thalles: [{ ...TH_ATIV, status: "DISABLED", date: "2026-11-15 10:00:00" }] });
+  const endOfMonth = sale({ date: "30/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-30 09:00:00" }] });
+  const audit = run([linked, disabled, endOfMonth], { cbcf: IN_WINDOW });
+  assert.equal(audit.results.filter(item => item.gsm === gsm).length, 1);
+  assert.ok(audit.ignoredList.some(item => item.reason === "pacote_substituido"));
+});
+test("N05", "Venda de plano sem pacote próprio cujo pacote do cliente comprova outra venda: erro; dependente fica pendente", () => {
+  const gsm = gsmOf(9431), document = cpf(9431);
+  const main = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [TH_ATIV] });
+  const other = sale({ gsm, cpf: document, datasys: [{ operation: "TRC_PLANO", modality: "UPGRADE PÓS-PÓS", plan: "TIM Black A" }], thalles: [] });
+  const dependent = sale({ gsm: gsmOf(9432), cpf: document, datasys: [{ operation: "DEP_FAM", modality: "DEPENDENTE FAMILIA + CHIP", plan: "TIM Black Dependente" }], thalles: [] });
+  const audit = run([main, other, dependent], { cbcf: IN_WINDOW });
+  const otherRow = audit.results.find(item => item.protocol === other.protocol && item.operation === "TRC_PLANO");
+  assert.equal(state(otherRow).label, "Sem pacote no Thalles");
+  assert.equal(otherRow.sharedPackageOfOtherSale, true);
+  const depRow = audit.results.find(item => item.gsm === gsmOf(9432));
+  assert.equal(category(depRow), "pending");
+});
+test("N06", "Upgrade para Família: migração no Thalles × troca de plano no Datasys da mesma linha não é \"Não lançada\"", () => {
+  const gsm = gsmOf(9441), document = cpf(9441);
+  const upgrade = sale({ gsm, cpf: document, datasys: [{ ...DEVICE(9441), modality: "UPGRADE PÓS PURO + AP", plan: "TIM Black Família 2.0" }], thalles: [TH_DEVICE(9441)] });
+  const migration = sale({ gsm, cpf: document, protocol: "2-99441", datasys: [], thalles: [{ operation: "migr_pre_pos_fat", plan: "TIM Black Família 2 0", date: "2026-11-10 11:00:00" }] });
+  const audit = run([upgrade, migration], { cbcf: IN_WINDOW });
+  assert.ok(!audit.results.some(item => item.protocol === migration.protocol && item.unmatchedConclusion === "nao_lancada_datasys"));
+  assert.ok(audit.ignoredList.some(item => item.reason === "upgrade_familia_migracao"));
+});
+test("N07", "Plano com nome genérico no Datasys (\"TIM CONTROLE\" × \"TIM Controle Smart\") vincula e não é divergência", () => {
+  assert.equal(Match.plansCompatible("TIM CONTROLE", "TIM Controle Smart 9 0"), true);
+  assert.equal(Match.plansCompatible("TIM FIBRA 600M M 24", "TIM Fibra 600M 24-2"), true);
+  assert.equal(Match.plansCompatible("TIM BLACK A LIGHT 9.0", "TIM Black A 9 0"), false, "Black A Light e Black A são planos diferentes");
+  assert.equal(Match.plansCompatible("TIM Controle", "TIM Black"), false);
+  const gsm = gsmOf(9451), document = cpf(9451);
+  const ds = sale({ gsm, cpf: document, datasys: [{ operation: "UPGRADE", modality: "UPGRADE PÓS-PÓS", plan: "TIM CONTROLE" }], thalles: [] });
+  const th = sale({ gsm, cpf: document, protocol: "2-99451", datasys: [], thalles: [{ operation: "trc_plano", plan: "TIM Controle Smart 9 0" }] });
+  const audit = run([ds, th], { cbcf: IN_WINDOW });
+  const rows = audit.results.filter(item => item.gsm === gsm);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].transactionMatched, true);
+  assert.ok(!rows[0].errors.some(error => /Plano diverge/.test(error)));
+});
+test("N08", "CBCF: benefício (\"Super Desc\") no prazo é erro de fidelidade; resultado antigo do agente é reinterpretado", () => {
+  const old = { status: "fidelity_reason_unverified", label: "motivo não comprovado",
+    evidence: { windowStart: "2026-11-10", windowEnd: "2026-11-24", consultedOn: "2026-12-16", fidelityReason: "Benefício Super Desc Fidel" } };
+  const fixed = Match.reinterpretCbcfCheck(old, "plano");
+  assert.equal(fixed.status, "fidelity_reason_incompatible");
+  assert.equal(Match.isFidelityNotCreatedStatus(fixed.status), true);
+  assert.equal(Match.reinterpretCbcfCheck({ ...old, evidence: { ...old.evidence, fidelityReason: "Fidelização de plano" } }, "acessorio_tim").status,
+    "fidelity_reason_unverified", "motivo de outra família sem ser benefício continua pendente");
+  const open = Match.reinterpretCbcfCheck({ ...old, evidence: { ...old.evidence, consultedOn: "2026-11-12" } }, "plano");
+  assert.equal(open.status, "fidelity_reason_incompatible");
+  assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: open }), true, "janela aberta: consulta de novo");
+  assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: fixed }), false);
+  const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
+  const audit = run([s], { cbcf: { status: "fidelity_reason_incompatible", evidence: old.evidence } });
+  assert.equal(state(only(audit, s)).label, "Erro de fidelidade — só benefício/motivo incompatível em até 15 dias");
+  const missing = run([s], { cbcf: "line_not_found" });
+  assert.equal(state(only(missing, s)).label, "Linha não localizada no CBCF");
+});
+test("N09", "Excel: Pedido de venda do Datasys e dados da fidelização do CBCF em colunas próprias", () => {
+  const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
+  const audit = run([s], { cbcf: { status: "fidelity_in_window", evidence: { ...IN_WINDOW.evidence, contractCode: "70009999" } } });
+  const row = Report.saleRow(only(audit, s), {});
+  const col = name => row[Report.SALE_HEADERS.indexOf(name)];
+  assert.equal(row.length, Report.SALE_HEADERS.length);
+  assert.equal(col("Pedido de venda (Datasys)"), "PV" + s.n);
+  assert.equal(col("Início da fidelização (CBCF)"), "12/11/2026 (dia 3)");
+  assert.equal(col("Motivo da fidelização (CBCF)"), "Fidelização de plano");
+  assert.equal(col("Contrato CBCF"), "70009999");
+  assert.equal(col("Janela de 15 dias (CBCF)"), "10/11/2026 a 24/11/2026");
+});
+test("N10", "Relatório RelTotalAtivacoes: \"Plano Operadora\" é o plano vendido; \"Plano Antigo\" nunca o substitui; TIM Play fica fora", () => {
+  const header = ["Pedido", "Data Venda", "GSM", "CPF", "Cliente", "Filial", "Vendedor", "Modalidade", "Plano Operadora", "Plano Antigo", "Contrato"];
+  const matrix = [header,
+    ["SV-1", "10/11/2026", gsmOf(9461), cpf(9461), "Cliente Ficticio 9461", "LOJA TESTE CENTRO", "Vendedor Ficticio", "MIGRAÇÃO PRÉ-PÓS", "TIM Black", "TIM Pré Top", contractOf(9461)],
+    ["SV-2", "10/11/2026", gsmOf(9462), cpf(9462), "Cliente Ficticio 9462", "LOJA TESTE CENTRO", "Vendedor Ficticio", "TIM PLAY", "TIM Play", "", contractOf(9462)]];
+  const audit = Engine.runAudit({ datasysSheet: { sheetName: "RelTotalAtivacoes", matrix }, thallesSheets: [{ sheetName: "Original", matrix: [TH] }] });
+  const migration = audit.results.find(item => item.gsm === gsmOf(9461));
+  assert.ok(migration, "migração pré-pós com plano pós não é ignorada como pré-pago");
+  assert.equal(migration.plan, "TIM Black");
+  assert.ok(!audit.results.some(item => item.gsm === gsmOf(9462)), "TIM Play não é venda a auditar");
+  assert.ok(audit.ignoredList.some(item => item.reason === "servico_sem_venda"));
+});
+
 for (const item of cases) {
   try {
     item.fn();

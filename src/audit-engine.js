@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.16-r12";
+  const RULES_VERSION = "2026.12.17-r13";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;
@@ -35,7 +35,9 @@
     portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado", "numeroportado"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
     imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie", "serialaparelho"],
-    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "pacote", "oferta", "plano"],
+    // "Plano Operadora" (RelTotalAtivacoes) é o plano vendido; "Plano Antigo" é o plano anterior da linha e nunca o substitui.
+    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planooperadora", "planocontratado", "pacote", "oferta", "plano"],
+    oldPlan: ["planoantigo", "planoanterior"],
     seller: ["nomevendedor", "nomedovendedor", "vendedor", "consultor", "nomeconsultor", "nomedoconsultor"],
     store: ["loja", "filial", "unidade", "nomedaloja", "pontodevenda", "pdv"],
     customer: ["nomecliente", "nomedocliente", "cliente", "assinante", "nome", "titular"],
@@ -458,9 +460,11 @@
     // Mesmo plano com versão diferente não é divergência; a diferença fica registrada no cruzamento.
     const dsPlanNames = [...new Set(planRows.map(item => item.plan).filter(Boolean))];
     const thPlanNames = [...new Set(planThallesRows.map(item => item.plan).filter(Boolean))];
+    // Também não diverge: nome genérico no Datasys contido no nome do Thalles ("TIM CONTROLE" × "TIM Controle Smart"),
+    // Fibra com a mesma velocidade ("600M M 24" × "600M 24-2") e grupo com pacotes do titular e dos dependentes em
+    // que o plano do Datasys aparece em algum pacote.
     const planVersionDiffers = planStatus === "diverge" &&
-      dsPlanNames.every(left => thPlanNames.some(right => M.samePlanIgnoringVersion(left, right))) &&
-      thPlanNames.every(right => dsPlanNames.some(left => M.samePlanIgnoringVersion(left, right)));
+      dsPlanNames.length > 0 && dsPlanNames.every(left => thPlanNames.some(right => M.plansCompatible(left, right)));
 
     // Serial por tipo: aparelho (Serial Datasys ↔ IMEI Thalles) e acessório TIM
     // (Serial Datasys ↔ Serial Acessório Thalles). Nunca cruzar os dois.
@@ -886,7 +890,9 @@
   const CBCF_ERROR_LABELS = {
     no_contract_found: "Erro de fidelidade — sem contrato no CBCF (GSM e CPF)",
     no_fidelity_rows: "Erro de fidelidade — Fidelidade não criada",
-    no_fidelity_in_window: "Erro de fidelidade — não criada em até 15 dias"
+    no_fidelity_in_window: "Erro de fidelidade — não criada em até 15 dias",
+    fidelity_reason_incompatible: "Erro de fidelidade — só benefício/motivo incompatível em até 15 dias",
+    line_not_found: "Linha não localizada no CBCF"
   };
   const DATASYS_ONLY_LABELS = {
     plano_express_fit: "Aprovada — Express/Controle Fit (sem Thalles e CBCF)",
@@ -931,9 +937,11 @@
     // Regra 18: cancelamento e reativação ainda sem regra comercial: pendentes, nunca erro nem aprovação.
     if (row.pendingCommercialRule === "cancelamento") return pending("Cancelamento — regra comercial aguardando a gerência");
     if (row.pendingCommercialRule === "reativacao") return pending("Reativação — regra comercial aguardando a gerência");
+    // Venda duplicada (mesmo cliente, operação, plano e aparelho em até 15 dias, protocolo diferente): só uma
+    // ocorrência é auditada; as outras ficam marcadas e não contam como venda válida.
+    if (row.duplicateOccurrence === true) return { label: "Venda duplicada", className: "error", released: false, category: "error" };
     // Regras 2.2 e 2.3: Express/Controle Fit e aparelho pré da aba Diversos contam sem Thalles e CBCF.
     if (row.auditPath === "datasys_only") {
-      if (row.possibleDuplicate) return pending(duplicateLabel(row));
       if (row.sharedOrderWithProduct) return pending("Pedido com outro produto — contagem aguardando a gerência");
       return { label: DATASYS_ONLY_LABELS[row.datasysOnlyReason] || "Aprovada na auditoria", className: "ok", released: true, category: "released" };
     }
@@ -954,9 +962,12 @@
       return { label: CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
     }
     if (row.duplicateConflict) return pending("Revisão manual de duplicidade");
-    if (row.possibleDuplicate) return pending(duplicateLabel(row));
+    // Possível venda repetida (mesmo cliente, operação e plano em até 15 dias, protocolos diferentes): cada
+    // lançamento com a própria evidência é avaliado normalmente; a repetição fica só como aviso no motivo
+    // (decisão do responsável, 17/12/2026: as duplicidades conferidas eram vendas legítimas).
     if (row.packageOrderUndetermined) return pending("Pacotes repetidos no Thalles sem data/hora para definir o mais recente — conferir");
-    if (row.transactionMatched !== true) {
+    const thallesWaived = row.thallesWaived === "fibra_sem_pacote";
+    if (row.transactionMatched !== true && !thallesWaived) {
       if (row.unmatchedConclusion === "sem_pacote_produto_base") {
         return pending(row.diversosWithoutPrepaid
           ? "Aparelho da aba Diversos sem indicação de pré-pago e sem pacote no Thalles — conferir"
@@ -971,6 +982,15 @@
       if (![11, 14].includes(digits(row.cpfCnpj).length) || row.cpfCnpjAmbiguous) return pending("CPF ausente — Fibra é consultada no CBCF pelo CPF");
     } else if (row.cbcfRequired && (row.gsmMissing || !digits(row.gsm))) {
       return pending("GSM ausente — a consulta CBCF da linha exige o GSM");
+    }
+    if (thallesWaived) {
+      if (row.cpfCnpjAmbiguous) return pending("CPF/CNPJ ambíguo");
+      if (row.saleDateAmbiguous) return pending("Data da venda ambígua");
+      if (row.cbcfRequired && !M.isCbcfApprovalStatus(saleCheckStatus)) {
+        if ((!saleCheckStatus || saleCheckStatus === "pending") && CBCF_BLOCKED_LABELS[row.cbcfBlockedReason]) return pending(CBCF_BLOCKED_LABELS[row.cbcfBlockedReason]);
+        return pending(CBCF_PENDING_LABELS[saleCheckStatus] || "Aguardando CBCF");
+      }
+      return { label: "Aprovada — Fibra sem pacote no Thalles (CBCF confirmado)", className: "ok", released: true, category: "released" };
     }
     // Regra 2.4 / regra 4: o pacote localizado só comprova a venda com status green.
     if (row.greenConfirmed !== true) {
@@ -1062,6 +1082,46 @@
     return duplicates;
   }
 
+  function replaceUnapprovedPackages(results) {
+    const dayOf = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN; };
+    const keysOf = rows => new Set(rows.flatMap(item => [item.gsmKey && "g" + item.gsmKey, item.cpfCnpjKey && "c" + item.cpfCnpjKey].filter(Boolean)));
+    const kindOk = (left, right) => left === right || left === "nao_classificada" || right === "nao_classificada";
+    const greenOnly = results.filter(row => row.transactionMatched !== true && !row.__dsRows.length && row.__thRows.length &&
+      row.__thRows.every(isGreen) && row.saleDate);
+    const used = new Set();
+    results.forEach(row => {
+      if (row.transactionMatched !== true || row.greenConfirmed === true || !row.__thRows.length || !row.saleDate) return;
+      const classes = row.__thRows.map(thallesStatusClass);
+      if (!classes.every(value => ["abandonado", "nao_aprovado", "vazio", "desconhecido"].includes(value))) return;
+      const keys = keysOf(row.__dsRows);
+      const options = greenOnly.filter(other => !used.has(other) && kindOk(row.eligibleKind, other.eligibleKind) &&
+        Math.abs(dayOf(other.saleDate) - dayOf(row.saleDate)) <= REPEAT_WINDOW_DAYS - 1 && [...keysOf(other.__thRows)].some(key => keys.has(key)));
+      if (options.length !== 1) return;
+      const green = options[0];
+      used.add(green);
+      const oldRows = row.__thRows, newRows = green.__thRows;
+      const packageIdOf = item => clean(Thales().valueByHeader(item, "ID DO PACOTE")) || ("linha " + (item.sheetRow || item.sourceRow || "?"));
+      const oldFailures = new Set(thallesValidationFailures(oldRows));
+      row.errors = (row.errors || []).filter(error => !oldFailures.has(error)).concat(thallesValidationFailures(newRows));
+      row.supersededPackages = (row.supersededPackages || []).concat(oldRows.map(item => ({ packageId: packageIdOf(item), status: clean(item.status), sourceRow: item.sourceRow })));
+      row.sourceRows.thalles = newRows.map(item => item.sourceRow).filter(Number.isInteger);
+      row.sourceRows.thallesSuperseded = oldRows.map(item => item.sourceRow).filter(Number.isInteger);
+      row.greenConfirmed = true;
+      row.thallesGreenCount = newRows.length;
+      row.thallesRowCount = newRows.length;
+      row.thallesStatuses = newRows.reduce((acc, item) => { const status = clean(item.status) || "Não informado"; acc[status] = (acc[status] || 0) + 1; return acc; }, {});
+      row.thallesOperations = uniqueValues(newRows, item => clean(item.operation));
+      row.documentationEvidence = documentationEvidenceOf(newRows);
+      row.documentNotSentGreen = newRows.some(item => thallesDocumentationEvidence(item) === "nao_enviada");
+      row.thallesCancelled = undefined; row.thallesTechnicalFailure = undefined;
+      row.packageReplaced = true;
+      row.matchType += "; pacote não aprovado (" + oldRows.map(item => packageIdOf(item) + ", " + (clean(item.status) || "sem status")).join("; ") +
+        ") substituído pelo pacote aprovado do mesmo cliente e tipo, até " + REPEAT_WINDOW_DAYS + " dias: " + newRows.map(packageIdOf).join(", ");
+      Object.defineProperty(row, "__thRows", { value: newRows, enumerable: false, configurable: true });
+    });
+    return used.size ? results.filter(row => !used.has(row)) : results;
+  }
+
   // Conclusão para registros que ficaram só em uma fonte depois de todos os vínculos.
   // - Thalles abandonado sem venda no Datasys: não é venda (fora do escopo).
   // - Thalles com data fora do período do Datasys e sem venda livre do mesmo GSM/CPF: outro período.
@@ -1069,6 +1129,11 @@
   // - Datasys sem nenhum pacote livre do mesmo GSM/CPF no Thalles: erro "Sem pacote no Thalles".
   // Só continua pendente o que tem candidato do outro lado que não pôde ser vinculado com segurança.
   function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = [], allThallesRows = []) {
+    // Pacote errado: venda vinculada só a pacote não aprovado (abandonado, desativado, pendente) enquanto o mesmo
+    // cliente tem, sem venda, um pacote aprovado (green) do mesmo tipo até 15 dias. O pacote aprovado passa a ser o
+    // pacote da venda e o anterior fica como evidência substituída (relatório conferido em 17/12/2026: "pacote
+    // liberado, foi consultado o 1º pacote enviado"). Só com candidato único.
+    results = replaceUnapprovedPackages(results);
     // Pacote do Thalles cujo lançamento no Datasys está fora do escopo segue a mesma exclusão.
     const ignoredByTransaction = new Map(), ignoredByGsmDate = new Map();
     ignoredDatasysRows.forEach(row => {
@@ -1084,12 +1149,16 @@
     // Cobertura do relatório Thalles (todas as linhas lidas, inclusive fora do escopo).
     const thallesDates = allThallesRows.map(row => row.createdDateISO || row.saleDateISO).filter(Boolean).sort();
     const thallesStart = thallesDates[0] || "", thallesEnd = thallesDates[thallesDates.length - 1] || "";
+    // Candidato do outro lado só conta se for do mesmo grupo de produto: Fibra ("f") × linha móvel ("m").
+    // Pacote de Fibra livre não impede concluir a venda móvel do mesmo CPF, e vice-versa.
+    const groupOf = row => row.eligibleKind === "fibra" ? "f" : "m";
     const freeKeys = side => {
       const keys = new Set();
       results.filter(row => row.transactionMatched !== true).forEach(row => {
+        const group = groupOf(row);
         (side === "Datasys" ? row.__dsRows : row.__thRows).forEach(item => {
-          if (item.gsmKey) keys.add("g" + item.gsmKey);
-          if (item.cpfCnpjKey) keys.add("c" + item.cpfCnpjKey);
+          if (item.gsmKey) keys.add(group + "g" + item.gsmKey);
+          if (item.cpfCnpjKey) keys.add(group + "c" + item.cpfCnpjKey);
         });
       });
       return keys;
@@ -1100,7 +1169,9 @@
     results.filter(row => row.transactionMatched === true).forEach(row => row.__thRows.forEach(item => {
       if (item.gsmKey) matchedThallesGsm.set(item.gsmKey, row.id);
     }));
-    const hasCandidate = (rows, keys) => rows.some(item => (item.gsmKey && keys.has("g" + item.gsmKey)) || (item.cpfCnpjKey && keys.has("c" + item.cpfCnpjKey)));
+    let currentGroup = "m";
+    const hasCandidate = (rows, keys) => rows.some(item => (item.gsmKey && keys.has(currentGroup + "g" + item.gsmKey)) ||
+      (item.cpfCnpjKey && keys.has(currentGroup + "c" + item.cpfCnpjKey)));
     // Pacotes Thalles já vinculados a outra venda, por cliente (GSM/CPF), com a data do pacote.
     const linkedThallesDates = new Map();
     results.filter(row => row.transactionMatched === true).forEach(row => row.__thRows.forEach(item => {
@@ -1129,6 +1200,34 @@
     const withinWindow = (left, right) => Math.abs(dayOf(left) - dayOf(right)) <= REPEAT_WINDOW_DAYS - 1;
     const repeatsLinkedSale = (rows, kind, date) => Boolean(date) && rows.some(item => customerKeys(item)
       .some(key => (linkedKindDates.get(key + "|" + kind) || []).some(other => withinWindow(other, date))));
+    const linkedAnyDates = new Map();
+    linkedKindDates.forEach((list, mapKey) => {
+      const key = mapKey.split("|")[0];
+      linkedAnyDates.set(key, (linkedAnyDates.get(key) || []).concat(list));
+    });
+    // Vendas de troca de plano/upgrade do Datasys por GSM (todas as linhas lidas), para o pacote de plano Família.
+    const upgradeDatesByGsm = new Map();
+    allDatasysRows.forEach(item => {
+      if (!item.gsmKey || !item.saleDateISO) return;
+      if (!/upgrade|trocadeplano|trcplano/.test(normalize([item.operation, item.modality, item.orderType].join(" ")))) return;
+      if (!upgradeDatesByGsm.has(item.gsmKey)) upgradeDatesByGsm.set(item.gsmKey, []);
+      upgradeDatesByGsm.get(item.gsmKey).push(item.saleDateISO);
+    });
+    const familyUpgradeOfSale = (rows, date) => Boolean(date) && rows.every(item => normalize(item.plan).includes("familia") &&
+      /migr|ativpos|ativacao|trcplano|trocadeplano/.test(normalize(item.operation))) &&
+      rows.some(item => (upgradeDatesByGsm.get(item.gsmKey) || []).some(other => withinWindow(other, date)));
+    // Pacote aprovado (green) do mesmo cliente até 15 dias, em qualquer linha lida do Thalles (inclusive fora do escopo).
+    const greenByCustomer = new Map();
+    allThallesRows.filter(isGreen).forEach(item => customerKeys(item).forEach(key => {
+      const date = item.saleDateISO || item.createdDateISO;
+      if (!date) return;
+      if (!greenByCustomer.has(key)) greenByCustomer.set(key, []);
+      greenByCustomer.get(key).push({ item, date });
+    }));
+    const greenPackageNear = (rows, date) => Boolean(date) && rows.some(row => customerKeys(row)
+      .some(key => (greenByCustomer.get(key) || []).some(entry => !rows.includes(entry.item) && withinWindow(entry.date, date))));
+    const customerLinkedNear = (rows, date) => Boolean(date) && rows.some(item => customerKeys(item)
+      .some(key => (linkedAnyDates.get(key) || []).some(other => withinWindow(other, date))));
     const kept = [];
     const excluded = {};
     const excludedRows = [];
@@ -1139,6 +1238,7 @@
     results.forEach(row => {
       if (row.transactionMatched === true) return kept.push(row);
       const ds = row.__dsRows, th = row.__thRows;
+      currentGroup = groupOf(row);
       // Venda sem vínculo em data que o Thalles importado não cobre: a falta do contrato nesse
       // relatório não prova que a documentação não foi enviada.
       const outsideThalles = ds.length && !th.length && row.saleDate && thallesStart &&
@@ -1157,6 +1257,11 @@
         if (date && periodStart && (date < periodStart || date > periodEnd) && !hasCandidate(th, freeDatasys)) {
           return exclude("fora_do_periodo", th);
         }
+        if (!hasCandidate(th, freeDatasys) && familyUpgradeOfSale(th, date)) {
+          // Upgrade para plano Família: o contrato (Thalles) registra migração/ativação e o Datasys registra troca de
+          // plano/upgrade da mesma linha. O pacote é do plano dessa venda, não uma venda não lançada.
+          return exclude("upgrade_familia_migracao", th);
+        }
         if (!hasCandidate(th, freeDatasys)) {
           const classes = th.map(thallesStatusClass);
           if (classes.every(value => value === "cancelado")) {
@@ -1165,10 +1270,18 @@
           } else if (classes.every(value => value === "falha_tecnica")) {
             row.unmatchedConclusion = "pacote_falha_tecnica_sem_venda";
           } else if (classes.every(value => ["nao_aprovado", "vazio", "desconhecido", "falha_tecnica", "cancelado"].includes(value))) {
-            // Pacote ainda não aprovado (Pending, Disabled, vazio): a venda pode não ter sido concluída. Sem prova de erro.
+            // Pacote não aprovado (Pending, Disabled, vazio) de cliente que tem outra venda já vinculada até 15 dias:
+            // é tentativa substituída pelo pacote que comprova a venda; não é venda nem erro (sai da auditoria).
+            if (customerLinkedNear(th, row.saleDate) || greenPackageNear(th, row.saleDate)) return exclude("pacote_substituido", th);
+            // Sem outra venda do cliente: a venda pode não ter sido concluída. Sem prova de erro.
             row.unmatchedConclusion = "pacote_nao_aprovado_sem_venda";
           } else if (repeatsLinkedSale(th, row.eligibleKind, row.saleDate)) {
-            row.unmatchedConclusion = "possivel_pacote_repetido";
+            // Decisão do responsável (17/12/2026): pacote a mais do mesmo cliente e tipo, sem venda no Datasys, é
+            // venda não lançada (a venda vinculada já usa o outro pacote).
+            row.unmatchedConclusion = "nao_lancada_datasys";
+            row.repeatedPackageOfLinkedSale = true;
+            row.errors.push("Venda não lançada no Datasys: pacote do Thalles sem venda correspondente; o mesmo cliente tem outra venda do mesmo tipo, até " +
+              REPEAT_WINDOW_DAYS + " dias, já vinculada a outro pacote.");
           } else {
             row.unmatchedConclusion = "nao_lancada_datasys";
             row.errors.push("Venda não lançada no Datasys: pacote do Thalles sem venda correspondente (mesmo GSM ou CPF/CNPJ) no relatório de vendas do período.");
@@ -1183,13 +1296,26 @@
         // Operação sem regra definida (ex.: garantia/seguro, TIM Play): não há como exigir pacote.
         row.unmatchedConclusion = "nao_classificada_sem_pacote";
       } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles) && row.saleDate && sharesLinkedPackage(ds, row.saleDate)) {
-        // O cliente tem pacote no Thalles na mesma data, mas ele já comprova outra venda do Datasys
-        // (ex.: acessório lançado com protocolo próprio junto da ativação, ou lançamento repetido).
-        row.unmatchedConclusion = "pacote_vinculado_outra_venda";
+        // O cliente tem pacote no Thalles na mesma data, mas ele já comprova outra venda do Datasys.
+        // Dependente (pode estar no pacote da linha titular) e Fibra (conferir CPF e plano dentro do pacote) ficam
+        // pendentes; nas demais operações de plano a venda não tem pacote próprio: erro "Sem pacote no Thalles"
+        // (decisão do responsável, 17/12/2026: relatório conferido marcou como documentação não enviada).
+        const dependent = ds.some(item => Match().isDependentPlan(item));
+        if (!dependent && row.eligibleKind === "plano") {
+          row.unmatchedConclusion = "sem_pacote_thalles";
+          row.sharedPackageOfOtherSale = true;
+          row.errors.push("Sem pacote no Thalles: o único pacote do cliente nessa data já comprova outra venda do Datasys; esta venda não tem pacote próprio.");
+        } else {
+          row.unmatchedConclusion = "pacote_vinculado_outra_venda";
+        }
       } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles) && row.baseProduct) {
         // Regra 2.13: a exigência do Thalles para produto vendido na base (aparelho ou acessório TIM sem
         // operação de plano) não está definida. Sem pacote não é erro comprovado: fica pendente.
         row.unmatchedConclusion = "sem_pacote_produto_base";
+      } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles) && row.eligibleKind === "fibra") {
+        // Fibra (ATIVAÇÃO LIVE TIM) sem nenhum pacote no Thalles: decisão do responsável (17/12/2026), a venda de
+        // Fibra conferida estava correta sem pacote. Thalles dispensado; o CBCF (consulta pelo CPF) decide.
+        row.thallesWaived = "fibra_sem_pacote";
       } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles)) {
         const linkedTo = ds.map(item => matchedThallesGsm.get(item.gsmKey)).find(Boolean);
         row.unmatchedConclusion = "sem_pacote_thalles";
@@ -1303,10 +1429,18 @@
         if (cluster.length < 2 || protocols.size < 2) return;
         const latestStamp = stampOf(cluster[cluster.length - 1]);
         const latestDetermined = cluster.filter(row => stampOf(row) === latestStamp).length === 1;
+        // Decisão do responsável (17/12/2026): numa venda duplicada, uma ocorrência segue a auditoria normal e as
+        // outras são marcadas "Venda duplicada". Fica a de melhor evidência (pacote aprovado vinculado; depois com
+        // pacote; depois sem erro); no empate, o primeiro lançamento.
+        const rank = row => row.auditPath === "datasys_only" || (row.transactionMatched === true && row.greenConfirmed === true) ? 0
+          : row.transactionMatched === true ? 1 : !(row.errors || []).length ? 2 : 3;
+        const keeper = [...cluster].sort((left, right) => rank(left) - rank(right) || stampOf(left).localeCompare(stampOf(right)))[0];
         cluster.forEach(row => {
           row.possibleDuplicate = true;
           row.possibleDuplicateOf = cluster.filter(other => other !== row).map(other => other.id);
           row.possibleDuplicateLatest = latestDetermined ? stampOf(row) === latestStamp : undefined;
+          row.duplicateKeeperId = keeper.id;
+          row.duplicateOccurrence = row !== keeper;
         });
       });
     });
@@ -1371,7 +1505,13 @@
     results.forEach(row => {
       row.sourceEvidence = {
         datasys: row.sourceRows.datasys.map(id => datasysBySource.get(Number(id))).filter(Boolean).map(item => sourceEvidence(item, "Datasys")),
-        thalles: row.sourceRows.thalles.map(id => thallesBySource.get(Number(id))).filter(Boolean).map(item => sourceEvidence(item, "Thales"))
+        // Pacotes substituídos (reenvio no mesmo protocolo ou pacote não aprovado trocado pelo aprovado) ficam como
+        // evidência marcada; o ID do pacote da venda mostra só o pacote que decide.
+        thalles: [...new Set([...row.sourceRows.thalles, ...(row.sourceRows.thallesSuperseded || [])].map(Number))]
+          .map(id => thallesBySource.get(id)).filter(Boolean).map(item => ({
+            ...sourceEvidence(item, "Thales"),
+            superseded: (row.supersededPackages || []).some(info => Number(info.sourceRow) === Number(item.sourceRow)) || undefined
+          }))
       };
     });
     // Linhas de plano associadas a produto não contam, mas a linha de origem fica registrada na venda.
@@ -1425,7 +1565,7 @@
       thallesDuplicates: thallesDeduped.duplicates.length,
       datasysOnlySales: results.filter(row => row.auditPath === "datasys_only").length,
       possibleDuplicates: results.filter(row => row.possibleDuplicate).length,
-      possibleRepeatedPackages: results.filter(row => row.unmatchedConclusion === "possivel_pacote_repetido").length,
+      possibleRepeatedPackages: results.filter(row => row.repeatedPackageOfLinkedSale === true).length,
       pairsFolded: conclusions.pairsFolded || 0,
       supersededPackages: results.reduce((sum, row) => sum + (row.supersededPackages || []).length, 0),
       documentationPolicy,
@@ -1703,6 +1843,9 @@
       if (check.evidence && typeof check.evidence === "object") row.cbcfSaleCheck.evidence = check.evidence;
       if (response.consultedOn) row.cbcfSaleCheck.consultedOn = String(response.consultedOn);
       const M = Match();
+      // Agente de versão anterior: "motivo não comprovado" só com benefício/motivo incompatível vira erro (regra atual).
+      row.cbcfSaleCheck = M.reinterpretCbcfCheck(row.cbcfSaleCheck, row.eligibleKind);
+      check = row.cbcfSaleCheck;
       row.cbcf = M.isCbcfApprovalStatus(check.status) ? "yes" : M.isFidelityNotCreatedStatus(check.status) ? "no" : "pending";
       row.cbcfSnapshot = { ...(row.cbcfSnapshot || {}), status: row.cbcf, label: row.cbcfSaleCheck.label, saleCheckStatus: row.cbcfSaleCheck.status };
       checksApplied += 1;

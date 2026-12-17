@@ -1,5 +1,39 @@
 # Histórico de versões
 
+## 1.2.1 — 17/12/2026
+
+Regras `2026.12.17-r13`. Correções feitas a partir do terceiro relatório real conferido pelo responsável. O relatório tinha a observação dele em cada linha, e cada mudança foi medida contra essas observações, só com contagens agregadas e sem dados de cliente. As decisões tomadas pelo responsável nessa conferência estão marcadas como "decisão de 17/12/2026".
+
+### Leitura do relatório "RelTotalAtivacoes" (Datasys)
+
+- **Plano lido da coluna errada (principal causa de erros):** o "Plano Antigo" (o plano anterior da linha) era usado como plano da venda. Por isso as ativações ficavam sem plano e cerca de 310 migrações pré → pós eram ignoradas como pré-pago. Agora o plano vendido vem de "Plano Operadora", e o "Plano Antigo" nunca o substitui.
+- **TIM Play e "Criação de Protocolo":** são serviço sem venda e passam para a aba Ignorados.
+- **"Troca de acessório" / "Venda de acessório":** passam a ser acessório TIM, a menos que o estoque ou o tipo do produto diga o contrário.
+
+### Menos pendências e erros falsos
+
+- **Venda duplicada (decisão de 17/12/2026):** mesmo cliente, operação, plano e aparelho em até 15 dias, com protocolo diferente. Uma ocorrência segue a auditoria normal e as outras ficam como "Venda duplicada", sem apagar nenhuma linha. A ocorrência que fica é a de melhor evidência (pacote aprovado vinculado); no empate, o primeiro lançamento. O pacote do Thalles fica com o primeiro lançamento, em vez de deixar as duas vendas sem vínculo.
+- **Pacote a mais sem venda no Datasys (decisão de 17/12/2026):** antes era "possível pacote repetido", pendente. Agora é "Não lançada no Datasys".
+- **Pacote errado (ID do pacote):** uma venda vinculada só a um pacote abandonado ou não aprovado passa a usar o pacote aprovado do mesmo cliente e tipo, até 15 dias, que estava sem venda. O pacote antigo fica como evidência substituída. O ID do pacote no Excel mostra só o pacote que decide a venda. Um pacote não aprovado sem venda, com pacote aprovado do mesmo cliente até 15 dias, sai da auditoria como "substituído".
+- **Fibra sem pacote no Thalles (decisão de 17/12/2026):** "ATIVAÇÃO LIVE TIM" sem nenhum pacote deixa de ser erro "Sem pacote no Thalles". Ela vai ao CBCF pelo CPF e é aprovada ou reprovada pela fidelização.
+- **Pendente de vínculo:** um pacote livre de Fibra não deixa mais a venda móvel do mesmo CPF pendente, e vice-versa. Nome de plano genérico no Datasys ("TIM CONTROLE" × "TIM Controle Smart") e Fibra com a mesma velocidade não impedem o vínculo nem viram "Plano diverge".
+- **Pacote do cliente já usado por outra venda:** para venda de plano (não dependente), vira "Sem pacote no Thalles". Dependente e Fibra continuam pendentes.
+- **Upgrade para plano Família:** quando o contrato (Thalles) registra migração e o Datasys registra troca de plano/upgrade da mesma linha, o pacote é tratado como parte da venda e não como "Não lançada no Datasys".
+
+### CBCF
+
+- **Benefício não é fidelização (decisão de 17/12/2026):** quando, dentro do prazo, só existe benefício ou desconto ("Benefício Super Desc Fidel", ou "Benefício Fidelização Aparelho" numa venda de acessório), o resultado vira erro "só benefício/motivo incompatível em até 15 dias". Se a janela ainda estava aberta na consulta, a venda é consultada de novo. Resultados gravados pela versão anterior do agente são reinterpretados com a mesma regra.
+- **Linha não localizada no CBCF (decisão de 17/12/2026):** vale quando as buscas pelo GSM e pelo CPF terminam sem nenhum contrato nem cadastro, mas o CBCF não exibe a mensagem explícita de ausência. Antes ficava "resultado não reconhecido" (pendente); agora é um erro próprio. Cadastro encontrado no CPF continua pendente.
+
+### Relatório Excel
+
+- Nova coluna **"Pedido de venda (Datasys)"** (coluna "Pedido", ex.: SV-/PV-).
+- Dados da fidelização em colunas próprias: **"Início da fidelização (CBCF)"** (data e dia da janela), **"Motivo da fidelização (CBCF)"**, **"Contrato CBCF"** e **"Janela de 15 dias (CBCF)"**.
+
+### Interface
+
+- Nova opção **"Pacote aprovado (green) comprova o envio da documentação"** (regra 4, decisão G1 da gerência). O padrão continua desmarcado (política estrita). Cada mudança fica registrada na auditoria.
+
 ## 1.2.0 — 17/12/2026
 
 Preparada localmente, **sem tag nem release**: a publicação fica bloqueada enquanto o histórico público do repositório tiver dados pessoais reais (ver `docs/SEGURANCA_DADOS_PESSOAIS.md`). Regras `2026.12.16-r12`. Matriz completa em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md`; o que ainda depende da gerência está em `docs/DECISOES_GERENCIA_PENDENTES.md`.

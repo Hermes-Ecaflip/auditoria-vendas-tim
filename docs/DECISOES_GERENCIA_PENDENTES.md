@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.2.0
+# Decisões pendentes da gerência — versão 1.2.1
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 
@@ -17,6 +17,8 @@ A matriz oficial vigente está em `PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md` (reg
 ---
 
 ## G1 — O que comprova o envio da documentação no Thalles (regra 4) · **CRÍTICO**
+
+> **1.2.1:** a tela tem a opção "Pacote aprovado (green) comprova o envio da documentação". Desmarcada (padrão) = alternativa 1 (estrita). Marcar é a decisão da gerência e fica registrada na auditoria. No terceiro relatório real, **603 vendas** ficam pendentes só por esta regra.
 
 **Problema.** A regra 4 diz: "pacote aprovado e documentação enviada são requisitos; pacote verde sozinho não prova envio". O relatório exportado do Thalles, porém, não tem uma coluna que registre o envio da documentação. A única evidência explícita encontrada é o texto "Documento liberado" no "Histórico de Alterações".
 
@@ -154,7 +156,7 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 
 **Código dependente.** `markPossibleDuplicates`, `REPEAT_WINDOW_DAYS = 15` e `selectEffectivePackages`.
 
-**Provisório (seguro).** As duas ocorrências ficam pendentes, com a mais recente indicada; nada é eliminado. Testes: `test_regras_gerencia.js` T25, T26, M06, M07 e M10.
+**Decidido em 17/12/2026 (responsável, 1.2.1).** Uma ocorrência segue a auditoria normal e as outras ficam marcadas "Venda duplicada" (erro), sem eliminar nenhuma linha. Fica a de melhor evidência (pacote aprovado vinculado); no empate, o primeiro lançamento. Pacote do Thalles a mais, sem venda no Datasys, é "Não lançada no Datasys". Testes: `test_regras_gerencia.js` T26, M06 e M10.
 
 ---
 
@@ -206,7 +208,9 @@ Motivo de Fibra nunca vale para venda móvel.
 
 **Código dependente.** `_REASON_FAMILIES`, `_COMPATIBLE_FAMILIES` e `reason_compatible` em `both-local/audit_helpers.py`.
 
-**Provisório (seguro).** Motivo vazio ou não reconhecido fica pendente; motivo incompatível não aprova. Testes: `test_regras_gerencia.js` T10 e `tests/test_audit_helpers.py`. Validar na homologação H17.
+**Decidido em 17/12/2026 (responsável, 1.2.1), a partir do relatório conferido:** benefício/desconto ("Benefício Super Desc Fidel", "Benefício Fidelização Aparelho" em venda de acessório) não é a fidelização do produto vendido. Só benefício no prazo → erro de fidelidade (reconsultado enquanto a janela estiver aberta). "Multa TIM Controle", "Fidelização Aparelho Pós Loja", "Fidelização Acessório Pós Loja" e "Fidelizacao Aparelho TIM Controle Loja" foram confirmados como compatíveis.
+
+**Provisório (seguro).** Motivo vazio ou não reconhecido fica pendente; motivo de outra família (sem ser benefício) não aprova e fica pendente. Testes: `test_regras_gerencia.js` T10 e `tests/test_audit_helpers.py`. Validar na homologação H17.
 
 ---
 

@@ -9,7 +9,7 @@
 
   const semanticHeaderAliases = {
     customer: ["nomecliente", "nomedocliente", "cliente", "assinante", "titular", "nome"],
-    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planoantigo", "planocontratado", "oferta", "plano", "pacote"],
+    plan: ["nomedoplano", "nomeplano", "planohabilitacao", "planohabilita", "planooperadora", "planocontratado", "oferta", "plano", "pacote"],
     seller: ["nomevendedor", "nomedovendedor", "nomeconsultor", "nomedoconsultor", "consultor", "vendedor"]
   };
 
@@ -186,15 +186,25 @@
     for (const [key, leftRows] of freeDatasys) {
       const rightRows = freeThalles.get(key) || [];
       for (const left of leftRows) {
+        if (matches.has(left.index)) continue;
         const options = rightRows.filter(right => !usedThalles.has(right.index) && near(left, right));
         if (options.length !== 1) continue;
         const right = options[0];
-        if (leftRows.filter(other => !matches.has(other.index) && near(other, right)).length !== 1) continue;
+        const competitors = leftRows.filter(other => !matches.has(other.index) && near(other, right));
+        if (competitors.length !== 1) {
+          // Lançamento repetido no Datasys (mesma operação, plano e aparelho): o pacote fica com o primeiro
+          // lançamento e os outros seguem como possível venda duplicada.
+          const sameSale = competitors.every(other => planOf(other.row) === planOf(left.row) &&
+            operationText(other.row) === operationText(left.row) && onlyDigits(other.row?.imeiKey || other.row?.imei) === onlyDigits(left.row?.imeiKey || left.row?.imei));
+          const first = [...competitors].sort((a, b) => String(dateOf(a.row)).localeCompare(String(dateOf(b.row))) || a.index - b.index)[0];
+          if (!sameSale || first !== left) continue;
+        }
         const leftGsm = gsmOf(left.row), rightGsm = gsmOf(right.row);
         if (leftGsm && rightGsm && leftGsm !== rightGsm) continue;
-        // Plano: pode faltar em uma fonte ou mudar só a versão do catálogo; plano diferente não vincula.
+        // Plano: pode faltar em uma fonte, mudar só a versão do catálogo ou vir com nome genérico no Datasys
+        // ("TIM CONTROLE" × "TIM Controle Smart", plansCompatible). Plano realmente diferente não vincula.
         const leftPlan = planOf(left.row), rightPlan = planOf(right.row);
-        if (leftPlan && rightPlan && leftPlan !== rightPlan) continue;
+        if (leftPlan && rightPlan && leftPlan !== rightPlan && !plansCompatible(left.row?.plan, right.row?.plan)) continue;
         const leftTransaction = transactionOf(left.row), rightTransaction = transactionOf(right.row);
         matches.set(left.index, {
           row: right.row, index: right.index,
@@ -292,7 +302,7 @@
   const STOCK_HEADERS = ["Grupo Estoque", "Grupo de Estoque"];
   const PRICE_GRID_HEADERS = ["Grade Preços", "Grade de Preços", "Tabela de Preços"];
   const PRODUCT_TYPE_HEADERS = ["Tipo Produto", "Tipo de Produto"];
-  const PLAN_HEADERS = ["Plano Habilitação", "Nome do Plano", "Nome Plano", "Plano Habilita", "Plano Contratado", "Plano"];
+  const PLAN_HEADERS = ["Plano Habilitação", "Nome do Plano", "Nome Plano", "Plano Habilita", "Plano Operadora", "Plano Contratado", "Plano"];
   const stockOf = row => normalizeHeader(rawField(row, STOCK_HEADERS));
   const productTypeOf = row => normalizeHeader(rawField(row, PRODUCT_TYPE_HEADERS));
 
@@ -322,6 +332,19 @@
   function samePlanIgnoringVersion(left, right) {
     const a = planBaseKey(left), b = planBaseKey(right);
     return Boolean(a && b && a === b);
+  }
+
+  // Planos compatíveis para a conferência de campos: mesma base sem versão, nome genérico contido no outro
+  // ("TIM CONTROLE" ⊂ "TIM Controle Smart") ou Fibra com a mesma velocidade.
+  function plansCompatible(left, right) {
+    if (samePlanIgnoringVersion(left, right)) return true;
+    const a = planBaseKey(left), b = planBaseKey(right);
+    if (!a || !b) return false;
+    if (a.length >= 10 && b.startsWith(a)) return true;
+    if (b.length >= 10 && a.startsWith(b)) return true;
+    const speed = value => (/fibra.*?(\d+\s*(?:m|mb|g|gb))\b/.exec(plainText(value)) || [])[1];
+    const speedOf = value => { const found = speed(value); return found ? found.replace(/\s+/g, "").replace(/mb$/, "m").replace(/gb$/, "g") : ""; };
+    return Boolean(speedOf(left) && speedOf(left) === speedOf(right));
   }
 
   // Família da operação para o vínculo alternativo por cliente (Datasys × Thalles):
@@ -436,7 +459,15 @@
   }
   function isTimAccessorySale(row) {
     if (row?.itemCategory === "acessorio_tim") return true;
-    return Boolean(timAccessory(row));
+    if (timAccessory(row)) return true;
+    // "TROCA DE ACESSORIO" no Datasys (RelTotalAtivacoes, sem grupo de estoque): acessório vendido na base,
+    // com a mesma regra do aparelho (pacote fid_base no Thalles e fidelização de acessório no CBCF).
+    // Acessório marcado como de terceiro (grupo de estoque/tipo) não entra aqui.
+    if (row?.source === "Datasys" && /trocadeacessorio|vendadeacessorio/.test(operationText(row))) {
+      const stock = stockOf(row);
+      return !(stock.includes("acessorio") && !stock.includes("tim")) && productTypeOf(row) !== "ac";
+    }
+    return false;
   }
   function isDeviceSale(row) {
     if (row?.itemCategory === "aparelho") return true;
@@ -609,8 +640,15 @@
       .some(value => normalizeHeader(value).includes("devolucao"));
   }
 
+  // TIM Play (serviço digital) e "Criação de Protocolo" não são venda auditável (decisão do responsável, 17/12/2026).
+  function isNonSaleService(row) {
+    const op = operationText(row);
+    return /^timplay|criacaodeprotocolo/.test(op) || /^timplay/.test(normalizeHeader(targetPlanRaw(row)));
+  }
+
   function scopeExclusionReason(row) {
     if (isReturnOrder(row)) return "devolucao";
+    if (isNonSaleService(row)) return "servico_sem_venda";
     if (isThallesAttemptWithoutPackage(row)) {
       return isIdentityFailureStatus(row.status) ? "tentativa_identidade_reprovada" : "tentativa_sem_pacote";
     }
@@ -640,12 +678,15 @@
 
   const SCOPE_REASON_LABELS = {
     devolucao: "Devolução (fora da auditoria; não conta como venda)",
+    servico_sem_venda: "TIM Play / criação de protocolo (serviço sem venda a auditar)",
     troca_chip: "Troca de chip",
     troca_titularidade: "Troca/transferência de titularidade",
     tentativa_sem_pacote: "Tentativa no Thalles sem pacote de venda (sem operação, GSM e plano)",
     tentativa_identidade_reprovada: "Tentativa no Thalles com identidade reprovada, sem pacote (NOT_SAMEPERSON, LIVENESS_ERROR…)",
     alteracao_cadastral: "Alteração cadastral / perfil de fatura (não é venda)",
     pacote_abandonado: "Pacote abandonado no Thalles sem venda no Datasys",
+    upgrade_familia_migracao: "Pacote de plano Família da troca de plano/upgrade da mesma linha no Datasys (no contrato consta migração; no Datasys, troca de plano)",
+    pacote_substituido: "Pacote não aprovado no Thalles substituído por outro pacote já vinculado à venda do cliente (até 15 dias)",
     fora_do_periodo: "Pacote do Thalles com data fora do período do Datasys",
     esim: "eSIM / troca de tecnologia eSIM",
     plano_dependente: "Plano dependente",
@@ -704,7 +745,7 @@
         try { row.productWithPlanOperation = true; } catch (_) {}
       }
     });
-    const alwaysExcluded = new Set(["devolucao", "troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "garantia_seguro", "aparelho_pre_diversos",
+    const alwaysExcluded = new Set(["devolucao", "servico_sem_venda", "troca_chip", "troca_titularidade", "esim", "acessorio_terceiro", "garantia_seguro", "aparelho_pre_diversos",
       "tentativa_sem_pacote", "tentativa_identidade_reprovada", "alteracao_cadastral"]);
     const ignoredDatasys = [];
     const datasysOnly = [];
@@ -937,8 +978,8 @@
     const candidates = (Array.isArray(rows) ? rows : []).filter(row => Boolean(cbcfLookupIdentifier(row))
       && !isNonAuditableOperation(row)
       && row.scopeExclusion === undefined
-      && row.transactionMatched === true
-      && row.greenConfirmed === true
+      // Fibra sem pacote no Thalles (thallesWaived) vai ao CBCF pelo CPF mesmo sem vínculo com o Thalles.
+      && ((row.transactionMatched === true && row.greenConfirmed === true) || row.thallesWaived === "fibra_sem_pacote")
       && row.cbcfRequired === true
       && row.duplicateConflict !== true
       && row.contractAmbiguous !== true
@@ -959,7 +1000,7 @@
   // aprova só fidelização com motivo compatível iniciada em até 15 dias (dia da venda = dia 1);
   // erro só com ausência comprovada depois de consulta completa (GSM e CPF).
   const CBCF_APPROVAL_STATUSES = ["fidelity_in_window"];
-  const CBCF_ERROR_STATUSES = ["no_contract_found", "no_fidelity_rows", "no_fidelity_in_window"];
+  const CBCF_ERROR_STATUSES = ["no_contract_found", "no_fidelity_rows", "no_fidelity_in_window", "fidelity_reason_incompatible", "line_not_found"];
   const CBCF_FINAL_STATUSES = [...CBCF_APPROVAL_STATUSES, ...CBCF_ERROR_STATUSES];
   // Status de versões anteriores (regra antiga: vigência na data da venda): não aprovam nem reprovam.
   const CBCF_LEGACY_STATUSES = ["fidelity_active_on_sale_date", "no_fidelity_on_sale_date"];
@@ -968,11 +1009,48 @@
   const CBCF_RETRY_STATUSES = ["pending", "cbcf_not_queried", "cbcf_lookup_error", "person_search_incomplete",
     "search_result_unrecognized", "fidelity_read_incomplete", "fidelity_window_open", "fiber_document_not_found", ...CBCF_LEGACY_STATUSES];
   const cbcfStatusOf = status => String(status || "").toLowerCase();
+  // Motivos de fidelização (mesma tabela de both-local/audit_helpers.py), para reinterpretar resultados gravados
+  // por versões anteriores do agente: "Benefício ..." sem família reconhecida nunca comprova a venda.
+  const REASON_FAMILY_PATTERNS = [
+    ["fibra", /fibra|fiber|ultrafibra|banda\s*larga/], ["acessorio", /acessori/], ["aparelho", /aparelho|smartphone|celular|subsidi/],
+    ["plano", /plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b/]
+  ];
+  const COMPATIBLE_REASON_FAMILIES = { plano: ["plano"], aparelho: ["aparelho", "plano"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
+  function fidelityReasonCompatible(saleKind, reason) {
+    const text = plainText(reason);
+    const families = REASON_FAMILY_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
+    if (!families.length) return /beneficio|super\s*desc|desconto/.test(text) ? false : null;
+    const allowed = COMPATIBLE_REASON_FAMILIES[saleKind];
+    if (!allowed) return null;
+    if (saleKind !== "fibra" && families.includes("fibra")) return false;
+    return families.some(family => allowed.includes(family));
+  }
+  // Resultado "motivo não comprovado" de versão anterior: se todos os motivos do prazo são incompatíveis e a janela
+  // já tinha terminado na consulta, é erro de fidelidade (mesma regra do agente atual). Devolve o check ajustado.
+  function reinterpretCbcfCheck(check, saleKind) {
+    if (!check || cbcfStatusOf(check.status) !== "fidelity_reason_unverified") return check;
+    const evidence = check.evidence || {};
+    const reasons = String(evidence.fidelityReason || "").split(";").map(value => value.trim()).filter(Boolean);
+    const windowEnd = String(evidence.windowEnd || ""), consultedOn = String(evidence.consultedOn || check.consultedOn || "");
+    if (!reasons.length || !/^\d{4}-\d{2}-\d{2}$/.test(windowEnd) || !/^\d{4}-\d{2}-\d{2}/.test(consultedOn)) return check;
+    if (!reasons.every(reason => /beneficio|super\s*desc|desconto/.test(plainText(reason)) && fidelityReasonCompatible(saleKind, reason) === false)) return check;
+    const open = consultedOn.slice(0, 10) <= windowEnd;
+    return { ...check, status: "fidelity_reason_incompatible", reinterpreted: true,
+      label: "Fidelização do produto vendido não criada: no prazo só há motivo incompatível (motivo: " + reasons.join("; ") + ")" +
+        (open ? "; janela ainda aberta na consulta: será consultada de novo" : "") };
+  }
   function isCbcfApprovalStatus(status) { return CBCF_APPROVAL_STATUSES.includes(cbcfStatusOf(status)); }
   function isCbcfFinalStatus(status) { return CBCF_FINAL_STATUSES.includes(cbcfStatusOf(status)); }
   // A venda precisa (de nova) consulta CBCF: nunca consultada ou pendência que a consulta pode resolver.
   function cbcfNeedsQuery(row) {
     const status = cbcfStatusOf(row?.cbcfSaleCheck?.status);
+    // Motivo incompatível consultado com a janela de 15 dias ainda aberta: consulta de novo (a fidelização certa
+    // pode ser criada dentro do prazo e aprovar a venda).
+    if (status === "fidelity_reason_incompatible") {
+      const evidence = row.cbcfSaleCheck.evidence || {};
+      const consultedOn = String(evidence.consultedOn || row.cbcfSaleCheck.consultedOn || "").slice(0, 10);
+      return Boolean(evidence.windowEnd && consultedOn && consultedOn <= String(evidence.windowEnd));
+    }
     return !status || CBCF_RETRY_STATUSES.includes(status);
   }
 
@@ -1000,11 +1078,22 @@
     const statuses = Object.entries(item.thallesStatuses || {})
       .map(([status, count]) => (normalizeHeader(status) === "green" ? "Liberado" : String(status || "Não informado")) + " (" + count + ")")
       .join("; ");
-    const duplicateNote = item.duplicateConflict
+    const repeatNote = item.possibleDuplicateLatest === true ? " Esta é a ocorrência mais recente (pela data e hora do lançamento)."
+      : item.possibleDuplicateLatest === false ? " Existe ocorrência mais recente; esta é a anterior." : " Não foi possível definir a mais recente (mesma data, sem hora).";
+    const duplicateNote = (item.duplicateConflict
       ? " Há também chave/ID repetido com dados divergentes" +
         (Array.isArray(item.duplicateConflictFields) && item.duplicateConflictFields.length
           ? " nos campos: " + item.duplicateConflictFields.join(", ") : "") + "."
-      : "";
+      : "")
+      + (item.possibleDuplicate && item.duplicateOccurrence !== true ? " Existe outro lançamento do mesmo cliente, operação e plano em até 15 dias (protocolo diferente), marcado como venda duplicada; esta é a ocorrência auditada." + repeatNote : "");
+
+    if (item.duplicateOccurrence === true) {
+      return {
+        reason: appendLineInfo("Venda duplicada: outro lançamento do mesmo cliente, operação, plano e aparelho em até 15 dias, com protocolo diferente, já é a ocorrência auditada" +
+          (item.duplicateKeeperId ? " (venda " + item.duplicateKeeperId + ")" : "") + ". Esta ocorrência não conta como venda válida." + repeatNote),
+        action: "Conferir no Datasys e baixar/cancelar o lançamento repetido. Se for venda legítima (outro aparelho ou outra linha), corrigir o lançamento."
+      };
+    }
 
     if (item.cnpjSale) {
       return {
@@ -1020,18 +1109,10 @@
         action: "Conferir a operação e aguardar a regra da gerência para " + (item.pendingCommercialRule === "cancelamento" ? "cancelamentos" : "reativações") + ". Nada foi descartado."
       };
     }
-    const repeatNote = item.possibleDuplicateLatest === true ? " Esta é a ocorrência mais recente (pela data e hora do lançamento)."
-      : item.possibleDuplicateLatest === false ? " Existe ocorrência mais recente; esta é a anterior." : " Não foi possível definir a mais recente (mesma data, sem hora).";
     if (item.auditPath === "datasys_only") {
       const kind = item.datasysOnlyReason === "aparelho_pre_diversos"
         ? "Aparelho pré-pago vendido na aba Diversos (regra 2.3)"
         : "Plano Express/Controle Fit (regra 2.2)";
-      if (item.possibleDuplicate) {
-        return {
-          reason: appendLineInfo(kind + ". Há outro lançamento do mesmo cliente, operação e plano, em protocolo diferente e até 15 dias: possível venda repetida." + repeatNote),
-          action: "Comparar pedido, protocolo, produto, cliente, data e hora. Nenhum registro foi descartado; a eliminação depende da confirmação da gerência."
-        };
-      }
       if (item.sharedOrderWithProduct) {
         return {
           reason: appendLineInfo(kind + ". O mesmo pedido tem outro produto auditado; a contagem do conjunto aguarda definição da gerência."),
@@ -1039,7 +1120,7 @@
         };
       }
       return {
-        reason: appendLineInfo(kind + ": lançada no Datasys e contada como venda. Thalles e CBCF não são exigidos; a falta deles não é erro."),
+        reason: appendLineInfo(kind + ": lançada no Datasys e contada como venda. Thalles e CBCF não são exigidos; a falta deles não é erro." + duplicateNote),
         action: "Nenhuma ação pendente."
       };
     }
@@ -1072,11 +1153,13 @@
       const headline = {
         no_contract_found: "Erro de fidelidade — sem contrato no CBCF depois da busca completa por GSM e CPF",
         no_fidelity_rows: "Erro de fidelidade — Fidelidade não criada no contrato da venda",
-        no_fidelity_in_window: "Erro de fidelidade — Fidelidade não criada em até 15 dias da venda (dia da venda = dia 1)"
+        no_fidelity_in_window: "Erro de fidelidade — Fidelidade não criada em até 15 dias da venda (dia da venda = dia 1)",
+        fidelity_reason_incompatible: "Erro de fidelidade — em até 15 dias da venda só há fidelização de motivo incompatível (ex.: benefício/desconto), não a do produto vendido",
+        line_not_found: "Linha não localizada no CBCF — nenhum contrato pelo GSM e nenhum cadastro pelo CPF/CNPJ"
       }[checkStatus] || "Erro de fidelidade — Fidelidade não criada";
       return {
         reason: appendLineInfo(headline + ". Consulta CBCF completa: " + detail + duplicateNote),
-        action: checkStatus === "no_contract_found"
+        action: ["no_contract_found", "line_not_found"].includes(checkStatus)
           ? "Conferir com a loja se a venda foi efetivada na TIM (nenhum contrato para o GSM e o CPF do cliente) e solicitar a criação ou regularização da fidelização no CBCF. Repetir a consulta após a correção."
           : "Solicitar à loja/área responsável a criação ou regularização da fidelização no CBCF. Conferir GSM, CPF e contrato da venda e repetir a consulta após a correção."
       };
@@ -1089,13 +1172,6 @@
       };
     }
 
-    if (item.possibleDuplicate) {
-      return {
-        reason: appendLineInfo("Possível venda repetida: outro lançamento do mesmo cliente tem a mesma operação, plano e produto, com protocolo diferente e até 15 dias de diferença. Nenhum registro foi descartado." + repeatNote + duplicateNote),
-        action: "Comparar pedido, protocolo, produto, operação, cliente, linha, data e hora. Se for repetição comprovada, a gerência decide; vendas legítimas do mesmo CPF/GSM continuam separadas."
-      };
-    }
-
     if (item.packageOrderUndetermined) {
       return {
         reason: appendLineInfo("Há mais de um pacote do mesmo item no mesmo protocolo e não há data/hora para definir o mais recente; nenhum pacote foi descartado." + duplicateNote),
@@ -1104,6 +1180,14 @@
     }
 
     const transactionMatched = item.transactionMatched === true;
+    if (!transactionMatched && item.thallesWaived === "fibra_sem_pacote") {
+      const approved = isCbcfApprovalStatus(checkStatus);
+      return {
+        reason: appendLineInfo("Fibra sem pacote no Thalles: o Thalles é dispensado para Fibra e a venda é decidida pelo CBCF, consultado pelo CPF/CNPJ. " +
+          (approved ? "Fidelização confirmada no CBCF" + (checkLabel ? ": " + checkLabel : "") + "." : "CBCF: " + (checkLabel || "aguardando consulta") + ".") + duplicateNote),
+        action: approved ? "Nenhuma ação pendente." : "Executar a consulta CBCF da Fibra pelo CPF/CNPJ do cliente."
+      };
+    }
     if (!transactionMatched && item.unmatchedConclusion === "sem_pacote_produto_base") {
       return {
         reason: appendLineInfo((item.diversosWithoutPrepaid
@@ -1135,8 +1219,6 @@
       };
     }
     const unmatchedTexts = {
-      possivel_pacote_repetido: ["Pacote do Thalles sem venda correspondente no Datasys, mas o mesmo cliente tem venda do mesmo tipo já vinculada até 15 dias antes ou depois: pode ser reenvio do pacote da mesma venda (regra 16). Sem prova, não é erro nem é descartado.",
-        "Conferir no Thalles se o pacote repete a venda já vinculada (mesmo atendimento) ou se é outra venda não lançada no Datasys."],
       pacote_candidato: ["Venda sem vínculo seguro com o Thalles. Há pacote do mesmo cliente, do mesmo tipo e até 15 dias que pode ser desta venda (" +
         (Array.isArray(item.pairCandidates) ? item.pairCandidates.map(info => (info.packageId || "linha " + info.sourceRow) + ", " + info.status).join("; ") : "") +
         "); ele não é contado como outra venda.", "Conferir protocolo/Siebel, GSM e CPF do pacote candidato e confirmar o vínculo manualmente."],
@@ -1347,11 +1429,11 @@
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, isExpressOrFitPlan, isDependentPlan,
     isPrepaidDiversosDevice, isDiversosDeviceRow, hasPrepaidEvidence, isWarrantyInsuranceSale, planOperationRequiresCbcf, cbcfLookupIdentifier,
-    isPlanSaleOperation, isFidelityNotCreatedStatus, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
+    isPlanSaleOperation, isFidelityNotCreatedStatus, reinterpretCbcfCheck, fidelityReasonCompatible, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
     itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS, isReturnOrder,
     DATASYS_ONLY_SALE_REASONS, CBCF_APPROVAL_STATUSES, CBCF_ERROR_STATUSES, CBCF_FINAL_STATUSES, CBCF_LEGACY_STATUSES,
     CBCF_RETRY_STATUSES, isCbcfApprovalStatus, isCbcfFinalStatus, cbcfNeedsQuery, isDependentText,
-    normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader, planBaseKey, samePlanIgnoringVersion, linkFamily
+    normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader, planBaseKey, samePlanIgnoringVersion, plansCompatible, linkFamily
   };
 });

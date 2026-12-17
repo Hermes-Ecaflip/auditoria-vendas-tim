@@ -34,10 +34,11 @@
   const SALE_HEADERS = [
     "ID auditoria", "Situação", "Resultado detalhado", "Motivo / evidência", "Ação recomendada",
     "Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor",
-    "Operação", "Operação principal", "Plano", "Produto(s) do pedido", "Protocolo / ordem Siebel", "ID do pacote Thalles", "Data da venda",
+    "Operação", "Operação principal", "Plano", "Produto(s) do pedido", "Protocolo / ordem Siebel", "Pedido de venda (Datasys)", "ID do pacote Thalles", "Data da venda",
     "IMEI do aparelho", "Serial do acessório", "ICCID",
     "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
-    "Documentação exigida", "Documentação no Thalles (regra 4)", "CBCF exigido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)", "Buscas CBCF realizadas",
+    "Documentação exigida", "Documentação no Thalles (regra 4)", "CBCF exigido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)",
+    "Início da fidelização (CBCF)", "Motivo da fidelização (CBCF)", "Contrato CBCF", "Janela de 15 dias (CBCF)", "Buscas CBCF realizadas",
     "Origem", "Método do vínculo",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
     "Ação na planilha", "Observação do usuário"
@@ -110,9 +111,28 @@
     return parts.join("; ");
   }
 
+  // Pedido de venda do Datasys (coluna "Pedido", ex.: SV-/PV-) das linhas Datasys da venda.
+  function salesOrdersOf(result) {
+    return join(((result.sourceEvidence || {}).datasys || []).map(item => item.order));
+  }
+  // Dados da fidelização usada na decisão CBCF, em colunas próprias: início (data da fidelização), motivo,
+  // contrato CBCF e janela de 15 dias. Sem fidelização no prazo, mostra a mais recente encontrada (identificada).
+  function cbcfFidelityColumns(result) {
+    const evidence = result.cbcfRequired ? result.cbcfSaleCheck?.evidence : null;
+    if (!evidence || typeof evidence !== "object") return ["", "", "", ""];
+    const start = evidence.fidelityStart ? BR_DATE(evidence.fidelityStart) + (evidence.fidelityDay ? " (dia " + evidence.fidelityDay + ")" : "")
+      : evidence.latestFidelityStart ? BR_DATE(evidence.latestFidelityStart) + " (mais recente, fora do prazo)" : "";
+    const reason = evidence.fidelityReason || evidence.latestFidelityReason || "";
+    const window = evidence.windowStart && evidence.windowEnd ? BR_DATE(evidence.windowStart) + " a " + BR_DATE(evidence.windowEnd) : "";
+    return [start, reason, String(evidence.contractCode || ""), window];
+  }
+
   // ID do pacote de cada linha Thalles vinculada à venda (vários pacotes separados por " | ").
   function packageIdsOf(result) {
-    return join(((result.sourceEvidence || {}).thalles || []).map(item => item.packageId || item.order));
+    // Só os pacotes que decidem a venda; os substituídos (mais antigos ou não aprovados) saem do ID.
+    const all = (result.sourceEvidence || {}).thalles || [];
+    const effective = all.filter(item => !item.superseded);
+    return join((effective.length ? effective : all).map(item => item.packageId || item.order));
   }
 
   function saleRow(result, context = {}) {
@@ -146,6 +166,7 @@
       result.plan || "",
       (result.products || []).join(" | "),
       result.protocol || result.groupTransaction || "",
+      salesOrdersOf(result),
       packageIds,
       result.saleDate || (result.saleDateAmbiguous ? "Ambígua" : ""),
       imeis || (result.serialType === "imei" ? result.imei || "" : ""),
@@ -161,6 +182,7 @@
       result.cbcfRequired ? "Sim" : "Não",
       result.cbcfRequired ? (result.cbcfSaleCheck?.label || "Aguardando consulta CBCF") : "Não aplicável",
       result.cbcfRequired ? cbcfDecisionEvidence(result) : "",
+      ...cbcfFidelityColumns(result),
       result.cbcfRequired ? cbcfSearchesSummary(cbcfEvidence(result, context.cbcfByGsm)) : "",
       result.source || "",
       matchMethodLabel(result.mergeMethod),
@@ -297,5 +319,5 @@
     ];
   }
 
-  return { MATCH_METHOD_LABELS, matchMethodLabel, documentationLabel, SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
+  return { MATCH_METHOD_LABELS, matchMethodLabel, documentationLabel, SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, salesOrdersOf, cbcfFidelityColumns, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
 });
