@@ -421,8 +421,28 @@
     const compact = normalizeHeader(plan);
     return tokensOf(plan).includes("pre") || /prepag|prepaid/.test(compact) || /^(?:tim)?pre(?:top|\d|$)/.test(compact);
   }
+  // Plano anterior da linha ("Plano Antigo" do Datasys): "pre" (pré-pago), "plano" (pós, controle, Família...)
+  // ou "" quando a planilha não informa.
+  function previousPlanKind(row) {
+    const previous = String(row?.oldPlan || rawField(row, ["Plano Antigo", "Plano Anterior"]) || "").trim();
+    if (!previous) return "";
+    return isPrepaidPlanName({ plan: previous }) ? "pre" : "plano";
+  }
+  // Regra do responsável (17/12/2026): migração é só do pré-pago para um plano; de um plano para outro é troca
+  // de plano/upgrade, mesmo que o contrato ou o Thalles registre migração. Com o plano anterior informado,
+  // ele decide: "troca", "migracao" ou "" (sem plano anterior ou operação que não é de plano).
+  function operationByPreviousPlan(row) {
+    const kinds = operationKinds(row);
+    if (!kinds.migration && !kinds.planChange) return "";
+    const previous = previousPlanKind(row);
+    if (previous === "plano") return "troca";
+    if (previous === "pre" && targetPlanRaw(row) && !isPrepaidPlanName(row)) return "migracao";
+    return "";
+  }
   // Migração de pré-pago para pós-pago/controle faturado (entra na auditoria).
   function isPrepaidToPostpaidMigration(row) {
+    const byPrevious = operationByPreviousPlan(row);
+    if (byPrevious) return byPrevious === "migracao";
     const kinds = operationKinds(row);
     if (!kinds.migration) return false;
     if (targetPlanRaw(row)) return !isPrepaidPlanName(row);
@@ -685,7 +705,7 @@
     tentativa_identidade_reprovada: "Tentativa no Thalles com identidade reprovada, sem pacote (NOT_SAMEPERSON, LIVENESS_ERROR…)",
     alteracao_cadastral: "Alteração cadastral / perfil de fatura (não é venda)",
     pacote_abandonado: "Pacote abandonado no Thalles sem venda no Datasys",
-    upgrade_familia_migracao: "Pacote de plano Família da troca de plano/upgrade da mesma linha no Datasys (no contrato consta migração; no Datasys, troca de plano)",
+    upgrade_familia_migracao: "Pacote da troca de plano/upgrade da mesma linha no Datasys (no contrato/Thalles consta migração; de um plano para outro é troca de plano)",
     pacote_substituido: "Pacote não aprovado no Thalles substituído por outro pacote já vinculado à venda do cliente (até 15 dias)",
     fora_do_periodo: "Pacote do Thalles com data fora do período do Datasys",
     esim: "eSIM / troca de tecnologia eSIM",
@@ -1085,7 +1105,10 @@
         (Array.isArray(item.duplicateConflictFields) && item.duplicateConflictFields.length
           ? " nos campos: " + item.duplicateConflictFields.join(", ") : "") + "."
       : "")
-      + (item.possibleDuplicate && item.duplicateOccurrence !== true ? " Existe outro lançamento do mesmo cliente, operação e plano em até 15 dias (protocolo diferente), marcado como venda duplicada; esta é a ocorrência auditada." + repeatNote : "");
+      + (item.possibleDuplicate && item.duplicateOccurrence !== true ? " Existe outro lançamento do mesmo cliente, operação e plano em até 15 dias (protocolo diferente), marcado como venda duplicada; esta é a ocorrência auditada." + repeatNote : "")
+      + (item.contractShowsMigration ? " No Thalles a operação consta como migração; como a linha já tinha um plano, é troca de plano/upgrade (não é divergência)." : "")
+      + (item.chipSwapEvidence === "thalles" ? " Venda feita com troca de chip: o pacote de troca de chip do Thalles, da mesma linha, comprova a venda." : "")
+      + (item.chipSwapEvidence === "datasys" ? " Venda feita com troca de chip: o lançamento de troca de chip no Datasys, da mesma linha, conta como o lançamento da venda." : "");
 
     if (item.duplicateOccurrence === true) {
       return {
@@ -1427,7 +1450,7 @@
     evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults,
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
-    isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, isExpressOrFitPlan, isDependentPlan,
+    isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, previousPlanKind, operationByPreviousPlan, isExpressOrFitPlan, isDependentPlan,
     isPrepaidDiversosDevice, isDiversosDeviceRow, hasPrepaidEvidence, isWarrantyInsuranceSale, planOperationRequiresCbcf, cbcfLookupIdentifier,
     isPlanSaleOperation, isFidelityNotCreatedStatus, reinterpretCbcfCheck, fidelityReasonCompatible, requiredThallesDocumentType, requiresCbcfForSale, groupRequiresCbcf,
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,

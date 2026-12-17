@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.17-r13";
+  const RULES_VERSION = "2026.12.17-r14";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;
@@ -515,6 +515,10 @@
     if (relevant.some(M.isFiberSale)) return "Venda de Fibra";
     const kinds = relevant.map(M.operationKinds);
     if (kinds.some(kind => kind.portability)) return "Portabilidade";
+    // Migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade (Plano Antigo decide).
+    const byPrevious = relevant.map(M.operationByPreviousPlan);
+    if (byPrevious.includes("troca")) return "Troca de plano";
+    if (byPrevious.includes("migracao")) return "Migração pré-pago → pós-pago";
     if (kinds.some(kind => kind.planChange)) return "Troca de plano";
     if (relevant.some(M.isPrepaidToPostpaidMigration)) return "Migração pré-pago → pós-pago";
     if (kinds.some(kind => kind.migration)) return "Migração de plano";
@@ -555,7 +559,12 @@
     const primaryRows = dsRows.length ? dsRows : thRows;
     const linkedRows = dsRows.concat(thRows);
     const transactionMatched = Boolean(dsRows.length && thRows.length && mergeMethod !== "unmatched");
-    const fieldChecks = dsRows.length ? compareOperationFields(dsRows, thRows) : null;
+    // Troca de chip feita junto com a venda (attachChipSwapEvidence): o registro da troca de chip só comprova a
+    // venda; a operação, o produto e o CBCF vêm do outro sistema, e os campos não são comparados com ele.
+    const chipOnly = rows => rows.length > 0 && rows.every(row => row.chipSwapEvidence === true);
+    const chipSwapSide = chipOnly(dsRows) ? "datasys" : chipOnly(thRows) ? "thalles" : "";
+    const classRows = chipSwapSide === "datasys" ? thRows : primaryRows;
+    const fieldChecks = dsRows.length && !chipSwapSide ? compareOperationFields(dsRows, thRows) : null;
     const errors = [];
     let documentation = { required: false, types: [], contract: "", found: false, missing: false, ambiguous: false };
     if (dsRows.length) {
@@ -563,6 +572,13 @@
       // exportado o campo vem vazio na maioria dos pacotes green). Fica pendente para conferência;
       // "Documentação não enviada" só com registro explícito no Thalles (thallesValidationFailures).
       documentation = M.evaluateThallesDocumentation(dsRows, thallesContracts || thallesUniverse || thRows);
+      // Fibra (ATIVAÇÃO LIVE TIM): o pacote de Fibra do Thalles (ativ_fibra_pf) não traz o número do contrato
+      // da Fibra. Decisão do responsável (17/12/2026): venda de Fibra vinculada ao pacote de Fibra estava correta
+      // e não fica pendente só por isso; o pacote green e o CBCF (consulta pelo CPF) decidem.
+      if (documentation.missing && transactionMatched && documentation.types.every(type => type === "Fibra") &&
+        thRows.some(M.isFiberSale)) {
+        documentation = { ...documentation, missing: false, fiberPackageEvidence: true };
+      }
     }
     // Regra 2.1: dependente vinculado com nome de plano diferente entre as fontes não é reprovado só por isso.
     // Vínculo pelo protocolo/Ordem Siebel com GSM ou CPF/CNPJ iguais nas duas fontes comprova a correspondência:
@@ -600,7 +616,7 @@
     if (!gsmRows.length && transactionMatched) gsmRows = thRows.filter(row => row.gsmKey);
     const displayRow = gsmRows[0] || primaryRows[0] || {};
     const other = thRows[0] || null;
-    const products = primaryRows.filter(row => !row.productEvidenceOnly && M.isDeviceOrAccessorySale(row));
+    const products = classRows.filter(row => !row.productEvidenceOnly && M.isDeviceOrAccessorySale(row));
     const productCategories = new Set(products.map(row => row.itemCategory || M.itemCategory(row)));
     // Regra 2.12: aparelho + acessório TIM no mesmo pedido conta uma vez, sem interpretação definitiva.
     const productBundle = productCategories.has("aparelho") && productCategories.has("acessorio_tim");
@@ -610,8 +626,8 @@
     // Produtos do pedido: as linhas do Datasys (com descrição); só o Thalles quando a venda não está no Datasys.
     const productList = uniqueValues((dsRows.length ? dsRows : thRows).filter(row => !row.productEvidenceOnly && M.isDeviceOrAccessorySale(row)), row =>
       [row.itemCategory || M.itemCategory(row), clean(row.productDescription) || clean(row.productCode)].filter(Boolean).join(": "));
-    const eligibleKind = eligibleKindOf(primaryRows);
-    const cbcfRequired = M.groupRequiresCbcf(primaryRows);
+    const eligibleKind = eligibleKindOf(classRows);
+    const cbcfRequired = M.groupRequiresCbcf(classRows);
     const thallesStatuses = thRows.reduce((acc, row) => {
       const status = clean(row.status) || "Não informado";
       acc[status] = (acc[status] || 0) + 1;
@@ -619,7 +635,10 @@
     }, {});
     const thallesGreenCount = thRows.filter(isGreen).length;
     const duplicateConflict = thRows.some(row => row.duplicateConflict);
-    const primaryOperation = classifyPrimaryOperation(primaryRows);
+    const primaryOperation = classifyPrimaryOperation(classRows);
+    // Troca de plano/upgrade no Datasys com pacote de migração no Thalles: mesma operação (o contrato registra migração).
+    const contractShowsMigration = primaryOperation === "Troca de plano" && dsRows.length > 0 &&
+      thRows.some(row => M.operationKinds(row).migration);
     let fullMatchType = matchType;
     if (fieldChecks && thRows.length) {
       fullMatchType += " — GSM (" + fieldChecks.gsmKind + "): " + fieldChecks.gsmStatus + "; plano: " + fieldChecks.planStatus +
@@ -630,6 +649,9 @@
     if (pseudoContracts.length) fullMatchType += "; campo Contrato do Datasys trazia o " + (pseudoContracts.some(row => row.contractNotContract === "gsm") ? "número da linha (telefone do cliente)" : "protocolo") + " (" + uniqueValues(pseudoContracts, row => digits(row.contractReported)).join(", ") + ") e não foi usado como contrato" +
       (dsRows.some(row => row.linkedByContractProtocol) ? "; vínculo pelo protocolo do Thalles informado no campo Contrato" : "");
     if (duplicateConflict) fullMatchType += "; ID de pacote repetido com dados divergentes — revisão manual necessária";
+    if (chipSwapSide) fullMatchType += chipSwapSide === "thalles"
+      ? "; venda feita com troca de chip: o pacote de troca de chip do Thalles (mesma linha) comprova a venda"
+      : "; venda feita com troca de chip: o lançamento de troca de chip no Datasys (mesma linha) é o lançamento da venda";
     const packageIdOf = row => clean(Thales().valueByHeader(row, "ID DO PACOTE")) || ("linha " + (row.sheetRow || row.sourceRow || "?"));
     if (packageSelection.superseded.length) {
       fullMatchType += "; pacote reenviado no mesmo protocolo: vale o mais recente (" + thRows.map(packageIdOf).join(", ") +
@@ -646,7 +668,7 @@
     if (diversosWithoutPrepaid) fullMatchType += "; aparelho da aba Diversos sem indicação de pré-pago: segue a regra de aparelho (a exceção da regra 2.3 vale só para pré-pago)";
     const saleStamp = (dsRows.length ? dsRows.map(row => row.saleStamp) : thRows.map(packageRecency)).filter(Boolean).sort().pop() || "";
     // Regra 18: cancelamento e reativação ainda não têm regra comercial; ficam pendentes, sem reprovação.
-    const primaryText = primaryRows.map(row => plainText([row.operation, row.modality, row.orderType].join(" "))).join(" ");
+    const primaryText = classRows.map(row => plainText([row.operation, row.modality, row.orderType].join(" "))).join(" ");
     const pendingCommercialRule = /cancelament|cancelad/.test(primaryText) ? "cancelamento" : /reativ/.test(primaryText) ? "reativacao" : "";
     if (dsDates.length === 1 && thDates.length && !thDates.includes(dsDates[0])) fullMatchType += "; data no Thalles (" + thDates.join(", ") + ") difere da data da venda no Datasys";
 
@@ -654,8 +676,12 @@
       id,
       rulesVersion: RULES_VERSION,
       protocol: displayRow.transactionId || displayRow.saleId || (other && (other.transactionId || other.saleId)) || "",
-      operation: displayRow.operation || displayRow.modality || (other && other.operation) || "",
+      // Venda lançada no Datasys só como troca de chip: a operação da venda é a do pacote do Thalles.
+      operation: (chipSwapSide === "datasys" && clean(thRows[0].operation)) || displayRow.operation || displayRow.modality || (other && other.operation) || "",
+      datasysChipOperation: chipSwapSide === "datasys" ? clean(dsRows[0].operation || dsRows[0].modality) || undefined : undefined,
       primaryOperation,
+      contractShowsMigration: contractShowsMigration || undefined,
+      chipSwapEvidence: chipSwapSide || undefined,
       eligibleKind,
       productSale: products.length > 0,
       provisional: !transactionMatched,
@@ -686,7 +712,7 @@
       planNamingNote,
       serialType: products.map(item => item.serialType).find(type => type && type !== "unidentified") ||
         primaryRows.map(item => item.serialType).find(type => type && type !== "unidentified") || "unidentified",
-      plan: firstNamed(primaryRows, "plan", "") || (other && other.plan) || "",
+      plan: firstNamed(classRows, "plan", "") || firstNamed(primaryRows, "plan", "") || (other && other.plan) || "",
       mergeMethod,
       fallbackEvidence: fallback ? fallback.evidence : undefined,
       sourceRows: {
@@ -1138,10 +1164,12 @@
     const ignoredByTransaction = new Map(), ignoredByGsmDate = new Map();
     ignoredDatasysRows.forEach(row => {
       // Venda só Datasys (Express/Fit, pré Diversos): o pacote do Thalles, se houver, não é exigido nem contado.
-      const reason = row.scopeExclusion || row.datasysOnlyReason;
+      // Troca de chip usada como evidência de uma venda (attachChipSwapEvidence) continua valendo, pela linha e
+      // data, para outros pacotes sem venda da mesma linha (como antes); pelo protocolo, ela já está vinculada.
+      const reason = row.scopeExclusion || row.datasysOnlyReason || (row.chipSwapEvidence ? "troca_chip" : "");
       // Devolução não "puxa" pacote do Thalles: o pacote, se houver, é da venda original (regra 2.9).
       if (!reason || reason === "associado_a_produto" || reason === "devolucao") return;
-      if (row.transactionKey) ignoredByTransaction.set(row.transactionKey, reason);
+      if (row.transactionKey && !row.chipSwapEvidence) ignoredByTransaction.set(row.transactionKey, reason);
       if (row.gsmKey && row.saleDateISO) ignoredByGsmDate.set(row.gsmKey + "|" + row.saleDateISO, reason);
     });
     const dates = allDatasysRows.map(row => row.saleDateISO).filter(Boolean).sort();
@@ -1209,12 +1237,15 @@
     const upgradeDatesByGsm = new Map();
     allDatasysRows.forEach(item => {
       if (!item.gsmKey || !item.saleDateISO) return;
-      if (!/upgrade|trocadeplano|trcplano/.test(normalize([item.operation, item.modality, item.orderType].join(" ")))) return;
+      if (!/upgrade|trocadeplano|trcplano/.test(normalize([item.operation, item.modality, item.orderType].join(" "))) &&
+        Match().operationByPreviousPlan(item) !== "troca") return;
       if (!upgradeDatesByGsm.has(item.gsmKey)) upgradeDatesByGsm.set(item.gsmKey, []);
       upgradeDatesByGsm.get(item.gsmKey).push(item.saleDateISO);
     });
-    const familyUpgradeOfSale = (rows, date) => Boolean(date) && rows.every(item => normalize(item.plan).includes("familia") &&
-      /migr|ativpos|ativacao|trcplano|trocadeplano/.test(normalize(item.operation))) &&
+    // Pacote de migração (qualquer plano) ou, no plano Família, de ativação/troca: a linha tem troca de plano/upgrade
+    // no Datasys (de um plano para outro), que no contrato/Thalles aparece como migração.
+    const familyUpgradeOfSale = (rows, date) => Boolean(date) && rows.every(item => /migr/.test(normalize(item.operation)) ||
+      (normalize(item.plan).includes("familia") && /ativpos|ativacao|trcplano|trocadeplano/.test(normalize(item.operation)))) &&
       rows.some(item => (upgradeDatesByGsm.get(item.gsmKey) || []).some(other => withinWindow(other, date)));
     // Pacote aprovado (green) do mesmo cliente até 15 dias, em qualquer linha lida do Thalles (inclusive fora do escopo).
     const greenByCustomer = new Map();
@@ -1366,6 +1397,36 @@
       row.unmatchedConclusion = "pacote_candidato";
       delete row.unmatchedConclusionCandidate;
     });
+    // Fibra / TIM Live (decisão do responsável, 17/12/2026: as vendas de Fibra conferidas estavam corretas e
+    // contavam como pendentes). O Thalles não é exigido para Fibra: a venda sem pacote próprio vinculado — com
+    // pacote candidato do mesmo CPF, pacote do CPF já usado por outra venda ou mais de um candidato — é decidida
+    // pelo CBCF (consulta pelo CPF), como a Fibra sem nenhum pacote. Pacotes de Fibra sem venda do mesmo CPF,
+    // até 15 dias, viram evidência dessa venda (não são contados separadamente).
+    const fiberOpen = kept.filter(row => !folded.has(row) && row.transactionMatched !== true && row.eligibleKind === "fibra" &&
+      row.__dsRows.length && !row.__thRows.length && !(row.errors || []).length && row.saleDate && !row.thallesWaived &&
+      (!row.unmatchedConclusion || ["pacote_candidato", "pacote_vinculado_outra_venda"].includes(row.unmatchedConclusion)));
+    kept.forEach(row => {
+      if (folded.has(row) || row.transactionMatched === true || row.__dsRows.length || !row.__thRows.length ||
+        row.eligibleKind !== "fibra" || row.unmatchedConclusion || (row.errors || []).length || !row.saleDate) return;
+      const sale = fiberOpen.filter(item => withinWindow(item.saleDate, row.saleDate) && sameCustomer(item.__dsRows, row.__thRows))
+        .sort((a, b) => Math.abs(dayOf(a.saleDate) - dayOf(row.saleDate)) - Math.abs(dayOf(b.saleDate) - dayOf(row.saleDate)))[0];
+      if (!sale) return;
+      const packageInfo = row.__thRows.map(item => ({
+        packageId: clean(Thales().valueByHeader(item, "ID DO PACOTE")) || "", status: clean(item.status) || "sem status",
+        date: item.saleDateISO || item.createdDateISO || "", operation: clean(item.operation), plan: clean(item.plan), sourceRow: item.sourceRow
+      }));
+      sale.pairCandidates = (sale.pairCandidates || []).concat(packageInfo);
+      sale.sourceRows.thallesCandidates = (sale.sourceRows.thallesCandidates || []).concat(row.sourceRows.thalles);
+      sale.matchType += "; pacote de Fibra do mesmo CPF sem vínculo seguro: " +
+        packageInfo.map(info => (info.packageId || "linha " + info.sourceRow) + " (" + info.status + ")").join(", ") + " — não contado separadamente";
+      folded.add(row);
+      pairsFolded += 1;
+    });
+    fiberOpen.forEach(row => {
+      row.fiberWaivedFrom = row.unmatchedConclusion || (row.gsmMissing ? "sem_vinculo_sem_gsm" : "sem_vinculo");
+      delete row.unmatchedConclusion;
+      row.thallesWaived = "fibra_sem_pacote";
+    });
     const keptFinal = kept.filter(row => !folded.has(row));
     results.forEach(row => { delete row.__dsRows; delete row.__thRows; });
     return { kept: keptFinal, excluded, excludedRows, periodStart, periodEnd, thallesStart, thallesEnd, pairsFolded };
@@ -1464,6 +1525,61 @@
 
   // datasysSheet: { sheetName, matrix }; thallesSheets: [{ sheetName, matrix }]
   // policy (opcional): { documentation: "estrita" | "green_comprova" } — regra 4, ver DOCUMENTATION_POLICIES.
+  // Troca de chip junto com a venda (decisão do responsável, 17/12/2026): ativação, migração, troca de plano,
+  // aparelho ou acessório feitos com troca de chip estavam corretos. Quando a venda de um sistema não tem
+  // correspondente no outro e o outro sistema registrou só a troca de chip da mesma linha (mesmo protocolo, ou
+  // mesmo GSM até 3 dias), o registro da troca de chip vale como evidência da venda: o pacote "trc_chip" do
+  // Thalles comprova a venda do Datasys, e o lançamento "TROCA DE CHIP" do Datasys comprova o pacote do Thalles.
+  // A troca de chip sozinha continua fora da auditoria.
+  const CHIP_PAIR_DAYS = 3;
+  function attachChipSwapEvidence(scope) {
+    const M = Match();
+    const dayOf = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN; };
+    const dateOf = row => row.saleDateISO || row.createdDateISO || "";
+    const near = (a, b) => Math.abs(dayOf(dateOf(a)) - dayOf(dateOf(b))) <= CHIP_PAIR_DAYS;
+    const isSale = row => !M.isFiberSale(row) && (M.isPlanSaleOperation(row) || M.isDeviceOrAccessorySale(row) ||
+      /fidbase/.test(normalize(row.operation)));
+    // Venda que já tem (ou pode ter) correspondente no outro sistema — mesmo protocolo, ou mesmo GSM/CPF até 15 dias —
+    // segue o vínculo normal; a troca de chip só supre a falta de qualquer correspondente.
+    const within = (a, b) => Math.abs(dayOf(dateOf(a)) - dayOf(dateOf(b))) <= REPEAT_WINDOW_DAYS - 1;
+    const counterpart = (row, others) => others.some(other => (row.transactionKey && other.transactionKey === row.transactionKey) ||
+      (((row.gsmKey && other.gsmKey === row.gsmKey) || (row.cpfCnpjKey && other.cpfCnpjKey === row.cpfCnpjKey)) && within(row, other)));
+    const rescued = { Datasys: 0, Thalles: 0 };
+    const attach = (ignoredList, keptChipSide, partners, side) => {
+      const chips = ignoredList.filter(row => row.scopeExclusion === "troca_chip");
+      const used = new Set();
+      // O vínculo usa o protocolo da venda: sem protocolo no registro da venda não há vínculo seguro.
+      partners.filter(isSale).forEach(partner => {
+        if (!partner.transactionKey || counterpart(partner, keptChipSide)) return;
+        const options = chips.filter(chip => !used.has(chip) && ((partner.transactionKey && chip.transactionKey === partner.transactionKey) ||
+          (partner.gsmKey && chip.gsmKey === partner.gsmKey && near(partner, chip))));
+        if (!options.length) return;
+        const rank = chip => (chip.transactionKey && chip.transactionKey === partner.transactionKey ? 0 : 10) +
+          (side === "Thalles" && !isGreen(chip) ? 5 : 0) + Math.abs(dayOf(dateOf(chip)) - dayOf(dateOf(partner)));
+        const chip = options.sort((a, b) => rank(a) - rank(b))[0];
+        used.add(chip);
+        chip.chipSwapEvidence = true;
+        chip.chipOriginalTransactionKey = chip.transactionKey;
+        chip.transactionKey = partner.transactionKey;
+        delete chip.scopeExclusion;
+        keptChipSide.push(chip);
+        rescued[side] += 1;
+      });
+      return ignoredList.filter(row => !used.has(row));
+    };
+    scope.ignoredThalles = attach(scope.ignoredThalles, scope.thalles, scope.datasys, "Thalles");
+    scope.ignoredDatasys = attach(scope.ignoredDatasys, scope.datasys, scope.thalles, "Datasys");
+    const total = rescued.Datasys + rescued.Thalles;
+    if (total) {
+      scope.ignoredReasons.troca_chip = Math.max(0, (scope.ignoredReasons.troca_chip || 0) - total);
+      if (!scope.ignoredReasons.troca_chip) delete scope.ignoredReasons.troca_chip;
+      scope.ignoredChipSwaps = Math.max(0, (scope.ignoredChipSwaps || 0) - total);
+      scope.ignoredCount = Math.max(0, (scope.ignoredCount || 0) - total);
+    }
+    scope.chipSwapEvidence = rescued;
+    return scope;
+  }
+
   function runAudit({ datasysSheet, thallesSheets, policy }) {
     const documentationPolicy = DOCUMENTATION_POLICIES.includes(policy?.documentation) ? policy.documentation : DEFAULT_DOCUMENTATION_POLICY;
     const M = Match();
@@ -1475,7 +1591,7 @@
     const datasysCopies = collectDatasysCopies(datasys.rows);
     const copyRows = new Set(datasysCopies.map(item => item.original));
     const datasysUnique = datasys.rows.filter(row => !copyRows.has(row));
-    const scope = M.filterNonAuditableOperations(datasysUnique, thallesDeduped.rows);
+    const scope = attachChipSwapEvidence(M.filterNonAuditableOperations(datasysUnique, thallesDeduped.rows));
     // Nenhuma linha lida = arquivo/aba errado. Linhas lidas mas todas fora do escopo é um
     // resultado válido (zero vendas auditáveis, com os motivos de exclusão no resumo).
     if (!datasys.totalRead && !thallesAllRows.length) {
@@ -1483,7 +1599,8 @@
     }
     reconcileDatasysContracts(scope.datasys, thallesDeduped.rows);
     const comparisonAll = compareReports(scope.datasys, scope.thalles);
-    const conclusions = concludeUnmatched(comparisonAll, datasys.rows, [...scope.ignoredDatasys, ...scope.datasysOnly], thallesDeduped.rows);
+    const conclusions = concludeUnmatched(comparisonAll, datasys.rows,
+      [...scope.ignoredDatasys, ...scope.datasysOnly, ...scope.datasys.filter(row => row.chipSwapEvidence)], thallesDeduped.rows);
     const comparison = [...conclusions.kept, ...buildDatasysOnlyResults(scope.datasysOnly)];
     // O Thalles não traz nome do cliente: busca no Datasys pelo mesmo CPF/CNPJ ou GSM.
     const nameByDocument = new Map(), nameByGsm = new Map();

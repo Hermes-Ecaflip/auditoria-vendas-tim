@@ -6,10 +6,13 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versão 1.2.1 (regras `2026.12.17-r13`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 e 1.2.2 (regras `2026.12.17-r14`):** as decisões do responsável de 17/12/2026 estão no `CHANGELOG.md`:
 > - venda duplicada;
 > - pacote a mais sem venda;
 > - Fibra sem pacote decidida pelo CBCF;
+> - Fibra/TIM Live vinculada ao pacote de Fibra não fica pendente pela falta do contrato no Thalles;
+> - migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade ("Plano Antigo" decide);
+> - venda (ativação, migração, troca de plano, aparelho ou acessório) feita com troca de chip: a troca de chip da mesma linha, no outro sistema, vale como evidência da venda;
 > - benefício não é fidelização;
 > - linha não localizada no CBCF;
 > - pacote aprovado no lugar do pacote abandonado;
@@ -220,6 +223,8 @@ São reconhecidas descrições/códigos com termos equivalentes a:
 As linhas correspondentes são removidas do Datasys e do Thalles antes do cruzamento. Não geram resultado, pendência de protocolo ou consulta CBCF.
 
 Operação **combinada** com ativação, portabilidade, migração ou troca de plano (ex.: `migr_pre_cont_fat;trc_chip` no Thalles, "MIGRAÇÃO CONTROLE + TC" no Datasys) não é troca de chip pura: continua no escopo pela operação principal (desde 1.1.8).
+
+Desde 1.2.2 (decisão do responsável, 17/12/2026), a troca de chip pura também é usada como evidência de uma venda feita junto com ela. Isso vale para ativação, migração, troca de plano, aparelho ou acessório. A condição é que a venda esteja num sistema sem nenhum correspondente no outro, e que o outro registre só a troca de chip da mesma linha (mesmo protocolo, ou mesmo GSM até 3 dias). O pacote `trc_chip` comprova a venda do Datasys, e o lançamento "TROCA DE CHIP" do Datasys conta como o lançamento do pacote do Thalles. A operação, o produto e o CBCF vêm da venda, e os campos não são comparados com a troca de chip.
 
 ### 6.2 Troca/transferência de titularidade
 

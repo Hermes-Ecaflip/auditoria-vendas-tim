@@ -1,5 +1,27 @@
 # Histórico de versões
 
+## 1.2.2 — 17/12/2026
+
+Regras `2026.12.17-r14`. São decisões do responsável sobre o terceiro relatório real, medidas só com contagens agregadas.
+
+### Menos pendências e erros falsos
+
+- **Fibra / TIM Live (decisão de 17/12/2026):** as vendas de Fibra conferidas estavam corretas, mas contavam como pendentes.
+  - O pacote de Fibra do Thalles (`ativ_fibra_pf`) não traz o número do contrato da Fibra. A venda vinculada a esse pacote não fica mais pendente por "Contrato do Datasys não consta no Thalles".
+  - A Fibra sem pacote próprio vinculado também é decidida pelo CBCF (consulta pelo CPF), como a Fibra sem nenhum pacote. Vale para o pacote candidato do mesmo CPF, o pacote do CPF já usado por outra venda ou mais de um pacote candidato.
+  - Pacotes de Fibra sem venda do mesmo CPF, até 15 dias, viram evidência dessa venda e não são contados separadamente.
+  - No relatório real, as vendas "ATIVAÇÃO LIVE TIM" que iam à consulta CBCF passaram de 28 para 132 de 135.
+- **Migração × troca de plano (decisão de 17/12/2026):** migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade.
+  - Quando o Datasys informa o "Plano Antigo", ele decide a operação, mesmo que a modalidade ou o contrato digam o contrário. Exemplo: "UPGRADE PÓS-PÓS" saindo de "TIM PRÉ" é migração.
+  - Troca de plano no Datasys com pacote de migração no Thalles é a mesma operação, e o motivo registra que no Thalles consta migração.
+  - O pacote de migração sem venda, da linha que tem troca de plano/upgrade no Datasys, deixa de ser "Não lançada no Datasys". Antes isso valia só para o plano Família; agora vale para qualquer plano.
+- **Venda feita com troca de chip (decisão de 17/12/2026):** ativação, migração, troca de plano, aparelho ou acessório feitos junto com a troca de chip estavam corretos, mas ficavam como erro, pendentes ou fora da auditoria.
+  - Às vezes a venda está num sistema e o outro registrou só a troca de chip da mesma linha (mesmo protocolo, ou mesmo GSM até 3 dias). Nesse caso a troca de chip vale como evidência da venda.
+  - O pacote `trc_chip` do Thalles comprova a venda do Datasys. O lançamento "TROCA DE CHIP" do Datasys conta como o lançamento do pacote de plano, aparelho ou acessório do Thalles.
+  - A operação, o produto e a exigência de CBCF vêm da venda. Os campos (plano, IMEI) não são comparados com o registro da troca de chip.
+  - Só vale quando a venda não tem nenhum outro correspondente (mesmo protocolo, ou mesmo GSM/CPF até 15 dias). A troca de chip sozinha continua fora da auditoria.
+  - No relatório real: 23 vendas. 3 eram vendas do Datasys sem pacote, e 20 eram pacotes de plano do Thalles que eram ignorados como troca de chip. Dessas, 17 vão ao CBCF.
+
 ## 1.2.1 — 17/12/2026
 
 Regras `2026.12.17-r13`. Correções feitas a partir do terceiro relatório real conferido pelo responsável. O relatório tinha a observação dele em cada linha, e cada mudança foi medida contra essas observações, só com contagens agregadas e sem dados de cliente. As decisões tomadas pelo responsável nessa conferência estão marcadas como "decisão de 17/12/2026".
