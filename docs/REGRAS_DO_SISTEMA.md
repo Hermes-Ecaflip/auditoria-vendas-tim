@@ -257,7 +257,7 @@ O Thalles não tem nome do cliente: registros só do Thalles usam o nome do Data
 
 ### 6.2.2 Coluna "Contrato" do Datasys com número da linha ou protocolo (desde 1.1.2)
 
-No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da linha sem DDD (GSM 61944019823 → 44019823), o GSM completo ou o protocolo. Esse valor não é contrato CBCF: é desconsiderado como contrato (fica registrado no Cruzamento). Assim, a documentação de plano faturado não é reprovada por um "contrato" ausente no Thalles, e o CBCF pode usar o contrato único do GSM. Contratos que não coincidem com a linha nem com o protocolo continuam sendo exigidos e comparados pelo número completo.
+No relatório real, a coluna "Contrato" do Datasys costuma trazer o número da linha sem DDD (GSM 61900009823 → 00009823), o GSM completo ou o protocolo. Esse valor não é contrato CBCF: é desconsiderado como contrato (fica registrado no Cruzamento). Assim, a documentação de plano faturado não é reprovada por um "contrato" ausente no Thalles, e o CBCF pode usar o contrato único do GSM. Contratos que não coincidem com a linha nem com o protocolo continuam sendo exigidos e comparados pelo número completo.
 
 Desde 1.1.8 a verificação também usa as duas fontes já lidas: o "Contrato" igual a **um telefone do mesmo cliente** (GSM no Datasys ou no Thalles, ou "Fone Cliente"), inteiro ou sem DDD, é o telefone — comum na venda de **Fibra**, cujo pacote no Thalles traz esse telefone no MSISDN e o "Número do Contrato" vazio. Exceção: número que também aparece como "Número do Contrato" no Thalles continua sendo contrato. O "Contrato" igual ao **protocolo de um pacote do Thalles** é usado como chave de vínculo (seção 6.2.3).
 

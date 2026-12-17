@@ -143,7 +143,7 @@ def can_infer_unique_gsm_contract(sales_count: int, contracts_count: int, sale: 
 
 
 # A lista de contratos do CBCF traz uma linha por contrato: Telefone | Código do Contrato | Status
-# (ex.: "(61) 91023-3954 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
+# (ex.: "(61) 90000-3954 | 123456789 | Ativo"; a Fibra aparece como "(00) 00000-0000 | Fiber").
 # Quando o relatório não traz o número do contrato e o cadastro tem vários contratos, o contrato da
 # venda é a ÚNICA linha cujo telefone é exatamente o GSM da venda. Nenhuma ou mais de uma: sem vínculo.
 # Só aceita a célula formatada como telefone, com DDD entre parênteses; um número de contrato
