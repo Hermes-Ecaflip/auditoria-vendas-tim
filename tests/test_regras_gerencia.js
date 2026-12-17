@@ -1,8 +1,9 @@
 // REGRAS OFICIAIS DA GERÊNCIA (PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md): cenários T01–T28 no motor JS.
 // A avaliação da janela de 15 dias e do motivo da fidelização (feita pelo agente CBCF) está em
 // tests/test_regras_gerencia_cbcf.py; aqui fica a classificação, os totais, o Excel e o histórico.
-// Todos os dados são fictícios e gerados neste arquivo: CPF/CNPJ com dígito verificador válido,
-// telefones 61 9 0000-xxxx, IMEI/ICCID com dígito de Luhn, contratos 70xxxxxx.
+// Todos os dados são fictícios e gerados neste arquivo: CPF/CNPJ com dígito verificador INVÁLIDO de propósito
+// (nunca coincidem com um documento real), telefones 61 9 0000-xxxx, IMEI/ICCID sintéticos com dígito de Luhn,
+// contratos 70xxxxxx. O verificador scripts/check_sensitive_data.py confere essa convenção no CI.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -13,17 +14,18 @@ const Report = require("../src/audit-report.js");
 // ---------------------------------------------------------------------------
 // Geradores de dados fictícios
 // ---------------------------------------------------------------------------
+// O primeiro dígito verificador é deslocado (+1) de propósito: o documento fica INVÁLIDO e não existe.
 function cpf(n) {
   const base = String(900000000 + n).slice(-9).split("").map(Number);
   const dv = digits => { const sum = digits.reduce((acc, d, i) => acc + d * (digits.length + 1 - i), 0); const r = (sum * 10) % 11; return r === 10 ? 0 : r; };
   const d1 = dv(base);
-  return base.join("") + d1 + dv([...base, d1]);
+  return base.join("") + ((d1 + 1) % 10) + dv([...base, d1]);
 }
 function cnpj(n) {
   const base = ("900000" + String(n).padStart(2, "0") + "0001").split("").map(Number);
   const dv = (digits, weights) => { const r = digits.reduce((acc, d, i) => acc + d * weights[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
   const d1 = dv(base, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
-  return base.join("") + d1 + dv([...base, d1], [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return base.join("") + ((d1 + 1) % 10) + dv([...base, d1], [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
 }
 function luhn(body) {
   const sum = body.split("").reverse().reduce((acc, c, i) => { let d = Number(c); if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; } return acc + d; }, 0);
@@ -44,6 +46,11 @@ const DS = ["Pedido", "Número da Ordem Siebel", "Data Pedido", "GSM", "Nome Cli
 const TH = ["ID DO PACOTE", "Protocolo", "MSISDN", "CPF", "Operação", "Plano", "IMEI", "Serial Acessório", "Status", "Loja",
   "Número do Contrato", "Data da transação", "Histórico de Alterações"];
 
+// Regra 4: pacote aprovado (green) só comprova a venda com registro de envio da documentação. Por padrão o pacote
+// green fictício traz "Documento liberado" no histórico; os cenários sem registro passam history: "".
+const DOC_RELEASED = "alterado por Analista Ficticio em 10/11/2026 10:05 Documento liberado, Contrato de adesão sem pendência";
+const defaultHistory = status => String(status).toLowerCase() === "green" ? DOC_RELEASED : "";
+
 let sequence = 0;
 function sale(spec) {
   sequence += 1;
@@ -63,7 +70,7 @@ function sale(spec) {
   const th = (spec.thalles || []).map((item, index) => [
     item.packageId || "PKG-F" + n + "-" + index, item.protocol || protocol, item.gsm ?? gsm, item.cpf || document,
     item.operation || "", item.plan || "", item.imei || "", item.accessorySerial || "", item.status ?? "green",
-    "LOJA TESTE CENTRO", item.contract ?? contract, item.date || "2026-11-10 10:00:00", item.history || ""
+    "LOJA TESTE CENTRO", item.contract ?? contract, item.date || "2026-11-10 10:00:00", item.history ?? defaultHistory(item.status ?? "green")
   ]);
   return { n, name, gsm, protocol, document, ds, th, sheet: spec.sheet };
 }
@@ -157,7 +164,7 @@ const datasysOnly = (id, title, item, reason) => test(id, title, () => {
 datasysOnly("T03", "Express conta como venda, sem Thalles e sem CBCF", { operation: "ATIV_POS_EXP", modality: "Ativação Express", plan: "TIM Controle Express" }, "plano_express_fit");
 datasysOnly("T04", "Controle Fit conta como venda, sem Thalles e sem CBCF", { operation: "ATIV_CONT_FAT", modality: "Ativação", plan: "TIM Controle Fit" }, "plano_express_fit");
 test("T05", "Aparelho pré-pago da aba Diversos conta sem Thalles e CBCF; ICCID (8955…) não é tratado como IMEI", () => {
-  const s = sale({ datasys: [{ ...DEVICE(1), operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", serial: iccidOf(5) }], thalles: [] });
+  const s = sale({ datasys: [{ ...DEVICE(1), operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", plan: "TIM PRÉ TOP", serial: iccidOf(5) }], thalles: [] });
   const audit = run([s], { cbcf: neverCbcf });
   const row = only(audit, s);
   assert.equal(row.datasysOnlyReason, "aparelho_pre_diversos");
@@ -197,7 +204,7 @@ test("T07", "Documentação não enviada: green com registro de não envio fica 
   const audit = run([green, red], { cbcf: IN_WINDOW });
   assert.equal(only(audit, green).documentNotSentGreen, true);
   assert.equal(category(only(audit, green)), "pending", "green sem documentação comprovada não aprova");
-  assert.equal(state(only(audit, green)).label, "Pacote green com documentação não enviada no histórico — conferir");
+  assert.equal(state(only(audit, green)).label, "Pacote aprovado, mas o histórico do Thalles registra documentação não enviada — conferir");
   assert.equal(category(only(audit, red)), "error");
   assert.equal(state(only(audit, red)).label, "Documentação não enviada");
   // Contrato do Datasys ausente no pacote (campo vazio) não é erro por si só.
@@ -511,6 +518,195 @@ test("X01", "Totais: devolução e acessório de terceiro fora; Express e depend
   const resumo = Object.fromEntries(report.sheets[0].rows);
   assert.equal(resumo["Vendas auditadas (após exclusões)"], 3);
   assert.equal(resumo["Vendas só Datasys (Express/Controle Fit, aparelho pré da aba Diversos)"], 1);
+});
+
+
+// ---------------------------------------------------------------------------
+// MISSÃO 16/12/2026 — regras confirmadas (§3) e problemas B–G (§4). Dados fictícios; CBCF simulado.
+// ---------------------------------------------------------------------------
+const AT = (day, time) => "alterado por Analista Ficticio em " + day + "/11/2026 " + time + " ";
+test("M01", "Regra 4 / item B: seis estados do Thalles — só aprovado + documentação enviada aprova", () => {
+  const sent = sale({ datasys: [ATIV], thalles: [TH_ATIV] });                                     // aprovado + doc enviada
+  const noRecord = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: "" }] });                // aprovado sem informação conclusiva
+  const emptyContract = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "", history: "" }] }); // contrato vazio
+  const notSent = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: AT(10, "10:05") + "documento do cliente não enviado" }] });
+  const notApproved = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "Pending" }] });       // não aprovado
+  const missing = sale({ datasys: [ATIV], thalles: [] });                                            // inexistente
+  const audit = run([sent, noRecord, emptyContract, notSent, notApproved, missing], { cbcf: IN_WINDOW });
+  assert.equal(only(audit, sent).documentationEvidence, "enviada");
+  assert.equal(category(only(audit, sent)), "released");
+  assert.equal(only(audit, noRecord).documentationEvidence, "sem_registro");
+  assert.equal(state(only(audit, noRecord)).label, "Pacote aprovado sem registro de envio da documentação");
+  assert.equal(category(only(audit, emptyContract)), "pending", "contrato vazio não é erro nem prova de envio");
+  assert.deepEqual(only(audit, emptyContract).errors, []);
+  assert.equal(category(only(audit, notSent)), "pending", "green com não envio registrado: contradição, conferir");
+  assert.equal(state(only(audit, notApproved)).label, "Pacote não aprovado no Thalles");
+  assert.equal(state(only(audit, missing)).label, "Sem pacote no Thalles");
+  assert.equal(category(only(audit, missing)), "error");
+  assert.equal(audit.sourceSummary.documentationWithoutEvidence, 3);
+});
+test("M02", "Regra 4: vale o registro de documentação mais recente; registros contraditórios sem hora ficam pendentes", () => {
+  const releasedLater = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: AT(10, "10:05") + "documento do cliente não enviado " + AT(11, "09:00") + "Documento liberado" }] });
+  const notSentLater = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: AT(10, "10:05") + "Documento liberado " + AT(11, "09:00") + "documento do cliente não enviado" }] });
+  const noTime = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: "alterado por X: Documento liberado alterado por Y: documento do cliente não enviado" }] });
+  const audit = run([releasedLater, notSentLater, noTime], { cbcf: IN_WINDOW });
+  assert.equal(only(audit, releasedLater).documentationEvidence, "enviada");
+  assert.equal(category(only(audit, releasedLater)), "released");
+  assert.equal(only(audit, notSentLater).documentationEvidence, "nao_enviada");
+  assert.equal(category(only(audit, notSentLater)), "pending");
+  assert.equal(only(audit, noTime).documentationEvidence, "ambigua");
+  assert.equal(state(only(audit, noTime)).label, "Histórico do Thalles com registros de documentação contraditórios — conferir");
+});
+test("M03", "Regra 4: a decisão 'green comprova a documentação' só vale quando aplicada pelo usuário e fica registrada", () => {
+  const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, history: "" }] });
+  const strict = run([s], { cbcf: IN_WINDOW });
+  assert.equal(strict.sourceSummary.documentationPolicy, "estrita");
+  assert.equal(category(only(strict, s)), "pending");
+  const audit = { results: strict.results, sourceSummary: strict.sourceSummary };
+  const change = Engine.setDocumentationPolicy(audit, "green_comprova", "2026-12-16T12:00:00Z");
+  assert.equal(change.applied, true);
+  assert.equal(category(only(audit, s)), "released");
+  assert.deepEqual(audit.policyLog, [{ at: "2026-12-16T12:00:00Z", field: "documentation", from: "estrita", to: "green_comprova" }]);
+  assert.match(Match.describeAuditResult(only(audit, s)).reason, /decisão da gerência/);
+  assert.equal(Engine.setDocumentationPolicy(audit, "qualquer").applied, false, "valor desconhecido é recusado");
+  // Auditoria antiga reaberta (regras anteriores, resultado gravado) não muda com a política.
+  const old = { results: [{ ...only(strict, s), documentationPolicy: "estrita", useFrozenState: true, frozenState: { label: "Aprovada na auditoria", className: "ok", released: true, category: "released" } }] };
+  Engine.setDocumentationPolicy(old, "green_comprova");
+  assert.equal(old.results[0].documentationPolicy, "estrita");
+});
+test("M04", "Item C / regra 18: cancelamento e reativação ficam pendentes, nunca erro", () => {
+  const thCancelled = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "Cancelado", plan: "TIM Controle" }] });
+  const dsCancel = sale({ datasys: [{ ...ATIV, orderType: "Cancelamento" }], thalles: [] });
+  const reactivation = sale({ datasys: [{ operation: "REATIVACAO", modality: "Reativação de linha", plan: "TIM Black" }], thalles: [] });
+  const onlyThalles = sale({ datasys: [], thalles: [{ ...TH_ATIV, status: "Cancelado" }] });
+  const audit = run([thCancelled, dsCancel, reactivation, onlyThalles], { cbcf: IN_WINDOW });
+  assert.equal(state(only(audit, thCancelled)).label, "Pacote cancelado no Thalles — regra de cancelamento aguardando a gerência");
+  assert.equal(state(only(audit, dsCancel)).label, "Cancelamento — regra comercial aguardando a gerência");
+  assert.equal(state(only(audit, reactivation)).label, "Reativação — regra comercial aguardando a gerência");
+  const thRow = audit.results.find(row => row.source === "Thalles" && row.protocol === onlyThalles.protocol);
+  assert.ok(thRow, "pacote cancelado sem venda continua listado");
+  assert.equal(thRow.unmatchedConclusion, "pacote_cancelado_sem_venda");
+  assert.deepEqual(thRow.errors, [], "não vira 'Não lançada no Datasys'");
+  assert.equal(category(thRow), "pending");
+  for (const status of ["contract_cancelled", "fidelity_cancelled"]) {
+    const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
+    const cbcf = run([s], { cbcf: status });
+    assert.equal(category(only(cbcf, s)), "pending", status + " não é erro nem aprovação");
+    assert.match(state(only(cbcf, s)).label, /cancelad/);
+  }
+});
+test("M05", "Item C: falha técnica no Thalles não é reprovação comercial", () => {
+  const s = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "Erro técnico na validação" }] });
+  const audit = run([s], { cbcf: IN_WINDOW });
+  assert.deepEqual(only(audit, s).errors, []);
+  assert.equal(state(only(audit, s)).label, "Falha técnica no Thalles — reprocessar e conferir");
+  const pendingOnly = sale({ datasys: [], thalles: [{ ...TH_ATIV, status: "Pending" }] });
+  const audit2 = run([pendingOnly]);
+  const row = audit2.results.find(item => item.protocol === pendingOnly.protocol);
+  assert.equal(row.unmatchedConclusion, "pacote_nao_aprovado_sem_venda", "pacote não aprovado sem venda não é 'não lançada'");
+  assert.equal(category(row), "pending");
+});
+test("M06", "Item D / regra 16: repetição em datas diferentes (até 15 dias) fica pendente com a mais recente indicada; nada é eliminado", () => {
+  const gsm = gsmOf(9101), document = cpf(9101);
+  const first = sale({ gsm, cpf: document, date: "10/11/2026 09:00", datasys: [ATIV], thalles: [TH_ATIV] });
+  const second = sale({ gsm, cpf: document, date: "16/11/2026 15:30", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-16 15:40:00" }] });
+  const far = sale({ gsm: gsmOf(9102), cpf: cpf(9102), date: "01/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-01 10:00:00" }] });
+  const farLater = sale({ gsm: gsmOf(9102), cpf: cpf(9102), date: "25/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-25 10:00:00" }] });
+  const audit = run([first, second, far, farLater], { cbcf: IN_WINDOW });
+  assert.equal(audit.results.length, 4, "nenhuma ocorrência é descartada");
+  assert.equal(only(audit, first).possibleDuplicateLatest, false);
+  assert.equal(only(audit, second).possibleDuplicateLatest, true);
+  assert.equal(state(only(audit, second)).label, "Possível venda repetida — ocorrência mais recente (conferir)");
+  assert.equal(state(only(audit, first)).label, "Possível venda repetida — ocorrência anterior (conferir)");
+  assert.equal(only(audit, far).possibleDuplicate, undefined, "24 dias de diferença: vendas legítimas, não marcadas");
+  assert.equal(category(only(audit, farLater)), "released");
+  const sameDayA = sale({ gsm: gsmOf(9103), cpf: cpf(9103), date: "12/11/2026", datasys: [ATIV], thalles: [TH_ATIV] });
+  const sameDayB = sale({ gsm: gsmOf(9103), cpf: cpf(9103), date: "12/11/2026", datasys: [ATIV], thalles: [TH_ATIV] });
+  const audit2 = run([sameDayA, sameDayB], { cbcf: IN_WINDOW });
+  assert.equal(only(audit2, sameDayA).possibleDuplicateLatest, undefined, "mesma data sem hora: mais recente indefinida");
+  assert.equal(state(only(audit2, sameDayB)).label, "Possível venda repetida — conferir");
+});
+test("M07", "Regra 16: pacote reenviado no mesmo protocolo — vale o mais recente; sem data/hora, pendente", () => {
+  const fixed = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "red", history: "", date: "2026-11-10 10:00:00" }, { ...TH_ATIV, date: "2026-11-10 12:00:00" }] });
+  const broke = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-10 10:00:00" }, { ...TH_ATIV, status: "red", history: "", date: "2026-11-10 12:00:00" }] });
+  const tie = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "red", history: "", date: "2026-11-10 10:00:00" }, { ...TH_ATIV, date: "2026-11-10 10:00:00" }] });
+  const audit = run([fixed, broke, tie], { cbcf: IN_WINDOW });
+  assert.equal(category(only(audit, fixed)), "released", "o pacote red anterior foi substituído pelo green mais recente");
+  assert.equal(only(audit, fixed).supersededPackages.length, 1);
+  assert.equal(only(audit, fixed).sourceRows.thalles.length, 2, "o pacote anterior fica como evidência");
+  assert.equal(category(only(audit, broke)), "error", "o mais recente reprovado decide");
+  assert.equal(state(only(audit, tie)).label, "Pacotes repetidos no Thalles sem data/hora para definir o mais recente — conferir");
+  assert.deepEqual(only(audit, tie).errors, []);
+});
+test("M08", "Item E: aparelho + acessório TIM do mesmo pedido sem protocolo contam uma vez, com os dois produtos", () => {
+  const s = sale({ datasys: [{ ...DEVICE(31), protocol: " " }, { ...ACCESSORY, protocol: " " }], thalles: [] });
+  const audit = run([s], { cbcf: IN_WINDOW });
+  const row = only(audit, s);
+  assert.equal(row.productBundle, true);
+  assert.equal(row.products.length, 2);
+  assert.equal(row.groupItemCount, 2);
+  assert.notEqual(category(row), "released");
+});
+test("M09", "Item F: só o aparelho pré-pago da aba Diversos é exceção; sem evidência ou pós-pago segue a regra de aparelho", () => {
+  const diversos = { ...DEVICE(41), operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO" };
+  const noEvidence = sale({ datasys: [diversos], thalles: [] });
+  const postpaid = sale({ datasys: [{ ...diversos, serial: imeiOf(42), plan: "TIM Black" }], thalles: [] });
+  const withPackage = sale({ datasys: [{ ...diversos, serial: imeiOf(43) }], thalles: [TH_DEVICE(43)] });
+  const audit = run([noEvidence, postpaid, withPackage], { cbcf: neverCbcf });
+  assert.notEqual(only(audit, noEvidence).auditPath, "datasys_only");
+  assert.equal(only(audit, noEvidence).diversosWithoutPrepaid, true);
+  assert.equal(state(only(audit, noEvidence)).label, "Aparelho da aba Diversos sem indicação de pré-pago e sem pacote no Thalles — conferir");
+  assert.equal(category(only(audit, postpaid)), "pending", "pós-pago sem pacote: nunca aprovado sem evidência");
+  assert.deepEqual(only(audit, postpaid).errors, []);
+  assert.equal(category(only(audit, withPackage)), "released", "com pacote aprovado e documentação, aprova pela regra de aparelho");
+});
+test("M10", "Regra 16: pacote do Thalles sem venda, do cliente com venda do mesmo tipo vinculada até 15 dias, fica pendente", () => {
+  const gsm = gsmOf(9201), document = cpf(9201);
+  const linked = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [TH_ATIV] });
+  const extra = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-14 10:00:00" }] });
+  const late = sale({ gsm: gsmOf(9202), cpf: cpf(9202), datasys: [ATIV], thalles: [TH_ATIV] });
+  const lateExtra = sale({ gsm: gsmOf(9202), cpf: cpf(9202), datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-30 10:00:00" }] });
+  // Outra venda no fim do mês: o período do Datasys cobre as datas dos pacotes (senão seriam "fora do período").
+  const endOfMonth = sale({ date: "30/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-30 09:00:00" }] });
+  const audit = run([linked, extra, late, lateExtra, endOfMonth], { cbcf: IN_WINDOW });
+  const extraRow = audit.results.find(row => row.protocol === extra.protocol);
+  assert.equal(extraRow.unmatchedConclusion, "possivel_pacote_repetido");
+  assert.equal(category(extraRow), "pending");
+  assert.equal(audit.sourceSummary.possibleRepeatedPackages, 1);
+  const lateRow = audit.results.find(row => row.protocol === lateExtra.protocol);
+  assert.equal(lateRow.unmatchedConclusion, "nao_lancada_datasys", "20 dias depois: não é repetição");
+  assert.equal(category(lateRow), "error");
+});
+test("M11", "Item G: venda sem pacote e pacote sem venda do mesmo cliente e tipo (protocolos diferentes, até 15 dias) contam uma vez", () => {
+  const gsm = gsmOf(9301), document = cpf(9301);
+  const ds = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [] });
+  const th = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-18 10:00:00" }] });
+  const audit = run([ds, th], { cbcf: IN_WINDOW });
+  const rows = audit.results.filter(row => [ds.protocol, th.protocol].includes(row.protocol));
+  assert.equal(rows.length, 1, "o par não é contado duas vezes");
+  assert.equal(rows[0].unmatchedConclusion, "pacote_candidato");
+  assert.equal(rows[0].pairCandidates.length, 1);
+  assert.equal(state(rows[0]).label, "Pendente de vínculo — pacote candidato no Thalles (conferir)");
+  assert.equal(audit.sourceSummary.pairsFolded, 1);
+  assert.equal(Engine.summarizeResults(audit.results).total, audit.results.length);
+});
+test("M12", "Item A / regra 15: Fibra é consultada pelo CPF mesmo sem GSM; venda móvel exige GSM; dependente não precisa", () => {
+  const FIBER = { operation: "ATIV_FIBRA", modality: "Ativação Ultrafibra", plan: "TIM Ultrafibra 500 Mega" };
+  const TH_FIBER = { operation: "Ativação", plan: "TIM Ultrafibra 500 Mega" };
+  const fiber = sale({ gsm: "", contract: "", datasys: [FIBER], thalles: [{ ...TH_FIBER, gsm: "" }] });
+  const fiberNoCpf = sale({ gsm: "", contract: "", datasys: [{ ...FIBER, cpf: " " }], thalles: [{ ...TH_FIBER, gsm: "", cpf: " " }] });
+  const audit = run([fiber, fiberNoCpf]);
+  const fiberRow = only(audit, fiber);
+  assert.equal(fiberRow.eligibleKind, "fibra");
+  assert.equal(Match.cbcfLookupIdentifier(fiberRow), "cpf");
+  assert.ok(Match.filterEligibleCbcfSales(audit.results).includes(fiberRow), "Fibra sem GSM vai ao CBCF pelo CPF");
+  assert.equal(state(fiberRow).label, "Aguardando consulta CBCF");
+  const noCpfRow = only(audit, fiberNoCpf);
+  assert.equal(noCpfRow.cbcfBlockedReason, "sem_identificador", "motivo explícito em vez de aguardar a consulta sem fim");
+  assert.equal(state(noCpfRow).label, "CPF ausente — Fibra é consultada no CBCF pelo CPF");
+  const dependent = sale({ gsm: "", datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [{ operation: "Ativação", plan: "TIM Black Dependente", gsm: "" }] });
+  const audit2 = run([dependent]);
+  assert.equal(category(only(audit2, dependent)), "released", "dependente vinculado não precisa de GSM (não vai ao CBCF)");
 });
 
 // ---------------------------------------------------------------------------

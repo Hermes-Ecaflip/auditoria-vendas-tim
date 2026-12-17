@@ -11,8 +11,11 @@ const Report = require("../src/audit-report.js");
 const DS_HEADERS = ["Pedido", "Número da Ordem Siebel", "Data Pedido", "GSM", "Nome Cliente", "CPF Cliente", "Loja", "Nome Vendedor",
   "Operação", "Modalidade de Venda", "Plano Habilitação", "Grupo Estoque", "Tipo Produto", "Cod Produto", "Descrição", "Serial", "Número do Contrato"];
 const TH_HEADERS = ["ID DO PACOTE", "Protocolo", "MSISDN", "CPF", "Operação", "Plano", "IMEI", "Serial Acessório", "Status", "Loja",
-  "Número do Contrato", "Data da transação"];
-const CPF = ["52998224725", "11144477735", "39053344705", "15350946056", "71428793860", "87748248800", "45317828791", "12345678909"];
+  "Número do Contrato", "Data da transação", "Histórico de Alterações"];
+// Regra 4: pacote green só comprova a venda com registro de envio da documentação ("Documento liberado").
+const DOC_RELEASED = "alterado por Analista Ficticio em 10/11/2026 10:05 Documento liberado";
+// CPFs fictícios com dígito verificador inválido de propósito: nunca coincidem com um CPF real.
+const CPF = ["90000000100", "90000000200", "90000000300", "90000000400", "90000000500", "90000000600", "90000000700", "90000000800"];
 const TIM_ACCESSORY_CODE = "4014927";
 
 let sequence = 0;
@@ -35,7 +38,7 @@ function sale(spec) {
   const th = (spec.thalles || []).map((item, index) => [
     item.packageId || "PKG" + n + "-" + index, item.protocol || protocol, item.gsm ?? gsm, item.cpf || cpf, item.operation || "",
     item.plan || "", item.imei || "", item.accessorySerial || "", item.status ?? "Green", item.store ?? store,
-    item.contract ?? contract, item.date || "2026-11-10"
+    item.contract ?? contract, item.date || "2026-11-10", item.history ?? (/^green$/i.test(String(item.status ?? "Green")) ? DOC_RELEASED : "")
   ]);
   return { name, gsm, protocol, ds, th, sheet: spec.sheet };
 }
@@ -75,8 +78,8 @@ const ATIV = { operation: "ATIV_POS_FAT", modality: "Ativação Pós-pago", plan
 const MIGR = { operation: "MIGR_PRE_POS_FAT", modality: "Migração Pré-Pós", plan: "TIM Black" };
 const TH_ATIV = { operation: "Ativação", plan: "TIM Black" };
 const TH_MIGR = { operation: "Migração", plan: "TIM Black" };
-const DEVICE = { operation: "VENDA_APARELHO", modality: "Venda de aparelho", stock: "APARELHOS", type: "AP", description: "SMARTPHONE MODELO X", serial: "356938035643809" };
-const TH_DEVICE = { operation: "Venda de aparelho", imei: "356938035643809" };
+const DEVICE = { operation: "VENDA_APARELHO", modality: "Venda de aparelho", stock: "APARELHOS", type: "AP", description: "SMARTPHONE MODELO X", serial: "350000035643804" };
+const TH_DEVICE = { operation: "Venda de aparelho", imei: "350000035643804" };
 const ACCESSORY = { operation: "VENDA_ACESSORIO", modality: "Venda de acessório", stock: "ACESSORIOS", type: "AC", code: TIM_ACCESSORY_CODE, description: "ACESSORIO TIM", serial: "ACS-77AB01" };
 const TH_ACCESSORY = { operation: "Venda de acessório", accessorySerial: "ACS-77AB01" };
 
@@ -121,8 +124,8 @@ dependentCase(19, "Portabilidade dependente entra, sem CBCF", { operation: "PORT
 test("R11", "Datasys real: Modalidade Venda é a operação e DEPENDENTE FAMILIA + CHIP entra sem CBCF", () => {
   const Match = require("../src/audit-match.js");
   const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Tipo Pedido", "Modalidade Venda", "Descrição Comercial", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Grupo Estoque", "Tipo Produto", "Serial"],
-    ["61990000001", "2026900000001", "2026-12-02", "Venda", "DEPENDENTE FAMILIA + CHIP", "TIMCHIP PLANO POS TRIPLO 4G HLR 460", "TIM BLACK DEPENDENTE", "LOJA CENTRO", "52998224725", "Cliente R11", "", "CHIP", "CH", "'89550406370932930469"],
-    ["61990000002", "2026900000002", "2026-12-02", "Serviço", "UPGRADE PÓS-PÓS", "", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "11444777000161", "Cliente R11b", "71000099", "Serviço", "SV", ""]];
+    ["61990000001", "2026900000001", "2026-12-02", "Venda", "DEPENDENTE FAMILIA + CHIP", "TIMCHIP PLANO POS TRIPLO 4G HLR 460", "TIM BLACK DEPENDENTE", "LOJA CENTRO", "90000000100", "Cliente R11", "", "CHIP", "CH", "'89550000000932930469"],
+    ["61990000002", "2026900000002", "2026-12-02", "Serviço", "UPGRADE PÓS-PÓS", "", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000001000100", "Cliente R11b", "71000099", "Serviço", "SV", ""]];
   const parsed = Engine.convertSheet(matrix, "Datasys", "relPlanilhaVendasTimExport");
   const [dependent, upgrade] = parsed.rows;
   assert.equal(dependent.modality, "DEPENDENTE FAMILIA + CHIP", "Modalidade Venda lida como modalidade, não a descrição do chip");
@@ -135,7 +138,7 @@ test("R11", "Datasys real: Modalidade Venda é a operação e DEPENDENTE FAMILIA
 });
 test("R12", "Thalles 'Sem Venda de Aparelho/Acessório' não vira venda de aparelho", () => {
   const th = [["MSISDN", "CPF|CNPJ", "ID do pacote", "Operação", "Nome do Plano", "IMEI", "Status detalhado", "Código da Loja", "Protocolo", "Número do Contrato"],
-    ["61990000003", "52998224725", "90001", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM CONTROLE SMART 9.0", "", "green", "LOJA CENTRO", "2026900000003", "81000003"]];
+    ["61990000003", "90000000100", "90001", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM CONTROLE SMART 9.0", "", "green", "LOJA CENTRO", "2026900000003", "81000003"]];
   const parsed = Engine.convertSheet(th, "Thalles", "pacotes");
   const row = parsed.rows[0];
   assert.notEqual(row.itemCategory, "aparelho");
@@ -143,16 +146,16 @@ test("R12", "Thalles 'Sem Venda de Aparelho/Acessório' não vira venda de apare
 });
 test("R13", "Datasys real: 'Contrato' igual ao número da linha (ou protocolo) não é tratado como contrato", () => {
   const matrix = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Contrato"],
-    ["61990000004", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "90000004"],
-    ["61990000005", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "61990000005"],
-    ["61990000006", "2026900000006", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "2026900000006"],
-    ["61990000007", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "71000099"]];
+    ["61990000004", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "90000004"],
+    ["61990000005", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "61990000005"],
+    ["61990000006", "2026900000006", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "2026900000006"],
+    ["61990000007", "", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "71000099"]];
   const rows = Engine.convertSheet(matrix, "Datasys", "rel").rows;
   assert.deepEqual(rows.map(row => row.contractKey), ["", "", "", "71000099"], "somente contrato real é mantido");
   assert.deepEqual(rows.map(row => row.contractNotContract || ""), ["gsm", "gsm", "protocolo", ""]);
   assert.equal(rows[0].contractReported, "90000004", "valor original preservado");
   const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo", "Data da Transação"],
-    ["61990000004", "52998224725", "90004", "trc_plano", "TIM Controle Smart 9 0", "green", "LOJA CENTRO", "2026900000104", "02122026"]];
+    ["61990000004", "90000000100", "90004", "trc_plano", "TIM Controle Smart 9 0", "green", "LOJA CENTRO", "2026900000104", "02122026"]];
   const audit = Engine.runAudit({ datasysSheet: { matrix: [matrix[0], matrix[1]] }, thallesSheets: [{ matrix: th }] });
   const result = audit.results.find(row => row.sourceRows.datasys.length);
   assert.ok(result, "venda Datasys presente");
@@ -163,12 +166,12 @@ test("R13", "Datasys real: 'Contrato' igual ao número da linha (ou protocolo) n
 test("R14", "Thalles: tentativas sem pacote e alteração cadastral ficam fora das vendas, com motivo", () => {
   const Match = require("../src/audit-match.js");
   const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo"],
-    ["", "52998224725", "91001", "", "", "AbandonedAPP", "LOJA CENTRO", ""],
-    ["", "52998224725", "91002", "", "", "NOT_SAMEPERSON", "LOJA CENTRO", ""],
-    ["", "52998224725", "91003", "", "", "LIVENESS_ERROR", "LOJA CENTRO", ""],
-    ["", "52998224725", "91004", "alt_cadastro", "", "green", "LOJA CENTRO", "2026900000201"],
-    ["61990000008", "52998224725", "91005", "alt_pfl_fatura", "", "green", "LOJA CENTRO", "2026900000202"],
-    ["61990000009", "52998224725", "91006", "trc_plano", "TIM Controle Smart 9 0", "AbandonedTIM", "LOJA CENTRO", "2026900000203"]];
+    ["", "90000000100", "91001", "", "", "AbandonedAPP", "LOJA CENTRO", ""],
+    ["", "90000000100", "91002", "", "", "NOT_SAMEPERSON", "LOJA CENTRO", ""],
+    ["", "90000000100", "91003", "", "", "LIVENESS_ERROR", "LOJA CENTRO", ""],
+    ["", "90000000100", "91004", "alt_cadastro", "", "green", "LOJA CENTRO", "2026900000201"],
+    ["61990000008", "90000000100", "91005", "alt_pfl_fatura", "", "green", "LOJA CENTRO", "2026900000202"],
+    ["61990000009", "90000000100", "91006", "trc_plano", "TIM Controle Smart 9 0", "AbandonedTIM", "LOJA CENTRO", "2026900000203"]];
   const rows = Engine.convertSheet(th, "Thalles", "pacotes").rows;
   assert.deepEqual(rows.map(Match.scopeExclusionReason),
     ["tentativa_sem_pacote", "tentativa_identidade_reprovada", "tentativa_identidade_reprovada", "alteracao_cadastral", "alteracao_cadastral", ""]);
@@ -186,16 +189,17 @@ test("R14", "Thalles: tentativas sem pacote e alteração cadastral ficam fora d
 });
 test("R15", "Vínculos alternativos: mesmo IMEI, mesmo contrato e upgrade com até 3 dias de diferença", () => {
   const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Serial", "Tipo Produto", "Grupo Estoque"],
-    ["61990000011", "2026900000011", "2026-12-05", "TROCA DE APARELHO", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "353652866565576", "AP", "APARELHOS"],
-    ["61990000011", "2026900000012", "2026-12-05", "ATIVAÇÃO CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Cliente Imei", "", "", "SV", "Serviço"],
-    ["", "", "2026-12-07", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 600M GP 25", "LOJA CENTRO", "11144477735", "Cliente Fibra", "67426127", "", "SV", "Serviço"],
-    ["61990000013", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA PLUS 2.0", "LOJA CENTRO", "12345678909", "Cliente Upgrade", "90000013", "", "SV", "Serviço"]];
-  const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "IMEI", "Status detalhado", "Código da Loja", "Protocolo", "Número do Contrato", "Data da Transação"],
-    ["61990000011", "52998224725", "92001", "fid_base", "TIM Controle Smart 9 0", "353652866565576", "green", "C1", "2026900000099", "", "05122026"],
-    ["61990000011", "52998224725", "92002", "ativ_cont_fat", "TIM Controle Smart 9 0", "", "green", "C1", "2026900000012", "", "05122026"],
-    ["61990000012", "11144477735", "92003", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM FIBRA 600M GP 25", "", "green", "C1", "2026900000098", "67426127", "03/12/2026"],
-    ["61990000013", "12345678909", "92004", "migr_pre_pos_fat", "TIM Black Família Plus 2 0", "", "green", "C1", "2026900000097", "", "08122026"],
-    ["61990000013", "12345678909", "92005", "fid_base", "TIM Controle Plus 2 0", "353723279124614", "green", "C1", "2026900000096", "", "08122026"]];
+    ["61990000011", "2026900000011", "2026-12-05", "TROCA DE APARELHO", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "Cliente Imei", "", "350000066565579", "AP", "APARELHOS"],
+    ["61990000011", "2026900000012", "2026-12-05", "ATIVAÇÃO CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "Cliente Imei", "", "", "SV", "Serviço"],
+    ["", "", "2026-12-07", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 600M GP 25", "LOJA CENTRO", "90000000200", "Cliente Fibra", "00006127", "", "SV", "Serviço"],
+    ["61990000013", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA PLUS 2.0", "LOJA CENTRO", "90000000800", "Cliente Upgrade", "90000013", "", "SV", "Serviço"]];
+  const DOC = "alterado por Analista Ficticio em 05/12/2026 10:00 Documento liberado";
+  const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "IMEI", "Status detalhado", "Código da Loja", "Protocolo", "Número do Contrato", "Data da Transação", "Histórico de Alterações"],
+    ["61990000011", "90000000100", "92001", "fid_base", "TIM Controle Smart 9 0", "350000066565579", "green", "C1", "2026900000099", "", "05122026", DOC],
+    ["61990000011", "90000000100", "92002", "ativ_cont_fat", "TIM Controle Smart 9 0", "", "green", "C1", "2026900000012", "", "05122026", DOC],
+    ["61990000012", "90000000200", "92003", "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", "TIM FIBRA 600M GP 25", "", "green", "C1", "2026900000098", "00006127", "03/12/2026", DOC],
+    ["61990000013", "90000000800", "92004", "migr_pre_pos_fat", "TIM Black Família Plus 2 0", "", "green", "C1", "2026900000097", "", "08122026", DOC],
+    ["61990000013", "90000000800", "92005", "fid_base", "TIM Controle Plus 2 0", "350000079124612", "green", "C1", "2026900000096", "", "08122026", DOC]];
   const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
   const byMethod = method => audit.results.filter(row => row.mergeMethod === method);
   assert.equal(byMethod("imei_unique").length, 1, "troca de aparelho vinculada ao fid_base pelo IMEI");
@@ -214,13 +218,13 @@ test("R15", "Vínculos alternativos: mesmo IMEI, mesmo contrato e upgrade com at
 });
 test("R16", "Sem par: fora do período, sem pacote no Thalles e candidato ambíguo continua pendente", () => {
   const ds = [["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente"],
-    ["61990000021", "2026900000021", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "52998224725", "Com par"],
-    ["61990000022", "", "2026-12-01", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "11144477735", "Sem pacote"],
-    ["61990000023", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "12345678909", "Ambíguo"]];
+    ["61990000021", "2026900000021", "2026-12-02", "UPGRADE PÓS-PÓS", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000100", "Com par"],
+    ["61990000022", "", "2026-12-01", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "90000000200", "Sem pacote"],
+    ["61990000023", "", "2026-12-10", "UPGRADE PÓS-PÓS", "TIM BLACK PREMIUM 2.0", "LOJA CENTRO", "90000000800", "Ambíguo"]];
   const th = [["MSISDN", "CPF", "ID do pacote", "Operação", "Nome do Plano", "Status detalhado", "Código da Loja", "Protocolo", "Data da Transação"],
-    ["61990000021", "52998224725", "93001", "trc_plano", "TIM Controle Smart 9 0", "green", "C1", "2026900000021", "02122026"],
-    ["61990000024", "98765432100", "93002", "PF N/A Troca de Aparelho Reembolso", "TIM BLACK A 9 0", "green", "C1", "2026900000094", "18/11/2026"],
-    ["61990000023", "12345678909", "93003", "trc_plano", "TIM Controle Smart 9 0", "green", "C1", "2026900000093", "01122026"]];
+    ["61990000021", "90000000100", "93001", "trc_plano", "TIM Controle Smart 9 0", "green", "C1", "2026900000021", "02122026"],
+    ["61990000024", "90000010300", "93002", "PF N/A Troca de Aparelho Reembolso", "TIM BLACK A 9 0", "green", "C1", "2026900000094", "18/11/2026"],
+    ["61990000023", "90000000800", "93003", "trc_plano", "TIM Controle Smart 9 0", "green", "C1", "2026900000093", "01122026"]];
   const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
   assert.equal(reasons(audit).fora_do_periodo, 1, "pacote de 18/11 fora do período 02–10/12");
   const noPackage = audit.results.find(row => row.customer === "Sem pacote");
@@ -237,8 +241,8 @@ const audit2 = (ds, th) => Engine.runAudit({ datasysSheet: { matrix: [DS2, ...ds
 const byCustomer = (audit, name) => audit.results.filter(row => row.customer === name);
 test("N1", "Mesmo protocolo e plano só com outra versão no Datasys (6.0 × 9 0) não é divergência", () => {
   const audit = audit2(
-    [["61990000101", "2026900000101", "2026-11-20", "UPGRADE PÓS-PÓS", "TIM BLACK A 6.0", "LOJA CENTRO", "52998224725", "Versão", "", "", "", "", "", ""]],
-    [["61990000101", "52998224725", "95101", "trc_plano", "TIM Black A 9 0", "green", "C1", "2026900000101", "", "20/11/2026 10:00", "20112026"]]);
+    [["61990000101", "2026900000101", "2026-11-20", "UPGRADE PÓS-PÓS", "TIM BLACK A 6.0", "LOJA CENTRO", "90000000100", "Versão", "", "", "", "", "", ""]],
+    [["61990000101", "90000000100", "95101", "trc_plano", "TIM Black A 9 0", "green", "C1", "2026900000101", "", "20/11/2026 10:00", "20112026"]]);
   const [row] = byCustomer(audit, "Versão");
   assert.equal(row.mergeMethod, "transaction");
   assert.deepEqual(row.errors, []);
@@ -250,12 +254,12 @@ test("N1", "Mesmo protocolo e plano só com outra versão no Datasys (6.0 × 9 0
 });
 test("N2", "Thalles com 'Data da Transação' vazia usa 'Data de Criação'; venda fora do período do Thalles fica pendente", () => {
   const audit = audit2(
-    [["61990000102", "", "2026-11-03", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "11144477735", "Antes do Thalles", "2026811111111", "", "", "", "", ""],
-     ["61990000103", "", "2026-11-12", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "39053344705", "Dentro do período", "", "", "", "", "", ""],
-     ["61990000104", "", "2026-11-12", "UPGRADE PÓS-PÓS", "TIM BLACK 2.0", "LOJA CENTRO", "15350946056", "Com pacote", "", "", "", "", "", ""]],
-    [["61990000104", "15350946056", "95102", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000902", "", "12/11/2026 09:00", ""],
-     ["61990000199", "71428793860", "95103", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000903", "", "10/11/2026 09:00", ""],
-     ["61990000198", "87748248800", "95104", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000904", "", "20/11/2026 09:00", "31102026"]]);
+    [["61990000102", "", "2026-11-03", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "90000000200", "Antes do Thalles", "2026811111111", "", "", "", "", ""],
+     ["61990000103", "", "2026-11-12", "UPGRADE PÓS-PÓS", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "90000000300", "Dentro do período", "", "", "", "", "", ""],
+     ["61990000104", "", "2026-11-12", "UPGRADE PÓS-PÓS", "TIM BLACK 2.0", "LOJA CENTRO", "90000000400", "Com pacote", "", "", "", "", "", ""]],
+    [["61990000104", "90000000400", "95102", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000902", "", "12/11/2026 09:00", ""],
+     ["61990000199", "90000000500", "95103", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000903", "", "10/11/2026 09:00", ""],
+     ["61990000198", "90000000600", "95104", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000904", "", "20/11/2026 09:00", "31102026"]]);
   assert.equal(byCustomer(audit, "Com pacote")[0].saleDate, "2026-11-12");
   assert.notEqual(byCustomer(audit, "Com pacote")[0].mergeMethod, "unmatched", "a data de criação permite o vínculo por GSM + CPF + plano + data");
   const before = byCustomer(audit, "Antes do Thalles")[0];
@@ -266,8 +270,8 @@ test("N2", "Thalles com 'Data da Transação' vazia usa 'Data de Criação'; ven
 });
 test("N3", "Protocolo do Thalles digitado no campo Contrato do Datasys vira a chave de vínculo", () => {
   const audit = audit2(
-    [["61990000105", "1-77001", "2026-11-12", "MIGRAÇÃO PRÉ-PÓS", "TIM CONTROLE REDES SOCIAIS 9.0", "LOJA CENTRO", "45317828791", "Protocolo no contrato", "2026900000105", "", "", "", "", ""]],
-    [["61990000105", "45317828791", "95105", "migr_pre_cont_fat", "TIM Controle Redes Sociais 9 0", "green", "C1", "2026900000105", "", "12/11/2026 10:00", "12112026"]]);
+    [["61990000105", "1-77001", "2026-11-12", "MIGRAÇÃO PRÉ-PÓS", "TIM CONTROLE REDES SOCIAIS 9.0", "LOJA CENTRO", "90000000700", "Protocolo no contrato", "2026900000105", "", "", "", "", ""]],
+    [["61990000105", "90000000700", "95105", "migr_pre_cont_fat", "TIM Controle Redes Sociais 9 0", "green", "C1", "2026900000105", "", "12/11/2026 10:00", "12112026"]]);
   const [row] = byCustomer(audit, "Protocolo no contrato");
   assert.equal(row.mergeMethod, "transaction");
   assert.equal(row.contract, "");
@@ -276,20 +280,20 @@ test("N3", "Protocolo do Thalles digitado no campo Contrato do Datasys vira a ch
 });
 test("N4", "Fibra: Contrato do Datasys igual ao telefone do cliente não gera 'Documentação não enviada'", () => {
   const audit = audit2(
-    [["", "", "2026-11-14", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 1GB P 24", "LOJA CENTRO", "12345678909", "Fibra telefone", "61991234567", "", "", "", "", ""]],
-    [["61991234567", "12345678909", "95106", "ativ_fibra_pf", "TIM Fibra 1GB P 24", "green", "C1", "2026900000906", "", "12/11/2026 10:00", "12112026"]]);
+    [["", "", "2026-11-14", "ATIVAÇÃO LIVE TIM", "TIM FIBRA 1GB P 24", "LOJA CENTRO", "90000000800", "Fibra telefone", "61900004567", "", "", "", "", ""]],
+    [["61900004567", "90000000800", "95106", "ativ_fibra_pf", "TIM Fibra 1GB P 24", "green", "C1", "2026900000906", "", "12/11/2026 10:00", "12112026"]]);
   const [row] = byCustomer(audit, "Fibra telefone");
   assert.equal(row.mergeMethod, "cpf_fiber_window", "Fibra lançada 2 dias depois do pacote: vínculo por CPF e tipo Fibra");
   assert.equal(row.documentationMissing, false);
   assert.deepEqual(row.errors, []);
-  assert.equal(row.gsm, "61991234567", "GSM do pacote Thalles vinculado");
+  assert.equal(row.gsm, "61900004567", "GSM do pacote Thalles vinculado");
 });
 test("N5", "Troca de acessório no Datasys × fid_base no Thalles, protocolos diferentes: vínculo pelo cliente e tipo", () => {
   const audit = audit2(
-    [["61990000107", "2026800000107", "2026-11-11", "TROCA DE ACESSORIO", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "52998224725", "Acessório base", "", "", "AC", "ACESSORIOS TIM", "4014927", ""],
-     ["61990000107", "2026800000108", "2026-11-11", "MIGRAÇÃO PRÉ-PÓS", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "52998224725", "Acessório base", "", "", "", "", "", ""]],
-    [["61990000107", "52998224725", "95107", "fid_base", "TIM Black Família Vip 2 0", "green", "C1", "2026900000907", "", "11/11/2026 10:00", "11112026"],
-     ["61990000107", "52998224725", "95108", "migr_pre_pos_fat", "TIM Black Família Vip 2 0", "green", "C1", "2026900000908", "", "11/11/2026 10:00", "11112026"]]);
+    [["61990000107", "2026800000107", "2026-11-11", "TROCA DE ACESSORIO", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "90000000100", "Acessório base", "", "", "AC", "ACESSORIOS TIM", "4014927", ""],
+     ["61990000107", "2026800000108", "2026-11-11", "MIGRAÇÃO PRÉ-PÓS", "TIM BLACK FAMÍLIA VIP 2.0", "LOJA CENTRO", "90000000100", "Acessório base", "", "", "", "", "", ""]],
+    [["61990000107", "90000000100", "95107", "fid_base", "TIM Black Família Vip 2 0", "green", "C1", "2026900000907", "", "11/11/2026 10:00", "11112026"],
+     ["61990000107", "90000000100", "95108", "migr_pre_pos_fat", "TIM Black Família Vip 2 0", "green", "C1", "2026900000908", "", "11/11/2026 10:00", "11112026"]]);
   const rows = byCustomer(audit, "Acessório base");
   assert.equal(rows.length, 2, "duas vendas, cada uma com seu pacote");
   rows.forEach(row => assert.notEqual(row.mergeMethod, "unmatched"));
@@ -298,19 +302,19 @@ test("N5", "Troca de acessório no Datasys × fid_base no Thalles, protocolos di
 });
 test("N6", "Pacote Thalles combinado (migração + troca de chip) continua no escopo", () => {
   const audit = audit2(
-    [["61990000109", "", "2026-11-12", "MIGRAÇÃO CONTROLE + TC", "TIM CONTROLE REDES SOCIAIS 9.0", "LOJA CENTRO", "11144477735", "Combinado", "", "", "", "", "", ""]],
-    [["61990000109", "11144477735", "95109", "migr_pre_cont_fat;trc_chip", "TIM Controle Redes Sociais 9 0", "green", "C1", "2026900000909", "", "12/11/2026 10:00", "12112026"]]);
+    [["61990000109", "", "2026-11-12", "MIGRAÇÃO CONTROLE + TC", "TIM CONTROLE REDES SOCIAIS 9.0", "LOJA CENTRO", "90000000200", "Combinado", "", "", "", "", "", ""]],
+    [["61990000109", "90000000200", "95109", "migr_pre_cont_fat;trc_chip", "TIM Controle Redes Sociais 9 0", "green", "C1", "2026900000909", "", "12/11/2026 10:00", "12112026"]]);
   const [row] = byCustomer(audit, "Combinado");
   assert.notEqual(row.mergeMethod, "unmatched");
   assert.equal(require("../src/audit-match.js").isChipSwapOperation({ operation: "trc_chip" }), true, "troca de chip pura continua fora");
 });
 test("N7", "Sem pacote livre, mas pacote do cliente no mesmo dia já comprova outra venda: pendente, não erro", () => {
   const audit = audit2(
-    [["61990000110", "2026800000110", "2026-11-12", "PORTABILIDADE CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "39053344705", "Mesmo atendimento", "", "", "", "", "", ""],
-     ["", "2026800000111", "2026-11-12", "ACESSÓRIOS TIM", "", "LOJA CENTRO", "39053344705", "Mesmo atendimento", "", "", "AC", "ACESSORIOS TIM", "4014927", ""],
-     ["", "2026800000112", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "15350946056", "Seguro", "", "", "", "", "", ""]],
-    [["61990000110", "39053344705", "95110", "ativ_cont_fat", "TIM Controle Smart 9 0", "green", "C1", "2026800000110", "", "12/11/2026 10:00", "12112026"],
-     ["61990000150", "71428793860", "95111", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000950", "", "10/11/2026 10:00", "10112026"]]);
+    [["61990000110", "2026800000110", "2026-11-12", "PORTABILIDADE CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000300", "Mesmo atendimento", "", "", "", "", "", ""],
+     ["", "2026800000111", "2026-11-12", "ACESSÓRIOS TIM", "", "LOJA CENTRO", "90000000300", "Mesmo atendimento", "", "", "AC", "ACESSORIOS TIM", "4014927", ""],
+     ["", "2026800000112", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "90000000400", "Seguro", "", "", "", "", "", ""]],
+    [["61990000110", "90000000300", "95110", "ativ_cont_fat", "TIM Controle Smart 9 0", "green", "C1", "2026800000110", "", "12/11/2026 10:00", "12112026"],
+     ["61990000150", "90000000500", "95111", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000950", "", "10/11/2026 10:00", "10112026"]]);
   const accessory = byCustomer(audit, "Mesmo atendimento").find(row => row.mergeMethod === "unmatched");
   assert.equal(Engine.resultState(accessory, {}).label, "Pacote do cliente vinculado a outra venda");
   assert.equal(byCustomer(audit, "Seguro").length, 0, "garantia/seguro fica fora da auditoria");
@@ -319,10 +323,10 @@ test("N7", "Sem pacote livre, mas pacote do cliente no mesmo dia já comprova ou
 test("N8", "Garantia/seguro (empresa parceira) fica fora da auditoria; troca de chip em garantia continua troca de chip", () => {
   const Match = require("../src/audit-match.js");
   const rows = Engine.convertSheet([DS2,
-    ["61990000120", "1-1", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "52998224725", "A", "", "", "SE", "SEGURO", "", ""],
-    ["61990000121", "1-2", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "52998224725", "B", "", "", "", "", "", ""],
-    ["61990000122", "1-3", "2026-11-12", "TROCA DE CHIP EM GARANTIA", "", "LOJA CENTRO", "52998224725", "C", "", "", "", "", "", ""],
-    ["61990000123", "1-4", "2026-11-12", "TROCA DE APARELHO", "TIM BLACK 2.0", "LOJA CENTRO", "52998224725", "D", "", "", "AP", "APARELHOS", "", "356938035643809"]], "Datasys", "rel").rows;
+    ["61990000120", "1-1", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "90000000100", "A", "", "", "SE", "SEGURO", "", ""],
+    ["61990000121", "1-2", "2026-11-12", "GARANTIAS E SEGUROS", "", "LOJA CENTRO", "90000000100", "B", "", "", "", "", "", ""],
+    ["61990000122", "1-3", "2026-11-12", "TROCA DE CHIP EM GARANTIA", "", "LOJA CENTRO", "90000000100", "C", "", "", "", "", "", ""],
+    ["61990000123", "1-4", "2026-11-12", "TROCA DE APARELHO", "TIM BLACK 2.0", "LOJA CENTRO", "90000000100", "D", "", "", "AP", "APARELHOS", "", "350000035643804"]], "Datasys", "rel").rows;
   assert.deepEqual(rows.map(Match.scopeExclusionReason), ["garantia_seguro", "garantia_seguro", "troca_chip", ""]);
 });
 test("R10", "Dependente só no Datasys (sem nenhum pacote no Thalles) é erro 'Sem pacote no Thalles'", () => {
@@ -513,7 +517,8 @@ test("30b", "Aparelho: na base só contrato Thalles; com ativação, migração 
   assert.equal(category(missing, only(missing, upgrade)), "error");
 });
 test("30c", "Aparelho pré-pago da aba Diversos conta como venda, sem Thalles e CBCF (regra oficial 2.3)", () => {
-  const s = sale({ datasys: [{ ...DEVICE, operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO" }], thalles: [] });
+  // Item F: a exceção exige evidência de pré-pago (aqui, o plano pré-pago informado no Datasys).
+  const s = sale({ datasys: [{ ...DEVICE, operation: "", modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", plan: "TIM PRÉ TOP" }], thalles: [] });
   const audit = run([s], { cbcf: () => { throw new Error("aparelho pré da aba Diversos não vai ao CBCF"); } });
   const row = only(audit, s);
   assert.equal(row.auditPath, "datasys_only");
@@ -634,7 +639,7 @@ test("R4", "CPF/CNPJ divergente entre fontes é erro", () => {
 });
 test("R5", "IMEI divergente é erro e ICCID nunca vira IMEI", () => {
   const s = sale({ datasys: [DEVICE], thalles: [{ ...TH_DEVICE, imei: "353918058362458" }] });
-  const chip = sale({ datasys: [{ ...ATIV, serial: "8955310012345678901" }], thalles: [TH_ATIV] });
+  const chip = sale({ datasys: [{ ...ATIV, serial: "8955000000345678901" }], thalles: [TH_ATIV] });
   const audit = run([s, chip]);
   assert.equal(only(audit, s).fieldChecks.deviceSerialStatus, "diverge");
   assert.equal(category(audit, only(audit, s)), "error");
@@ -699,16 +704,16 @@ test("X1", "Excel completo: Resumo + 8 abas (inclui Ignorados) + Instruções, c
 test("I1", "Cabeçalho em outra linha, nomes alternativos, máscaras e datas variadas", () => {
   const matrix = [["RELATÓRIO DE VENDAS - EMITIDO EM 01/12/2026"], [], ["Filtro: todas as lojas"],
     ["Nº Pedido", "Ordem Siebel", "Data da Venda", "Telefone", "Cliente", "CPF/CNPJ", "Filial", "Consultor", "Tipo de Operação", "Plano", "Contrato"],
-    ["1", "1-700", "10.11.2026", "(61) 99876-5432", "Cliente Máscara", "529.982.247-25", "LOJA NORTE", "Vend", "ATIV_POS_FAT", "TIM Black", "71.000.001"],
-    ["2", "1-701", "20261110", "+55 61 99876-5433", "Cliente ISO", "11.444.777/0001-61", "LOJA NORTE", "Vend", "ATIV_POS_FAT", "TIM Black", "71000002"],
-    ["3", "1-702", "31/02/2026", "6199876543", "Cliente Data Inválida", "39053344705", "LOJA NORTE", "Vend", "ATIV_POS_FAT", "TIM Black", "71000003"]];
+    ["1", "1-700", "10.11.2026", "(61) 90000-5432", "Cliente Máscara", "900.000.001-00", "LOJA NORTE", "Vend", "ATIV_POS_FAT", "TIM Black", "71.000.001"],
+    ["2", "1-701", "20261110", "+55 61 90000-5433", "Cliente ISO", "90.000.001/0001-00", "LOJA NORTE", "Vend", "ATIV_POS_FAT", "TIM Black", "71000002"],
+    ["3", "1-702", "31/02/2026", "6190000543", "Cliente Data Inválida", "90000000300", "LOJA NORTE", "Vend", "ATIV_POS_FAT", "TIM Black", "71000003"]];
   const parsed = Engine.convertSheet(matrix, "Datasys", "Base");
   assert.equal(parsed.headerRow, 4);
   assert.equal(parsed.rows.length, 3);
-  assert.equal(parsed.rows[0].gsmKey, "61998765432");
-  assert.equal(parsed.rows[1].gsmKey, "61998765433", "DDI 55 removido");
-  assert.equal(parsed.rows[0].cpfCnpjKey, "52998224725");
-  assert.equal(parsed.rows[1].cpfCnpjKey, "11444777000161");
+  assert.equal(parsed.rows[0].gsmKey, "61900005432");
+  assert.equal(parsed.rows[1].gsmKey, "61900005433", "DDI 55 removido");
+  assert.equal(parsed.rows[0].cpfCnpjKey, "90000000100");
+  assert.equal(parsed.rows[1].cpfCnpjKey, "90000001000100");
   assert.equal(parsed.rows[0].saleDateISO, "2026-11-10");
   assert.equal(parsed.rows[1].saleDateISO, "2026-11-10");
   assert.equal(parsed.rows[2].saleDateISO, "", "data impossível não é inventada");
