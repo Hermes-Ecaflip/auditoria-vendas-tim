@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.2.3.**
+**Versão do instalador: 1.2.4.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -62,7 +62,8 @@ Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.
 5. Clique em **Conectar Both ao CBCF** e faça o login no navegador que abrir. A consulta começa após a conferência (ou por **Consultar fidelizações em lote** / **Retomar consultas pendentes**) e envia ao CBCF somente as vendas que exigem fidelização. O progresso mostra separadamente a conciliação e as vendas com CBCF avaliado.
 6. Acompanhe o **Both** (avatar laranja): aguardando, trabalhando, problema ou concluído, sempre com o texto do estado ao lado. Se a sessão do CBCF expirar no meio do lote, ele pede novo login e repete a consulta. Sem login, pausa sem perder nada; clique em **Retomar consultas pendentes** depois de entrar.
 7. Veja os detalhes de cada venda (motivo, evidências, método do vínculo, resultado CBCF), filtre por loja, vendedor, cliente, operação e situação e exporte o Excel: relatório completo, só erros, só aprovadas ou o relatório das duas fontes (com as abas Pendências, Divergências e Ignorados).
-8. O seletor **Auditoria atual / histórico** reabre auditorias anteriores. A tela mostra "Histórico: auditoria salva em …" para nunca confundir uma auditoria antiga com a atual.
+8. **Zoom:** segure **Ctrl** e gire a roda do mouse para aumentar ou diminuir a tela (Ctrl + 0 volta a 100%).
+9. O seletor **Auditoria atual / histórico** reabre auditorias anteriores. A tela mostra "Histórico: auditoria salva em …" para nunca confundir uma auditoria antiga com a atual.
 
 Cada venda termina em uma de quatro situações: **Aprovada**, **Com erro** (irregularidade comprovada), **Pendente** (falta informação — não é reprovação) ou **Ignorada** (fora do escopo, não entra nos totais).
 

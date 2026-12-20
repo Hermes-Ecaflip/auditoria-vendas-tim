@@ -143,6 +143,21 @@ async def run() -> None:
                 await page.route("https://fonts.gstatic.com/**", lambda route: route.abort())
                 await page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
                 assert await page.locator("#doccenter-file").count() == 0, "DOC CENTER ainda aparece como fonte importável"
+                # Zoom do app: Ctrl + roda do mouse aumenta/diminui (10% por passo), Ctrl + 0 volta a 100%.
+                await page.mouse.move(400, 300)
+                await page.keyboard.down("Control")
+                await page.mouse.wheel(0, -120)
+                await page.mouse.wheel(0, -120)
+                await page.keyboard.up("Control")
+                await page.wait_for_function("() => document.documentElement.dataset.zoom === '120'", timeout=5000)
+                assert "120%" in await page.locator("#zoom-hint").inner_text()
+                await page.keyboard.down("Control")
+                await page.mouse.wheel(0, 120)
+                await page.keyboard.up("Control")
+                await page.wait_for_function("() => document.documentElement.dataset.zoom === '110'", timeout=5000)
+                await page.keyboard.press("Control+0")
+                await page.wait_for_function("() => document.documentElement.dataset.zoom === '100' && !document.documentElement.style.zoom", timeout=5000)
+                assert await page.evaluate("() => localStorage.getItem('telecel-zoom')") == "100"
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
                 await page.locator("#analyze-files").click()
@@ -285,7 +300,7 @@ async def run() -> None:
                 print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO "
                       "(fidelização no dia 1 de 15, lote com auditId/batchId); 2 pendentes com pacote não aprovado; 40 sem par concluídas como erro; "
                       "troca de titularidade só na aba Ignorados; seleção preserva rolagem; celular sem rolagem horizontal; "
-                      "Resumo + 7 abas + Ignorados + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha.")
+                      "Resumo + 7 abas + Ignorados + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha; zoom com Ctrl + roda do mouse.")
                 await browser.close()
         finally:
             server.shutdown()

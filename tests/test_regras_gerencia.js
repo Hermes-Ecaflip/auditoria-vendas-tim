@@ -1057,6 +1057,29 @@ test("N20", "Venda sem pacote e pacote sem venda são erro (decisão de 17/12/20
   assert.notEqual(category(only(audit, fiber)), "error");
 });
 
+test("N21", "Fibra: fidelização 'Benefício — Taxa Habilitação TIM Live' no prazo é a da Fibra e aprova (correção de 18/12/2026)", () => {
+  assert.equal(Match.fidelityReasonCompatible("fibra", "Benefício Taxa Habilitação TIM Live"), true);
+  assert.equal(Match.fidelityReasonCompatible("plano", "Benefício Taxa Habilitação TIM Live"), false, "motivo da Fibra não comprova venda móvel");
+  assert.equal(Match.fidelityReasonCompatible("fibra", "Benefício Super Desc Fidel"), false);
+  // Resultado gravado por agente anterior como motivo incompatível: o motor reinterpreta e aprova.
+  const s = sale({ gsm: gsmOf(9541), cpf: cpf(9541), datasys: [FIBER], thalles: [{ operation: "ativ_fibra_pf", plan: "TIM Fibra 600M 24" }] });
+  const audit = run([s]);
+  const row = only(audit, s);
+  assert.equal(row.eligibleKind, "fibra");
+  const legacy = { saleId: row.id, status: "fidelity_reason_incompatible", label: "Fidelização do produto vendido não criada",
+    evidence: { windowStart: "2026-11-10", windowEnd: "2026-11-24", fidelityStart: "2026-11-13", consultedOn: "2026-12-16",
+      fidelityReason: "Benefício Taxa Habilitação TIM Live" } };
+  const target = { auditId: "AUD-N21", batchId: "B-N21", results: audit.results };
+  const applied = Engine.applyCbcfBatchResponse(target, { saleChecks: [legacy] }, { auditId: "AUD-N21", batchId: "B-N21", saleIds: [row.id], gsms: [] });
+  assert.equal(applied.applied, true);
+  assert.equal(row.cbcfSaleCheck.status, "fidelity_in_window");
+  assert.equal(row.cbcfSaleCheck.evidence.fidelityDay, 4);
+  assert.equal(category(row), "released");
+  // Benefício sem relação com a Fibra continua erro de fidelidade.
+  const other = Match.reinterpretCbcfCheck({ ...legacy, evidence: { ...legacy.evidence, fidelityReason: "Benefício Super Desc Fidel" } }, "fibra");
+  assert.equal(other.status, "fidelity_reason_incompatible");
+});
+
 for (const item of cases) {
   try {
     item.fn();
