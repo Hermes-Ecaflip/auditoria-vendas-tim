@@ -378,7 +378,8 @@ LEGACY_CBCF_STATUSES = {"fidelity_active_on_sale_date", "no_fidelity_on_sale_dat
 
 # Famílias de motivo (tabela PROVISÓRIA, a validar com os motivos reais do CBCF — homologação H17).
 _REASON_FAMILIES = (
-    ("fibra", re.compile(r"fibra|fiber|ultrafibra|banda\s*larga")),
+    # "TIM Live" é a Fibra (ex.: categoria "Benefício", motivo "Taxa Habilitação TIM Live": é a fidelização da Fibra).
+    ("fibra", re.compile(r"fibra|fiber|ultrafibra|banda\s*larga|tim\s*live|\blive\b")),
     ("acessorio", re.compile(r"acessori")),
     ("aparelho", re.compile(r"aparelho|smartphone|celular|subsidi")),
     ("plano", re.compile(r"plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b")),

@@ -1,5 +1,22 @@
 # Histórico de versões
 
+## 1.2.4 — 18/12/2026
+
+Regras `2026.12.18-r17`.
+
+### Fibra / TIM Live: fidelização da Fibra marcada como erro
+
+- **Correção:** venda de Fibra fidelizada, com contrato liberado e venda baixada no Datasys aparecia como "Erro de fidelidade — só benefício/motivo incompatível em até 15 dias".
+  - No CBCF, a fidelização da Fibra aparece com categoria "Benefício" e motivo "Taxa Habilitação TIM Live". O sistema não reconhecia "TIM Live" como Fibra e tratava a linha como benefício avulso.
+  - Agora "TIM Live" é reconhecido como motivo de Fibra, no agente CBCF (Both) e no app. Essa fidelização, iniciada em até 15 dias, aprova a venda de Fibra.
+  - Na venda móvel (plano, aparelho, acessório), o motivo da Fibra continua sem comprovar a venda. Outro benefício (ex.: "Super Desc Fidel") continua incompatível.
+  - Resultado já recebido do agente como "motivo incompatível" com essa fidelização no prazo é reinterpretado como aprovado ao ser aplicado. Auditorias antigas reabertas mantêm o resultado gravado: reprocesse a auditoria para aplicar a correção.
+
+### Zoom do app
+
+- **Ctrl + roda do mouse** aumenta ou diminui o zoom do app (de 50% a 200%, 10% por passo). **Ctrl + "+"** e **Ctrl + "-"** fazem o mesmo, e **Ctrl + 0** volta a 100%.
+  - Funciona também no aplicativo desktop. Um aviso mostra o nível atual, e o nível fica salvo no computador.
+
 ## 1.2.3 — 17/12/2026
 
 Regras `2026.12.17-r16`. Decisões do responsável sobre o pacote green e sobre venda sem pacote ou pacote sem venda, e correção do pacote certo quando o cliente tem várias vendas no mesmo dia.

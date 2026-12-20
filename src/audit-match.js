@@ -1039,7 +1039,7 @@
   // Motivos de fidelização (mesma tabela de both-local/audit_helpers.py), para reinterpretar resultados gravados
   // por versões anteriores do agente: "Benefício ..." sem família reconhecida nunca comprova a venda.
   const REASON_FAMILY_PATTERNS = [
-    ["fibra", /fibra|fiber|ultrafibra|banda\s*larga/], ["acessorio", /acessori/], ["aparelho", /aparelho|smartphone|celular|subsidi/],
+    ["fibra", /fibra|fiber|ultrafibra|banda\s*larga|tim\s*live|\blive\b/], ["acessorio", /acessori/], ["aparelho", /aparelho|smartphone|celular|subsidi/],
     ["plano", /plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b/]
   ];
   const COMPATIBLE_REASON_FAMILIES = { plano: ["plano"], aparelho: ["aparelho", "plano"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
@@ -1055,10 +1055,23 @@
   // Resultado "motivo não comprovado" de versão anterior: se todos os motivos do prazo são incompatíveis e a janela
   // já tinha terminado na consulta, é erro de fidelidade (mesma regra do agente atual). Devolve o check ajustado.
   function reinterpretCbcfCheck(check, saleKind) {
-    if (!check || cbcfStatusOf(check.status) !== "fidelity_reason_unverified") return check;
+    const status = cbcfStatusOf(check?.status);
+    if (!check || !["fidelity_reason_unverified", "fidelity_reason_incompatible"].includes(status)) return check;
     const evidence = check.evidence || {};
     const reasons = String(evidence.fidelityReason || "").split(";").map(value => value.trim()).filter(Boolean);
-    const windowEnd = String(evidence.windowEnd || ""), consultedOn = String(evidence.consultedOn || check.consultedOn || "");
+    // Motivo que a tabela atual reconhece como compatível (ex.: "Benefício Taxa Habilitação TIM Live" na Fibra), com
+    // início dentro da janela de 15 dias: é a fidelização do produto vendido (correção de 18/12/2026).
+    const start = String(evidence.fidelityStart || ""), windowStart = String(evidence.windowStart || ""), windowEnd = String(evidence.windowEnd || "");
+    const compatibleReason = reasons.find(reason => fidelityReasonCompatible(saleKind, reason) === true);
+    if (compatibleReason && /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(windowStart) && /^\d{4}-\d{2}-\d{2}$/.test(windowEnd) &&
+      start >= windowStart && start <= windowEnd) {
+      const day = Math.round((Date.parse(start + "T00:00:00Z") - Date.parse(windowStart + "T00:00:00Z")) / 86400000) + 1;
+      const br = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
+      return { ...check, status: "fidelity_in_window", reinterpreted: true, evidence: { ...evidence, fidelityReason: compatibleReason, fidelityDay: day },
+        label: "Fidelização compatível iniciada em " + br(start) + " (dia " + day + " de 15; motivo: " + compatibleReason + ")" };
+    }
+    if (status !== "fidelity_reason_unverified") return check;
+    const consultedOn = String(evidence.consultedOn || check.consultedOn || "");
     if (!reasons.length || !/^\d{4}-\d{2}-\d{2}$/.test(windowEnd) || !/^\d{4}-\d{2}-\d{2}/.test(consultedOn)) return check;
     if (!reasons.every(reason => /beneficio|super\s*desc|desconto/.test(plainText(reason)) && fidelityReasonCompatible(saleKind, reason) === false)) return check;
     const open = consultedOn.slice(0, 10) <= windowEnd;

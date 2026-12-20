@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.3";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.4";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -52,6 +52,43 @@
     try { localStorage.setItem("telecel-theme", next); } catch (_) {}
     window.clearTimeout(themeTransitionTimer);
     themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
+  });
+  // Zoom do app: Ctrl + roda do mouse (ou Ctrl + "+", Ctrl + "-", Ctrl + "0" para voltar a 100%). Funciona também no
+  // aplicativo desktop, onde o zoom do navegador pode não estar disponível. O nível fica salvo neste computador.
+  const ZOOM_MIN = 50, ZOOM_MAX = 200, ZOOM_STEP = 10;
+  let zoomLevel = 100, zoomHintTimer;
+  const zoomHint = document.createElement("div");
+  zoomHint.className = "zoom-hint";
+  zoomHint.id = "zoom-hint";
+  zoomHint.setAttribute("role", "status");
+  zoomHint.setAttribute("aria-live", "polite");
+  zoomHint.hidden = true;
+  document.body.appendChild(zoomHint);
+  function applyZoom(level, announce) {
+    zoomLevel = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(Number(level) / ZOOM_STEP) * ZOOM_STEP || 100));
+    document.documentElement.style.zoom = zoomLevel === 100 ? "" : String(zoomLevel / 100);
+    document.documentElement.dataset.zoom = String(zoomLevel);
+    try { localStorage.setItem("telecel-zoom", String(zoomLevel)); } catch (_) {}
+    if (!announce) return;
+    zoomHint.textContent = "Zoom " + zoomLevel + "%" + (zoomLevel === 100 ? "" : " · Ctrl + 0 volta a 100%");
+    zoomHint.hidden = false;
+    window.clearTimeout(zoomHintTimer);
+    zoomHintTimer = window.setTimeout(() => { zoomHint.hidden = true; }, 1400);
+  }
+  let savedZoom = 100;
+  try { savedZoom = Number(localStorage.getItem("telecel-zoom")) || 100; } catch (_) {}
+  applyZoom(savedZoom, false);
+  window.addEventListener("wheel", event => {
+    if (!event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    applyZoom(zoomLevel + (event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), true);
+  }, { passive: false });
+  window.addEventListener("keydown", event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key;
+    if (key === "+" || key === "=" || event.code === "NumpadAdd") { event.preventDefault(); applyZoom(zoomLevel + ZOOM_STEP, true); }
+    else if (key === "-" || key === "_" || event.code === "NumpadSubtract") { event.preventDefault(); applyZoom(zoomLevel - ZOOM_STEP, true); }
+    else if (key === "0" || event.code === "Numpad0") { event.preventDefault(); applyZoom(100, true); }
   });
   const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "", gsm: "", customer: "", protocol: "", operation: "", origin: "" }, auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
   // ============================================================

@@ -206,6 +206,21 @@ class ContractSearchTests(unittest.TestCase):
         other = contract(rows, associationMethod="algum_outro", contractType="fiber")
         self.assertEqual(evaluate(sale(contract="", saleKind="fibra"), completed(other))["status"], "sale_contract_missing")
 
+    def test_T23b_tim_live_benefit_is_the_fiber_fidelity(self):
+        # Correção de 18/12/2026: TIM Live é a Fibra. No CBCF a fidelização da Fibra aparece como categoria
+        # "Benefício" e motivo "Taxa Habilitação TIM Live"; ela comprova a venda de Fibra (não é benefício avulso).
+        row = {"Categoria": "Benefício", "Motivo": "Taxa Habilitação TIM Live", "Criação": "12/11/2026", "Expiração": "11/11/2027"}
+        fiber = contract([row], associationMethod="unique_fiber_row_by_document", contractType="fiber")
+        check = evaluate(sale(contract="", saleKind="fibra"), completed(fiber))
+        self.assertEqual(check["status"], "fidelity_in_window")
+        self.assertIn("TIM Live", check["label"])
+        # Na venda móvel, o motivo da Fibra continua sem comprovar a linha.
+        mobile = contract([row], contractType="mobile")
+        self.assertNotEqual(evaluate(sale(saleKind="plano"), completed(mobile))["status"], "fidelity_in_window")
+        # Benefício que não é da Fibra continua incompatível na venda de Fibra.
+        other = contract([{**row, "Motivo": "Super Desc Fidel"}], associationMethod="unique_fiber_row_by_document", contractType="fiber")
+        self.assertEqual(evaluate(sale(contract="", saleKind="fibra"), completed(other))["status"], "fidelity_reason_incompatible")
+
     def test_T24_mobile_contract_never_approves_fiber(self):
         mobile = contract([fidelity("12/11/2026", "Fidelização de plano")], contractType="mobile")
         self.assertEqual(evaluate(sale(saleKind="fibra"), completed(mobile))["status"], "contract_type_mismatch")

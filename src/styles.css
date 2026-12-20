@@ -535,3 +535,8 @@ html.theme-animating body *::after{
 :root[data-theme="dark"] .progress-footer p{color:#b8bec8}
 /* Regra 4: política de comprovação da documentação (escolha do usuário, registrada na auditoria). */
 .policy-toggle{display:flex;align-items:center;gap:6px;font-size:9px;color:#59616e;cursor:pointer}.policy-toggle small{color:#9299a4;font-size:8px}.policy-toggle input{accent-color:var(--orange)}
+
+/* Zoom do app (Ctrl + roda do mouse): indicador do nível atual. */
+.zoom-hint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1000;padding:9px 14px;border-radius:20px;background:#20232b;color:#fff;font:700 12px var(--font);box-shadow:0 8px 24px #0003;pointer-events:none}
+.zoom-hint[hidden]{display:none}
+:root[data-theme="dark"] .zoom-hint{background:#edf0f5;color:#171a21}
