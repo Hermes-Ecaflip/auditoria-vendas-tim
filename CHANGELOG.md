@@ -1,5 +1,20 @@
 # Histórico de versões
 
+## 1.2.5 — 20/12/2026
+
+Regras `2026.12.20-r18`.
+
+### Só o nome do plano conta, a numeração não
+
+- **Decisão do responsável (18/12/2026):** o número que vem depois do nome do plano não tem ligação com o plano. "TIM BLACK A 6.0" no Datasys e "TIM Black A 9 0" no Thalles são o mesmo plano. Vale para todos os planos (TIM Black, TIM Controle, Família, Premium, Smart, Redes Sociais e outros).
+  - O nome do plano é comparado sem nenhum número solto: "TIM CONTROLE REDES SOCIAIS 8.0" = "TIM Controle Redes Sociais 9 0"; "TIM BLACK FAMÍLIA PREMIUM 2.0" = "TIM Black Família Premium 2".
+  - Números que fazem parte da oferta continuam contando (600M, 1GB, 30GB). Nome diferente continua divergência: TIM Controle Plus × TIM Controle Premium; Fibra 1GB × Fibra 600M.
+- **Pacote certo pelo nome do plano:** venda e pacote do mesmo cliente, da mesma linha (mesmo GSM), do mesmo tipo de operação e com o mesmo nome de plano, até 15 dias, são vinculados mesmo com protocolos diferentes. A venda é auditada normalmente (status do pacote, contrato e CBCF).
+  - Antes esses pares ficavam como "pacote candidato" e, desde a 1.2.3, viravam "Sem pacote no Thalles".
+  - Com vários pacotes desse cliente e plano, vale o aprovado (green), o de data mais próxima da venda e, no empate, o mais recente. Os outros ficam como pacotes substituídos (evidência, não contados).
+  - Mesmo CPF com outra linha (GSM diferente, ex.: dependente) não é o pacote da venda: continua "Sem pacote no Thalles".
+  - No relatório real (só contagens): 40 vendas que estavam com erro "Sem pacote no Thalles" ganharam o pacote certo. Dessas, 9 ficaram aprovadas, 29 seguem para a consulta CBCF e 2 têm erro real (pacote reprovado; contrato não gerado). Os erros caíram de 894 para 862.
+
 ## 1.2.4 — 18/12/2026
 
 Regras `2026.12.18-r17`.

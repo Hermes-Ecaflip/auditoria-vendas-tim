@@ -695,20 +695,26 @@ test("M10", "Pacote do Thalles sem venda, do cliente com venda do mesmo tipo vin
   assert.equal(lateRow.unmatchedConclusion, "nao_lancada_datasys", "20 dias depois: não é repetição");
   assert.equal(category(lateRow), "error");
 });
-test("M11", "Item G: venda sem pacote e pacote sem venda do mesmo cliente e tipo (protocolos diferentes, até 15 dias) contam uma vez, como erro Sem pacote no Thalles", () => {
+test("M11", "Item G: venda e pacote do mesmo cliente, linha, tipo e nome de plano (protocolos diferentes, até 15 dias) são vinculados (decisão de 18/12/2026); outra linha do CPF não", () => {
   const gsm = gsmOf(9301), document = cpf(9301);
   const ds = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [] });
   const th = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-18 10:00:00" }] });
   const audit = run([ds, th], { cbcf: IN_WINDOW });
   const rows = audit.results.filter(row => [ds.protocol, th.protocol].includes(row.protocol));
   assert.equal(rows.length, 1, "o par não é contado duas vezes");
-  assert.equal(rows[0].unmatchedConclusion, "sem_pacote_thalles");
-  assert.equal(rows[0].missingRecordFrom, "pacote_candidato");
-  assert.equal(rows[0].pairCandidates.length, 1);
-  assert.equal(state(rows[0]).label, "Sem pacote no Thalles");
-  assert.ok(/pacote do mesmo cliente encontrado no Thalles/.test(rows[0].errors.join(" ")), "o pacote candidato aparece no motivo");
-  assert.equal(audit.sourceSummary.pairsFolded, 1);
+  assert.equal(rows[0].mergeMethod, "customer_plan_window");
+  assert.equal(rows[0].transactionMatched, true);
+  assert.ok(/mesmo nome de plano/.test(rows[0].matchType));
   assert.equal(Engine.summarizeResults(audit.results).total, audit.results.length);
+  // Mesmo CPF, mas outra linha (GSM diferente): o pacote não é desta venda — continua "Sem pacote no Thalles".
+  const other = sale({ gsm: gsmOf(9302), cpf: cpf(9302), datasys: [ATIV], thalles: [] });
+  const otherLine = sale({ gsm: gsmOf(9303), cpf: cpf(9302), datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-18 10:00:00" }] });
+  const audit2 = run([other, otherLine], { cbcf: IN_WINDOW });
+  const otherRow = only(audit2, other);
+  assert.equal(state(otherRow).label, "Sem pacote no Thalles");
+  assert.equal(otherRow.missingRecordFrom, "pacote_candidato");
+  assert.ok(/pacote do mesmo cliente encontrado no Thalles/.test(otherRow.errors.join(" ")), "o pacote candidato aparece no motivo");
+  assert.equal(audit2.sourceSummary.pairsFolded, 1);
 });
 test("M12", "Item A / regra 15: Fibra é consultada pelo CPF mesmo sem GSM; venda móvel exige GSM; dependente não precisa", () => {
   const FIBER = { operation: "ATIV_FIBRA", modality: "Ativação Ultrafibra", plan: "TIM Ultrafibra 500 Mega" };
@@ -1078,6 +1084,36 @@ test("N21", "Fibra: fidelização 'Benefício — Taxa Habilitação TIM Live' n
   // Benefício sem relação com a Fibra continua erro de fidelidade.
   const other = Match.reinterpretCbcfCheck({ ...legacy, evidence: { ...legacy.evidence, fidelityReason: "Benefício Super Desc Fidel" } }, "fibra");
   assert.equal(other.status, "fidelity_reason_incompatible");
+});
+
+test("N22", "Só o nome do plano conta, a numeração não, em todos os planos (decisão de 18/12/2026)", () => {
+  const pairs = [["TIM BLACK A 6.0", "TIM Black A 9 0"], ["TIM CONTROLE REDES SOCIAIS 8.0", "TIM Controle Redes Sociais 9 0"],
+    ["TIM BLACK FAMÍLIA PREMIUM 2.0", "TIM Black Família Premium 2"], ["TIM CONTROLE SMART 9.0", "TIM Controle Smart"]];
+  pairs.forEach(([left, right]) => assert.equal(Match.samePlanIgnoringVersion(left, right), true, left + " × " + right));
+  // Nome diferente continua divergência; número de oferta (velocidade da Fibra) faz parte do nome.
+  assert.equal(Match.samePlanIgnoringVersion("TIM CONTROLE PLUS 2.0", "TIM Controle Premium 2 0"), false);
+  assert.equal(Match.samePlanIgnoringVersion("TIM BLACK A", "TIM BLACK B"), false);
+  assert.equal(Match.samePlanIgnoringVersion("TIM FIBRA 1GB EMP 25", "TIM Fibra 600M GP 25"), false);
+  // Mesmo protocolo, plano com outra numeração: sem divergência, aprovado.
+  const same = sale({ datasys: [{ ...ATIV, plan: "TIM CONTROLE REDES SOCIAIS 8.0" }], thalles: [{ ...TH_ATIV, plan: "TIM Controle Redes Sociais 9 0" }] });
+  const audit = run([same], { cbcf: IN_WINDOW });
+  assert.deepEqual(only(audit, same).errors, []);
+  assert.equal(only(audit, same).fieldChecks.planStatus, "confere (versão diferente)");
+  assert.equal(category(only(audit, same)), "released");
+  // Protocolos diferentes, mesmo cliente e linha, plano com outra numeração e pacote reenviado: vincula ao pacote
+  // aprovado mais próximo da venda; o outro fica como pacote substituído (não é contado).
+  const gsm = gsmOf(9551), document = cpf(9551);
+  const ds = sale({ gsm, cpf: document, contract: contractOf(9551), datasys: [{ ...ATIV, plan: "TIM BLACK A 6.0" }], thalles: [] });
+  const pk = sale({ gsm, cpf: document, contract: contractOf(9551), datasys: [], thalles: [
+    { ...TH_ATIV, plan: "TIM Black A 9 0", packageId: "PKG-ANTIGO", protocol: "2-99551", status: "DISABLED", date: "2026-11-04 09:00:00" },
+    { ...TH_ATIV, plan: "TIM Black A 9 0", packageId: "PKG-CERTO", protocol: "2-99552", date: "2026-11-15 10:00:00" }] });
+  const audit2 = run([ds, pk], { cbcf: IN_WINDOW });
+  const rows = audit2.results.filter(row => row.gsm === gsm);
+  assert.equal(rows.length, 1, "venda e pacotes contam uma vez");
+  assert.equal(rows[0].mergeMethod, "customer_plan_window");
+  assert.equal(Report.packageIdsOf(rows[0]), "PKG-CERTO");
+  assert.deepEqual(rows[0].supersededPackages.map(item => item.packageId), ["PKG-ANTIGO"]);
+  assert.equal(category(rows[0]), "released");
 });
 
 for (const item of cases) {
