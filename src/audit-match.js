@@ -1130,6 +1130,7 @@
       : "")
       + (item.possibleDuplicate && item.duplicateOccurrence !== true ? " Existe outro lançamento do mesmo cliente, operação e plano em até 15 dias (protocolo diferente), marcado como venda duplicada; esta é a ocorrência auditada." + repeatNote : "")
       + (item.contractShowsMigration ? " No Thalles a operação consta como migração; como a linha já tinha um plano, é troca de plano/upgrade (não é divergência)." : "")
+      + (item.planDiffersAccepted ? " Plano diferente entre as fontes" + (Array.isArray(item.planDiffersDetail) ? " (Datasys: " + (item.planDiffersDetail[0] || "não informado") + "; Thalles: " + (item.planDiffersDetail[1] || "não informado") + ")" : "") + "; não reprova a venda (decisão do responsável, 20/12/2026)." : "")
       + (item.chipSwapEvidence === "thalles" ? " Venda feita com troca de chip: o pacote de troca de chip do Thalles, da mesma linha, comprova a venda." : "")
       + (item.chipSwapEvidence === "datasys" ? " Venda feita com troca de chip: o lançamento de troca de chip no Datasys, da mesma linha, conta como o lançamento da venda." : "");
 

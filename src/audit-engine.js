@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.20-r18";
+  const RULES_VERSION = "2026.12.20-r19";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;
@@ -587,14 +587,17 @@
     const dependentGroup = dsRows.some(M.isDependentPlan);
     const protocolLinked = ["transaction", "transaction_group"].includes(mergeMethod);
     const sharedDocument = dsRows.some(row => row.cpfCnpjKey && thRows.some(other => other.cpfCnpjKey === row.cpfCnpjKey));
-    let planNamingDiffers = false, planNamingNote = false;
+    let planNamingDiffers = false, planNamingNote = false, planDiffersAccepted = false;
     if (fieldChecks && transactionMatched) {
       if (fieldChecks.gsmStatus === "diverge") errors.push("GSM diverge entre Datasys e Thalles");
       if (fieldChecks.planStatus === "diverge" && dependentGroup) {
         if (protocolLinked && fieldChecks.gsmStatus !== "diverge" && (fieldChecks.gsmStatus === "confere" || sharedDocument)) planNamingNote = true;
         else planNamingDiffers = true;
       }
-      else if (fieldChecks.planStatus === "diverge") errors.push("Plano diverge entre Datasys e Thalles");
+      // Decisão do responsável (20/12/2026): plano diferente entre Datasys e Thalles na venda vinculada não reprova,
+      // nem com nome diferente (ex.: Controle Plus × Controle Premium) nem com número diferente (ex.: Fibra 1GB × 600M).
+      // A diferença fica registrada no motivo; o vínculo, o pacote e o CBCF decidem.
+      else if (fieldChecks.planStatus === "diverge") planDiffersAccepted = true;
       if (fieldChecks.deviceSerialStatus === "diverge") errors.push("IMEI do aparelho diverge entre Datasys e Thalles");
       if (fieldChecks.accessorySerialStatus === "diverge") errors.push("Serial do acessório TIM diverge entre Datasys e Thalles");
     }
@@ -711,6 +714,8 @@
       baseProduct,
       planNamingDiffers,
       planNamingNote,
+      planDiffersAccepted: planDiffersAccepted || undefined,
+      planDiffersDetail: planDiffersAccepted ? [uniqueValues(dsRows, item => clean(item.plan)).join(", "), uniqueValues(thRows, item => clean(item.plan)).join(", ")] : undefined,
       serialType: products.map(item => item.serialType).find(type => type && type !== "unidentified") ||
         primaryRows.map(item => item.serialType).find(type => type && type !== "unidentified") || "unidentified",
       plan: firstNamed(classRows, "plan", "") || firstNamed(primaryRows, "plan", "") || (other && other.plan) || "",

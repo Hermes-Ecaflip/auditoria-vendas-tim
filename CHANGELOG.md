@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 1.2.6 — 20/12/2026
+
+Regras `2026.12.20-r19`.
+
+### Plano diferente não reprova a venda
+
+- **Decisão do responsável (20/12/2026):** na venda vinculada (mesmo protocolo ou vínculo alternativo), plano diferente entre Datasys e Thalles não é erro, nem com nome diferente (ex.: TIM Controle Plus × TIM Controle Premium) nem com número diferente (ex.: TIM Fibra 1GB × TIM Fibra 600M).
+  - A diferença fica registrada no motivo, com o plano de cada fonte. O pacote, o contrato e o CBCF decidem a venda.
+  - GSM, CPF/CNPJ, IMEI e serial do acessório diferentes continuam sendo erro.
+  - No relatório real, as 2 vendas que davam "Plano diverge entre Datasys e Thalles" deixaram de ser erro e seguem para a consulta CBCF.
+
 ## 1.2.5 — 20/12/2026
 
 Regras `2026.12.20-r18`.
