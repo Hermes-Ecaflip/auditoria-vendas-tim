@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.2.5
+# Decisões pendentes da gerência — versão 1.2.6
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 

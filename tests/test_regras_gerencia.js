@@ -1116,6 +1116,22 @@ test("N22", "Só o nome do plano conta, a numeração não, em todos os planos (
   assert.equal(category(rows[0]), "released");
 });
 
+test("N23", "Plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente (decisão de 20/12/2026)", () => {
+  const upgrade = sale({ datasys: [{ ...ATIV, plan: "TIM CONTROLE PLUS 2.0" }], thalles: [{ ...TH_ATIV, plan: "TIM Controle Premium 2 0" }] });
+  const fiber = sale({ datasys: [{ ...FIBER, plan: "TIM FIBRA 1GB EMP 25" }], thalles: [{ operation: "ativ_fibra_pf", plan: "TIM Fibra 600M GP 25" }] });
+  const audit = run([upgrade, fiber], { cbcf: IN_WINDOW });
+  [upgrade, fiber].forEach(item => {
+    const row = only(audit, item);
+    assert.equal(row.transactionMatched, true);
+    assert.equal(row.fieldChecks.planStatus, "diverge");
+    assert.deepEqual(row.errors, [], "plano diferente não é erro");
+    assert.equal(row.planDiffersAccepted, true);
+    assert.match(Match.describeAuditResult(row).reason, /Plano diferente entre as fontes .*não reprova/);
+  });
+  assert.equal(category(only(audit, upgrade)), "released");
+  assert.notEqual(category(only(audit, fiber)), "error");
+});
+
 for (const item of cases) {
   try {
     item.fn();

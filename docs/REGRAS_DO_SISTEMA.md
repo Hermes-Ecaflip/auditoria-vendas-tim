@@ -6,7 +6,8 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versões 1.2.1 a 1.2.5 (regras `2026.12.20-r18`):** as decisões do responsável de 17 e 18/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 a 1.2.6 (regras `2026.12.20-r19`):** as decisões do responsável de 17 a 20/12/2026 estão no `CHANGELOG.md`:
+> - plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente; a diferença fica no motivo (1.2.6);
 > - só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" = "TIM Black A 9 0"), em todos os planos; venda e pacote do mesmo cliente, linha, tipo e nome de plano, até 15 dias, são vinculados (1.2.5);
 > - venda duplicada;
 > - pacote a mais sem venda;
