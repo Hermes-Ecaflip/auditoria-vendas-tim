@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.18-r17";
+  const RULES_VERSION = "2026.12.20-r18";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;
@@ -1159,7 +1159,7 @@
   // - Datasys sem nenhum pacote livre do mesmo GSM/CPF no Thalles: erro "Sem pacote no Thalles".
   // O que tem candidato do outro lado que não pôde ser vinculado com segurança também vira erro, em
   // markMissingRecordErrors (decisão de 17/12/2026); as exceções estão descritas lá.
-  function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = [], allThallesRows = []) {
+  function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = [], allThallesRows = [], thallesContracts = null) {
     // Pacote errado: venda vinculada só a pacote não aprovado (abandonado, desativado, pendente) enquanto o mesmo
     // cliente tem, sem venda, um pacote aprovado (green) do mesmo tipo até 15 dias. O pacote aprovado passa a ser o
     // pacote da venda e o anterior fica como evidência substituída (relatório conferido em 17/12/2026: "pacote
@@ -1379,7 +1379,8 @@
       return thRows.some(item => item.gsmKey && dsGsms.has(item.gsmKey));
     };
     const folded = new Set();
-    let pairsFolded = 0;
+    const candidateRowsOf = new Map();
+    let pairsFolded = 0, linkedByPlanName = 0;
     kept.forEach(row => {
       if (row.transactionMatched === true || row.__dsRows.length || !row.__thRows.length || row.unmatchedConclusion || !row.saleDate) return;
       const candidates = openDatasys.filter(sale => compatibleKinds(sale.eligibleKind, row.eligibleKind) && withinWindow(sale.saleDate, row.saleDate) &&
@@ -1393,14 +1394,50 @@
       sale.pairCandidates = (sale.pairCandidates || []).concat(packageInfo);
       sale.sourceRows.thallesCandidates = (sale.sourceRows.thallesCandidates || []).concat(row.sourceRows.thalles);
       sale.unmatchedConclusionCandidate = true;
+      if (!candidateRowsOf.has(sale)) candidateRowsOf.set(sale, []);
+      candidateRowsOf.get(sale).push(...row.__thRows);
       sale.matchType += "; pacote candidato do Thalles sem vínculo seguro (mesmo cliente e tipo, até " + REPEAT_WINDOW_DAYS + " dias): " +
         packageInfo.map(info => (info.packageId || "linha " + info.sourceRow) + " (" + info.status + ")").join(", ") + " — não contado separadamente";
       folded.add(row);
       pairsFolded += 1;
     });
+    // Decisão do responsável (18/12/2026): só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" no Datasys e
+    // "TIM Black A 9 0" no Thalles é o mesmo plano). Pacote do mesmo cliente, do mesmo tipo e com o mesmo nome de plano,
+    // até 15 dias da venda e sem outra venda candidata, É o pacote da venda: a venda é vinculada a ele e auditada
+    // normalmente (antes ficava "pacote candidato" e virava "Sem pacote no Thalles"). Com vários pacotes desse cliente
+    // e plano, vale o aprovado (green), o de data mais próxima e, no empate, o mais recente; os outros ficam como
+    // pacotes substituídos (evidência, não contados).
+    const samePlanName = (left, right) => Boolean(clean(left) && clean(right)) && Match().samePlanIgnoringVersion(left, right);
+    const stampOf = item => String(packageRecency(item) || item.createdDateISO || item.saleDateISO || "");
+    const packageIdOf = item => clean(Thales().valueByHeader(item, "ID DO PACOTE")) || ("linha " + (item.sheetRow || item.sourceRow || "?"));
     openDatasys.filter(row => row.unmatchedConclusionCandidate).forEach(row => {
-      row.unmatchedConclusion = "pacote_candidato";
       delete row.unmatchedConclusionCandidate;
+      // Mesma linha: com GSM nas duas fontes, o GSM precisa ser o mesmo (o mesmo CPF pode ter outras linhas, ex.: dependentes).
+      const saleGsms = new Set(row.__dsRows.map(item => item.gsmKey).filter(Boolean));
+      const sameLine = item => !item.gsmKey || !saleGsms.size || saleGsms.has(item.gsmKey);
+      const candidates = (candidateRowsOf.get(row) || []).filter(item => samePlanName(row.plan, item.plan) && sameLine(item));
+      if (!candidates.length) { row.unmatchedConclusion = "pacote_candidato"; return; }
+      const distance = item => Math.abs(dayOf(item.saleDateISO || item.createdDateISO) - dayOf(row.saleDate));
+      const best = [...candidates].sort((a, b) => (isGreen(b) - isGreen(a)) || (distance(a) - distance(b)) ||
+        stampOf(b).localeCompare(stampOf(a)) || (Number(b.sourceRow) - Number(a.sourceRow)))[0];
+      const extras = (candidateRowsOf.get(row) || []).filter(item => item !== best);
+      const linked = buildResult({
+        id: row.id, datasysRows: row.__dsRows, thallesRows: [best], mergeMethod: "customer_plan_window", source: "Datasys",
+        thallesContracts: thallesContracts || undefined, thallesUniverse: thallesContracts ? undefined : allThallesRows,
+        matchType: "Mesmo cliente, mesmo tipo de operação e mesmo nome de plano (a numeração do plano não conta), até " +
+          REPEAT_WINDOW_DAYS + " dias — vínculo alternativo; protocolos diferentes entre Datasys e Thalles" +
+          (extras.length ? "; outros pacotes do cliente no período, não contados separadamente: " +
+            extras.map(item => packageIdOf(item) + " (" + (clean(item.status) || "sem status") + ")").join(", ") : "")
+      });
+      if (extras.length) {
+        linked.supersededPackages = extras.map(item => ({ packageId: packageIdOf(item), status: clean(item.status), sourceRow: item.sourceRow }));
+        linked.sourceRows.thallesSuperseded = extras.map(item => item.sourceRow).filter(Number.isInteger);
+      }
+      const position = kept.indexOf(row);
+      if (position >= 0) kept[position] = linked;
+      const resultPosition = results.indexOf(row);
+      if (resultPosition >= 0) results[resultPosition] = linked;
+      linkedByPlanName += 1;
     });
     // Fibra / TIM Live (decisão do responsável, 17/12/2026: as vendas de Fibra conferidas estavam corretas e
     // contavam como pendentes). O Thalles não é exigido para Fibra: a venda sem pacote próprio vinculado — com
@@ -1435,7 +1472,7 @@
     const keptFinal = kept.filter(row => !folded.has(row));
     markMissingRecordErrors(keptFinal);
     results.forEach(row => { delete row.__dsRows; delete row.__thRows; });
-    return { kept: keptFinal, excluded, excludedRows, periodStart, periodEnd, thallesStart, thallesEnd, pairsFolded };
+    return { kept: keptFinal, excluded, excludedRows, periodStart, periodEnd, thallesStart, thallesEnd, pairsFolded, linkedByPlanName };
   }
 
   // Decisão do responsável (17/12/2026): "quando a venda não gera contrato no Thalles ou não tem a venda no Datasys,
@@ -1660,7 +1697,8 @@
     reconcileDatasysContracts(scope.datasys, thallesDeduped.rows);
     const comparisonAll = compareReports(scope.datasys, scope.thalles);
     const conclusions = concludeUnmatched(comparisonAll, datasys.rows,
-      [...scope.ignoredDatasys, ...scope.datasysOnly, ...scope.datasys.filter(row => row.chipSwapEvidence)], thallesDeduped.rows);
+      [...scope.ignoredDatasys, ...scope.datasysOnly, ...scope.datasys.filter(row => row.chipSwapEvidence)], thallesDeduped.rows,
+      new Set(scope.thalles.map(row => digits(row.contract)).filter(Boolean)));
     const comparison = [...conclusions.kept, ...buildDatasysOnlyResults(scope.datasysOnly)];
     // O Thalles não traz nome do cliente: busca no Datasys pelo mesmo CPF/CNPJ ou GSM.
     const nameByDocument = new Map(), nameByGsm = new Map();

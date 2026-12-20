@@ -328,12 +328,15 @@
     return normalizeHeader(row?.planKey || targetPlanRaw(row));
   }
 
-  // Plano sem o número de versão do catálogo nem o sufixo de oferta:
-  // "TIM BLACK A 6.0", "TIM Black A 9 0" e "TIM BLACK A" → "timblacka"; "TIM Fibra 600M 24-2" → "timfibra600m24".
+  // Nome do plano sem a numeração (decisão do responsável, 18/12/2026: "só o nome do plano conta; a numeração não
+  // tem ligação com o plano"). Vale para todos os planos: "TIM BLACK A 6.0", "TIM Black A 9 0" e "TIM BLACK A" →
+  // "timblacka"; "TIM CONTROLE REDES SOCIAIS 8.0" e "TIM Controle Redes Sociais 9 0" → "timcontroleredessociais";
+  // "TIM Black Família Premium 2" → "timblackfamiliapremium". Números ligados a uma unidade fazem parte da oferta e
+  // ficam (600M, 1GB, 30GB): "TIM Fibra 600M 24-2" → "timfibra600m".
   function planBaseKey(value) {
-    let text = plainText(String(value ?? "").trim().replace(/-\d+\s*$/, ""));
-    while (/\s\d{1,2}\s\d$/.test(text)) text = text.replace(/\s\d{1,2}\s\d$/, "");
-    return text.replace(/\s+/g, "");
+    const text = plainText(String(value ?? "").trim().replace(/-\d+\s*$/, ""));
+    const tokens = text.split(" ").filter(token => token && !/^\d+$/.test(token));
+    return tokens.length ? tokens.join("") : text.replace(/\s+/g, "");
   }
   // Dois nomes de plano que diferem só na versão do catálogo.
   function samePlanIgnoringVersion(left, right) {
