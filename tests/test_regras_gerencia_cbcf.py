@@ -129,10 +129,10 @@ class FidelityWindowTests(unittest.TestCase):
     def test_T21b_benefit_reason_is_not_the_sale_fidelity(self):
         # Decisão de 17/12/2026 (relatório conferido): benefício/desconto no prazo não é a fidelização do produto
         # vendido. Só benefício no prazo → erro; com a janela aberta continua erro, mas é consultado de novo.
-        only_benefit = completed(contract([fidelity("12/11/2026", "Benefício Super Desc Fidel")]))
+        only_benefit = completed(contract([fidelity("12/11/2026", "Benefício Desconto Avulso")]))
         check = evaluate(sale(saleKind="plano"), only_benefit)
         self.assertEqual(check["status"], "fidelity_reason_incompatible")
-        self.assertIn("Benefício Super Desc Fidel", check["label"])
+        self.assertIn("Benefício Desconto Avulso", check["label"])
         self.assertIn("fidelity_reason_incompatible", FINAL_CBCF_STATUSES)
         open_window = evaluate(sale(saleKind="plano"), only_benefit, consulted_on=date(2026, 11, 13))
         self.assertEqual(open_window["status"], "fidelity_reason_incompatible")
@@ -141,11 +141,25 @@ class FidelityWindowTests(unittest.TestCase):
         device_benefit = completed(contract([fidelity("12/11/2026", "Benefício Fidelização Aparelho Pós Loja")]))
         self.assertEqual(evaluate(sale(saleKind="acessorio_tim"), device_benefit)["status"], "fidelity_reason_incompatible")
         # Benefício junto da fidelização compatível: a compatível aprova.
-        both = completed(contract([fidelity("12/11/2026", "Benefício Super Desc Fidel"), fidelity("12/11/2026", "Multa TIM Controle")]))
+        both = completed(contract([fidelity("12/11/2026", "Benefício Desconto Avulso"), fidelity("12/11/2026", "Multa TIM Controle")]))
         self.assertEqual(evaluate(sale(saleKind="plano"), both)["status"], "fidelity_in_window")
         # Motivo de outra família sem ser benefício continua pendente (regra anterior).
         self.assertEqual(evaluate(sale(saleKind="acessorio_tim"), completed(contract([fidelity("12/11/2026", "Fidelização de plano")])))["status"],
                          "fidelity_reason_unverified")
+
+    def test_T21c_super_desc_is_the_plan_fidelity(self):
+        # Decisão de 22/12/2026: "Super Desc Fidel" (categoria "Benefício") é a fidelização do plano, em todos os planos.
+        row = {"Categoria": "Benefício", "Motivo": "Super Desc Fidel", "Criação": "12/11/2026", "Expiração": "12/11/2027"}
+        old = {"Categoria": "Benefício", "Motivo": "Multa TIM Controle", "Criação": "10/05/2026", "Expiração": "10/05/2027"}
+        check = evaluate(sale(saleKind="plano"), completed(contract([row, old])))
+        self.assertEqual(check["status"], "fidelity_in_window")
+        self.assertEqual(check["evidence"]["fidelityStart"], "2026-11-12")
+        # Aparelho, acessório e Fibra têm fidelização própria: o motivo do plano não comprova.
+        for kind in ("aparelho", "acessorio_tim"):
+            self.assertEqual(evaluate(sale(saleKind=kind), completed(contract([row])))["status"], "fidelity_reason_incompatible", kind)
+        # Fora da janela de 15 dias continua sem comprovar.
+        late = completed(contract([{**row, "Criação": "12/09/2026"}]))
+        self.assertEqual(evaluate(sale(saleKind="plano"), late)["status"], "no_fidelity_in_window")
 
     def test_contract_code_is_reported_in_evidence(self):
         rows = [fidelity("12/11/2026", "Multa TIM Controle")]

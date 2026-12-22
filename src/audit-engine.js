@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.20-r19";
+  const RULES_VERSION = "2026.12.22-r21";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;
@@ -1117,44 +1117,89 @@
     return duplicates;
   }
 
-  function replaceUnapprovedPackages(results) {
-    const dayOf = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN; };
-    const keysOf = rows => new Set(rows.flatMap(item => [item.gsmKey && "g" + item.gsmKey, item.cpfCnpjKey && "c" + item.cpfCnpjKey].filter(Boolean)));
-    const kindOk = (left, right) => left === right || left === "nao_classificada" || right === "nao_classificada";
-    const greenOnly = results.filter(row => row.transactionMatched !== true && !row.__dsRows.length && row.__thRows.length &&
-      row.__thRows.every(isGreen) && row.saleDate);
-    const used = new Set();
-    results.forEach(row => {
-      if (row.transactionMatched !== true || row.greenConfirmed === true || !row.__thRows.length || !row.saleDate) return;
-      const classes = row.__thRows.map(thallesStatusClass);
-      if (!classes.every(value => ["abandonado", "nao_aprovado", "vazio", "desconhecido"].includes(value))) return;
-      const keys = keysOf(row.__dsRows);
-      const options = greenOnly.filter(other => !used.has(other) && kindOk(row.eligibleKind, other.eligibleKind) &&
-        Math.abs(dayOf(other.saleDate) - dayOf(row.saleDate)) <= REPEAT_WINDOW_DAYS - 1 && [...keysOf(other.__thRows)].some(key => keys.has(key)));
-      if (options.length !== 1) return;
-      const green = options[0];
-      used.add(green);
-      const oldRows = row.__thRows, newRows = green.__thRows;
-      const packageIdOf = item => clean(Thales().valueByHeader(item, "ID DO PACOTE")) || ("linha " + (item.sheetRow || item.sourceRow || "?"));
-      const oldFailures = new Set(thallesValidationFailures(oldRows));
-      row.errors = (row.errors || []).filter(error => !oldFailures.has(error)).concat(thallesValidationFailures(newRows));
-      row.supersededPackages = (row.supersededPackages || []).concat(oldRows.map(item => ({ packageId: packageIdOf(item), status: clean(item.status), sourceRow: item.sourceRow })));
-      row.sourceRows.thalles = newRows.map(item => item.sourceRow).filter(Number.isInteger);
-      row.sourceRows.thallesSuperseded = oldRows.map(item => item.sourceRow).filter(Number.isInteger);
-      row.greenConfirmed = true;
-      row.thallesGreenCount = newRows.length;
-      row.thallesRowCount = newRows.length;
-      row.thallesStatuses = newRows.reduce((acc, item) => { const status = clean(item.status) || "Não informado"; acc[status] = (acc[status] || 0) + 1; return acc; }, {});
-      row.thallesOperations = uniqueValues(newRows, item => clean(item.operation));
-      row.documentationEvidence = documentationEvidenceOf(newRows);
-      row.documentNotSentGreen = newRows.some(item => thallesDocumentationEvidence(item) === "nao_enviada");
-      row.thallesCancelled = undefined; row.thallesTechnicalFailure = undefined;
-      row.packageReplaced = true;
-      row.matchType += "; pacote não aprovado (" + oldRows.map(item => packageIdOf(item) + ", " + (clean(item.status) || "sem status")).join("; ") +
-        ") substituído pelo pacote aprovado do mesmo cliente e tipo, até " + REPEAT_WINDOW_DAYS + " dias: " + newRows.map(packageIdOf).join(", ");
-      Object.defineProperty(row, "__thRows", { value: newRows, enumerable: false, configurable: true });
+  // Pacote reenviado (decisões do responsável, 17 e 22/12/2026): a venda está vinculada só a pacote não liberado
+  // (black, red, CPF não encontrado, cancelado, desativado, abandonado, sem status ou qualquer outro) e existe um
+  // pacote green que bate com a venda do Datasys. Vale o green; o anterior fica como evidência substituída.
+  // "Bater" é a identidade da venda, não a data: mesmo cliente, mesma linha, mesmo tipo, mesmo nome de plano e, quando
+  // informados, mesmo IMEI e mesmo serial (IMEI ou serial igual dispensa comparar o plano). A liberação pode acontecer dias depois, sem limite. Green de outra linha, de
+  // outro plano ou de outro tipo é outro pacote: não aprova a venda.
+  function resolveResubmittedPackages(results, thallesContracts, allThallesRows) {
+    const dayOf = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN; };
+    const packageIdOf = item => clean(Thales().valueByHeader(item, "ID DO PACOTE")) || ("linha " + (item.sheetRow || item.sourceRow || "?"));
+    const describe = item => packageIdOf(item) + " (" + (clean(item.status) || "sem status") + ")";
+    const valuesOf = (rows, key) => new Set(rows.map(item => item[key]).filter(Boolean));
+    // Compara um campo identificador: true = igual, false = diferente, null = falta em uma das fontes.
+    const compare = (rows, item, key) => { const values = valuesOf(rows, key); return !values.size || !item[key] ? null : values.has(item[key]); };
+    const saleDistance = (row, item) => {
+      const distance = Math.abs(dayOf(item.saleDateISO || item.createdDateISO) - dayOf(row.saleDate));
+      return Number.isNaN(distance) ? Infinity : distance;
+    };
+    const matchesSale = (row, item, kind) => {
+      const ds = row.__dsRows, fiber = row.eligibleKind === "fibra";
+      if (row.eligibleKind !== kind && kind !== "nao_classificada") return false;
+      const document = compare(ds, item, "cpfCnpjKey"), line = compare(ds, item, "gsmKey");
+      // Na Fibra o "GSM" do relatório pode ser o número da conta: quem identifica é o CPF/CNPJ.
+      if (document === false || (!fiber && line === false) || (document !== true && line !== true)) return false;
+      if (compare(ds, item, "imeiKey") === false || compare(ds, item, "accessorySerialKey") === false) return false;
+      // Aparelho/acessório comprovado no pacote anterior precisa constar também no pacote novo.
+      if (["imeiKey", "accessorySerialKey"].some(key => valuesOf(row.__thRows, key).size && !item[key])) return false;
+      // IMEI ou serial igual já identifica o produto vendido: o plano só é comparado sem essa prova.
+      const sameProduct = compare(ds, item, "imeiKey") === true || compare(ds, item, "accessorySerialKey") === true;
+      if (!sameProduct && (clean(row.plan) && clean(item.plan) ? !Match().plansCompatible(row.plan, item.plan) : line !== true)) return false;
+      // Pacote criado mais de 15 dias antes da venda é de outra venda; depois da venda não há limite.
+      const created = dayOf(item.createdDateISO || item.saleDateISO);
+      return !(created < dayOf(row.saleDate) - (REPEAT_WINDOW_DAYS - 1));
+    };
+    const rebuild = (row, thallesRows, mergeMethod, matchType) => buildResult({
+      id: row.id, datasysRows: row.__dsRows, thallesRows, mergeMethod, matchType, source: "Datasys",
+      thallesContracts: thallesContracts || undefined, thallesUniverse: thallesContracts ? undefined : allThallesRows
     });
-    return used.size ? results.filter(row => !used.has(row)) : results;
+    const removed = new Set(), replacement = new Map();
+    const current = row => replacement.get(row) || row;
+    results.filter(row => row.transactionMatched === true && row.__dsRows.length && row.__thRows.length && row.saleDate &&
+      !row.__thRows.some(isGreen)).forEach(row => {
+      const options = [];
+      results.forEach(owner => {
+        if (owner === row || removed.has(owner) || replacement.has(owner) || owner.__thRows.length !== 1) return;
+        const item = owner.__thRows[0];
+        if (!isGreen(item) || !matchesSale(row, item, owner.eligibleKind)) return;
+        const free = owner.transactionMatched !== true && !owner.__dsRows.length;
+        if (!free) {
+          // Green usado por outro lançamento da mesma linha e plano: só muda de venda quando o vínculo atual não é por
+          // protocolo e a data da transação do pacote é a desta venda, não a do outro lançamento.
+          if (owner.transactionMatched !== true || !owner.__dsRows.length || owner.eligibleKind === "fibra" ||
+            ["transaction", "transaction_group"].includes(owner.mergeMethod) || compare(row.__dsRows, owner.__dsRows[0], "gsmKey") !== true ||
+            !Match().plansCompatible(row.plan, owner.plan) || saleDistance(row, item) !== 0 || saleDistance(owner, item) === 0) return;
+        }
+        options.push({ owner, item, free });
+      });
+      if (!options.length) return;
+      const stamp = item => String(packageRecency(item) || item.createdDateISO || item.saleDateISO || "");
+      const { owner, item, free } = options.sort((a, b) => (b.free - a.free) || (saleDistance(row, a.item) - saleDistance(row, b.item)) ||
+        stamp(b.item).localeCompare(stamp(a.item)) || (Number(b.item.sourceRow) - Number(a.item.sourceRow)))[0];
+      const oldRows = row.__thRows;
+      const linked = rebuild(row, [item], "package_resubmitted", "Pacote reenviado: " + oldRows.map(describe).join(", ") +
+        " não liberado, substituído pelo pacote liberado " + packageIdOf(item) +
+        ", que bate com a venda do Datasys (mesmo cliente, linha, tipo e plano)");
+      linked.packageReplaced = true;
+      linked.supersededPackages = (row.supersededPackages || []).concat(oldRows.map(old => ({ packageId: packageIdOf(old), status: clean(old.status), sourceRow: old.sourceRow })));
+      linked.sourceRows.thallesSuperseded = linked.supersededPackages.map(old => old.sourceRow).filter(Number.isInteger);
+      replacement.set(row, linked);
+      if (free) return removed.add(owner);
+      // O outro lançamento da mesma linha e do mesmo plano fica sem pacote: é a mesma venda lançada duas vezes.
+      const repeated = rebuild(owner, [], "unmatched", "Lançamento repetido da mesma linha e plano; o pacote liberado " +
+        packageIdOf(item) + " é da outra venda (data da transação)");
+      repeated.possibleDuplicate = true;
+      repeated.duplicateOccurrence = true;
+      repeated.duplicateKeeperId = row.id;
+      repeated.possibleDuplicateOf = [row.id];
+      linked.possibleDuplicate = true;
+      linked.duplicateOccurrence = false;
+      linked.duplicateKeeperId = row.id;
+      linked.possibleDuplicateOf = [owner.id];
+      replacement.set(owner, repeated);
+    });
+    return replacement.size ? results.filter(row => !removed.has(row)).map(current) : results;
   }
 
   // Conclusão para registros que ficaram só em uma fonte depois de todos os vínculos.
@@ -1165,11 +1210,7 @@
   // O que tem candidato do outro lado que não pôde ser vinculado com segurança também vira erro, em
   // markMissingRecordErrors (decisão de 17/12/2026); as exceções estão descritas lá.
   function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = [], allThallesRows = [], thallesContracts = null) {
-    // Pacote errado: venda vinculada só a pacote não aprovado (abandonado, desativado, pendente) enquanto o mesmo
-    // cliente tem, sem venda, um pacote aprovado (green) do mesmo tipo até 15 dias. O pacote aprovado passa a ser o
-    // pacote da venda e o anterior fica como evidência substituída (relatório conferido em 17/12/2026: "pacote
-    // liberado, foi consultado o 1º pacote enviado"). Só com candidato único.
-    results = replaceUnapprovedPackages(results);
+    results = resolveResubmittedPackages(results, thallesContracts, allThallesRows);
     // Pacote do Thalles cujo lançamento no Datasys está fora do escopo segue a mesma exclusão.
     const ignoredByTransaction = new Map(), ignoredByGsmDate = new Map();
     ignoredDatasysRows.forEach(row => {

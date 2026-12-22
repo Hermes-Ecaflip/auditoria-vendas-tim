@@ -1040,11 +1040,11 @@
     "search_result_unrecognized", "fidelity_read_incomplete", "fidelity_window_open", "fiber_document_not_found", ...CBCF_LEGACY_STATUSES];
   const cbcfStatusOf = status => String(status || "").toLowerCase();
   // Motivos de fidelização (mesma tabela de both-local/audit_helpers.py), para reinterpretar resultados gravados
-  // por versões anteriores do agente: "Benefício ..." sem família reconhecida nunca comprova a venda.
+  // por versões anteriores do agente: benefício sem família reconhecida nunca comprova a venda.
   const REASON_FAMILY_PATTERNS = [
     ["fibra", /fibra|fiber|ultrafibra|banda\s*larga|tim\s*live|\blive\b/], ["acessorio", /acessori/], ["aparelho", /aparelho|smartphone|celular|subsidi/],
     ["plano", /plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b/],
-    // "Super Desc Fidel" é a fidelização do plano pós; não comprova aparelho, acessório nem Fibra.
+    // "Super Desc Fidel" é a fidelização do plano (qualquer plano móvel); não comprova aparelho, acessório nem Fibra.
     ["desconto_plano", /super\s*desc/]
   ];
   const COMPATIBLE_REASON_FAMILIES = { plano: ["plano", "desconto_plano"], aparelho: ["aparelho", "plano"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
@@ -1063,6 +1063,12 @@
     const status = cbcfStatusOf(check?.status);
     if (!check || !["fidelity_reason_unverified", "fidelity_reason_incompatible"].includes(status)) return check;
     const evidence = check.evidence || {};
+    // Fibra lida em contrato de linha móvel (versões anteriores do agente): a fidelização do celular do cliente não
+    // comprova nem reprova a Fibra. Fica pendente e é consultada de novo.
+    if (saleKind === "fibra" && evidence.contractType === "mobile") {
+      return { ...check, status: "contract_type_mismatch", reinterpreted: true,
+        label: "A consulta leu o contrato da linha móvel do cliente, não o da Fibra; será consultada de novo" };
+    }
     const reasons = String(evidence.fidelityReason || "").split(";").map(value => value.trim()).filter(Boolean);
     // Motivo que a tabela atual reconhece como compatível (ex.: "Benefício Taxa Habilitação TIM Live" na Fibra), com
     // início dentro da janela de 15 dias: é a fidelização do produto vendido (correção de 18/12/2026).
@@ -1096,6 +1102,7 @@
       const consultedOn = String(evidence.consultedOn || row.cbcfSaleCheck.consultedOn || "").slice(0, 10);
       return Boolean(evidence.windowEnd && consultedOn && consultedOn <= String(evidence.windowEnd));
     }
+    if (status === "contract_type_mismatch" && row.cbcfSaleCheck.reinterpreted === true) return true;
     return !status || CBCF_RETRY_STATUSES.includes(status);
   }
 
