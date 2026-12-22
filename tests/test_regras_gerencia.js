@@ -642,7 +642,7 @@ test("M06", "Item D / regra 16: repetição em até 15 dias — uma ocorrência 
   assert.equal(category(only(audit3, withPackage)), "released");
   assert.equal(state(only(audit3, noPackage)).label, "Venda duplicada");
 });
-test("M07", "Regra 16: pacote reenviado no mesmo protocolo — vale o mais recente; sem data/hora, pendente", () => {
+test("M07", "Regra 16: pacote reenviado no mesmo protocolo — vale o liberado, mesmo com reprovado depois (decisão de 22/12/2026); sem liberado, o mais recente", () => {
   const fixed = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "red", history: "", date: "2026-11-10 10:00:00" }, { ...TH_ATIV, date: "2026-11-10 12:00:00" }] });
   const broke = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-10 10:00:00" }, { ...TH_ATIV, status: "red", history: "", date: "2026-11-10 12:00:00" }] });
   const tie = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, status: "red", history: "", date: "2026-11-10 10:00:00" }, { ...TH_ATIV, date: "2026-11-10 10:00:00" }] });
@@ -650,8 +650,8 @@ test("M07", "Regra 16: pacote reenviado no mesmo protocolo — vale o mais recen
   assert.equal(category(only(audit, fixed)), "released", "o pacote red anterior foi substituído pelo green mais recente");
   assert.equal(only(audit, fixed).supersededPackages.length, 1);
   assert.equal(only(audit, fixed).sourceRows.thalles.length, 2, "o pacote anterior fica como evidência");
-  assert.equal(category(only(audit, broke)), "error", "o mais recente reprovado decide");
-  assert.equal(state(only(audit, tie)).label, "Pacotes repetidos no Thalles sem data/hora para definir o mais recente — conferir");
+  assert.equal(category(only(audit, broke)), "released", "reprovado depois do liberado não derruba a venda");
+  assert.equal(category(only(audit, tie)), "released", "mesma hora: o liberado comprova a venda");
   assert.deepEqual(only(audit, tie).errors, []);
 });
 test("M08", "Item E: aparelho + acessório TIM do mesmo pedido sem protocolo contam uma vez, com os dois produtos", () => {
@@ -676,15 +676,18 @@ test("M09", "Item F: só o aparelho pré-pago da aba Diversos é exceção; sem 
   assert.deepEqual(only(audit, postpaid).errors, []);
   assert.equal(category(only(audit, withPackage)), "released", "com pacote aprovado e documentação, aprova pela regra de aparelho");
 });
-test("M10", "Pacote do Thalles sem venda, do cliente com venda do mesmo tipo vinculada até 15 dias: Não lançada no Datasys (decisão de 17/12/2026)", () => {
+test("M10", "Pacote liberado a mais: da mesma linha é venda refeita (não conta, 22/12/2026); de outra linha do cliente é Não lançada (17/12/2026)", () => {
   const gsm = gsmOf(9201), document = cpf(9201);
   const linked = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [TH_ATIV] });
-  const extra = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-14 10:00:00" }] });
+  const redone = sale({ gsm, cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-12 10:00:00" }] });
+  const extra = sale({ gsm: gsmOf(9211), cpf: document, datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-14 10:00:00" }] });
   const late = sale({ gsm: gsmOf(9202), cpf: cpf(9202), datasys: [ATIV], thalles: [TH_ATIV] });
   const lateExtra = sale({ gsm: gsmOf(9202), cpf: cpf(9202), datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-30 10:00:00" }] });
   // Outra venda no fim do mês: o período do Datasys cobre as datas dos pacotes (senão seriam "fora do período").
   const endOfMonth = sale({ date: "30/11/2026", datasys: [ATIV], thalles: [{ ...TH_ATIV, date: "2026-11-30 09:00:00" }] });
-  const audit = run([linked, extra, late, lateExtra, endOfMonth], { cbcf: IN_WINDOW });
+  const audit = run([linked, redone, extra, late, lateExtra, endOfMonth], { cbcf: IN_WINDOW });
+  assert.equal(audit.results.some(row => row.protocol === redone.protocol), false);
+  assert.equal(audit.ignoredList.some(row => row.reason === "pacote_refeito"), true);
   const extraRow = audit.results.find(row => row.protocol === extra.protocol);
   assert.equal(extraRow.unmatchedConclusion, "nao_lancada_datasys");
   assert.equal(extraRow.repeatedPackageOfLinkedSale, true);
@@ -1183,10 +1186,60 @@ test("N30", "Pacote reprovado que foi reenviado e aprovado na mesma venda não v
   };
   check(9651, {}, true);
   check(9652, { status: "black" }, true);
-  check(9653, { plan: "TIM Controle Smart" }, false);
+  check(9653, { plan: "TIM Controle Smart" }, true);
   check(9654, { gsm: gsmOf(9754) }, false);
-  check(9655, { status: "green" }, false);
-  check(9656, { date: "2026-11-10 15:00:00" }, false);
+  check(9656, { date: "2026-11-10 15:00:00" }, true);
+});
+
+// Venda com pacote errado e pacote certo: a venda conta uma vez, pelo certo, e o errado não vira outro erro.
+function wrongAndRight(n, own, others, datasys = [ATIV]) {
+  const gsm = gsmOf(n), document = cpf(n);
+  const pack = (id, status, hour, change = {}) => ({ ...TH_ATIV, packageId: id, status, date: "2026-11-10 " + hour + ":00:00", ...change });
+  const s = sale({ gsm, cpf: document, contract: "", datasys, thalles: own.map(item => pack(...item)) });
+  const rest = others.map((item, index) => sale({ gsm, cpf: document, contract: "", protocol: "2-" + (97000 + n * 3 + index), datasys: [], thalles: [pack(...item)] }));
+  const audit = run([s, ...rest], { cbcf: IN_WINDOW });
+  return { audit, rows: audit.results.map(row => state(row).label + " " + Report.packageIdsOf(row)) };
+}
+const OTHER_PLAN = { plan: "TIM Controle Smart" };
+
+test("N32", "Pacote errado e pacote certo no mesmo protocolo: vale o liberado que bate com o Datasys, em qualquer ordem", () => {
+  const ok = ["Aprovada na auditoria CERTO"];
+  assert.deepEqual(wrongAndRight(9661, [["ERRADO", "red", "10", OTHER_PLAN], ["CERTO", "green", "12"]], []).rows, ok);
+  assert.deepEqual(wrongAndRight(9662, [["ERRADO", "green", "10", OTHER_PLAN], ["CERTO", "green", "12"]], []).rows, ok);
+  assert.deepEqual(wrongAndRight(9663, [["CERTO", "green", "10"], ["ERRADO", "red", "12"]], []).rows, ok);
+  // Só o de outro plano liberado e o da venda reprovado: o pacote da venda continua reprovado.
+  assert.equal(wrongAndRight(9664, [["ERRADO", "green", "10", OTHER_PLAN], ["VENDA", "red", "12"]], []).rows[0].startsWith("Pacote reprovado"), true);
+  // Cancelamento depois da liberação continua aguardando a regra da gerência.
+  assert.notEqual(wrongAndRight(9665, [["CERTO", "green", "10"], ["FIM", "Cancelado", "12"]], []).rows[0], ok[0]);
+});
+
+test("N33", "Pacote errado e pacote certo em protocolos diferentes: uma venda, com o ID do certo, e o errado fora da contagem", () => {
+  const ok = ["Aprovada na auditoria CERTO"];
+  [[9671, [["CERTO", "green", "12"]], [["ERRADO", "red", "10", OTHER_PLAN]]], [9672, [["CERTO", "green", "12"]], [["ERRADO", "green", "10", OTHER_PLAN]]],
+    [9673, [["ERRADO", "green", "10", OTHER_PLAN]], [["CERTO", "green", "12"]]], [9674, [["CERTO", "green", "10"]], [["REFEITO", "red", "12"]]],
+    [9675, [["CERTO", "green", "10"]], [["REFEITO", "green", "12"]]]]
+    .forEach(([n, own, others]) => assert.deepEqual(wrongAndRight(n, own, others).rows, ok, "cenário " + n));
+  const { audit } = wrongAndRight(9676, [["CERTO", "green", "12"]], [["ERRADO", "green", "10", OTHER_PLAN]]);
+  assert.ok(/não contado: ERRADO/.test(audit.results[0].matchType), "o pacote errado fica citado na venda");
+});
+
+test("N34", "Pacote a mais que é outra venda continua erro: outra linha, outra operação, outro aparelho ou mais de 15 dias", () => {
+  const labels = (n, change, own = [], datasys = [ATIV]) => wrongAndRight(n, [["CERTO", "green", "12", ...own]], [["OUTRO", "green", "10", change]], datasys).rows;
+  assert.equal(labels(9681, { gsm: gsmOf(9781) }).includes("Não lançada no Datasys OUTRO"), true);
+  assert.equal(labels(9682, { operation: "trc_plano", ...OTHER_PLAN }).includes("Não lançada no Datasys OUTRO"), true);
+  assert.equal(labels(9683, { ...TH_DEVICE(9783) }, [TH_DEVICE(9683)], [DEVICE(9683)]).includes("Não lançada no Datasys OUTRO"), true);
+});
+
+test("N35", "Baixa no Datasys com plano diferente do único pacote liberado da linha: uma venda só, com aviso para conferir", () => {
+  const { audit, rows } = wrongAndRight(9691, [], [["LIBERADO", "green", "12", OTHER_PLAN]]);
+  assert.deepEqual(rows, ["Aprovada na auditoria LIBERADO"]);
+  assert.equal(audit.results[0].mergeMethod, "customer_line_plan_differs");
+  assert.match(Match.describeAuditResult(audit.results[0]).reason, /conferir a baixa/);
+  // Pacote reprovado, de outra linha ou de mais de 3 dias não comprova a baixa.
+  [["red", {}], ["green", { gsm: gsmOf(9792) }], ["green", { date: "2026-11-05 10:00:00" }]].forEach(([status, change], index) => {
+    const result = wrongAndRight(9692 + index, [], [["X", status, "12", { ...OTHER_PLAN, ...change }]]);
+    assert.equal(result.audit.results.some(row => category(row) === "released"), false);
+  });
 });
 
 test("N31", "Alteração de endereço no Thalles não é venda", () => {

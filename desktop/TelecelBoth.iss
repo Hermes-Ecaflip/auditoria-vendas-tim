@@ -1,6 +1,6 @@
 ﻿#define AppName "Auditoria de Vendas TIM - Telecel"
 #ifndef AppVersion
-#define AppVersion "1.2.8"
+#define AppVersion "1.2.9"
 #endif
 #define AppPublisher "Grupo Telecel"
 #define AppExeName "TelecelBoth.exe"
@@ -46,19 +46,49 @@ Name: "{autodesktop}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"; 
 Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; GroupDescription: "Atalhos opcionais:"
 
 [Run]
-Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Instalando componente Microsoft WebView2..."; Flags: waituntilterminated
+Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Instalando componente Microsoft WebView2..."; Flags: waituntilterminated; Check: not IsAutoUpdate
 Filename: "{app}\{#AppExeName}"; Description: "Abrir Auditoria Telecel"; Flags: postinstall nowait skipifsilent
 
 [Code]
+// /AUTOUPDATE=1: instalação iniciada pelo próprio app (desktop/updater.py), sem perguntas; reabre o app no fim.
+function IsAutoUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:AUTOUPDATE|0}') = '1';
+end;
+
 // Encerra uma cópia do app ainda aberta (ou presa em segundo plano) antes de copiar os arquivos;
 // sem isso o Windows bloqueia _internal\base_library.zip e a porta local 8000 continua ocupada.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Na atualização automática o instalador foi aberto pelo app: /T encerraria o próprio instalador.
+  if IsAutoUpdate() then
+    Sleep(2000);
+  if IsAutoUpdate() then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+  else
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(1500);
   Result := '';
+end;
+
+// Atualização automática: reabre o app sempre, com a instalação concluída ou não (senão o usuário ficaria sem app).
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+  AppPath: String;
+begin
+  if IsAutoUpdate() then
+  begin
+    try
+      AppPath := ExpandConstant('{app}\{#AppExeName}');
+    except
+      AppPath := ExpandConstant('{localappdata}\Programs\Telecel Both\{#AppExeName}');
+    end;
+    if FileExists(AppPath) then
+      Exec(AppPath, '', ExtractFileDir(AppPath), SW_SHOWNORMAL, ewNoWait, ResultCode);
+  end;
 end;
 
 // Desinstalação: encerra o app aberto antes de remover os arquivos.

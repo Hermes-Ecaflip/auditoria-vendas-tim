@@ -412,9 +412,10 @@ test(21, "Migração de pré-pago para pós-pago comum entra", () => {
   assert.equal(only(audit, s).cbcfRequired, true);
 });
 test(22, "GSM igual com protocolo diferente não é associado arbitrariamente", () => {
-  // Mesmo GSM e CPF, protocolos diferentes, plano diferente: sem corroboração → sem vínculo.
+  // Mesmo GSM e CPF, protocolos diferentes, plano diferente e pacote 9 dias antes: sem corroboração → sem vínculo.
+  // (Até 3 dias é a mesma venda com plano errado em um dos sistemas: ver N35.)
   const a = sale({ gsm: "61988887777", cpf: CPF[0], datasys: [{ ...ATIV, plan: "TIM Controle" }], thalles: [] });
-  const b = sale({ gsm: "61988887777", cpf: CPF[0], datasys: [], thalles: [{ ...TH_ATIV, protocol: "1-99999" }] });
+  const b = sale({ gsm: "61988887777", cpf: CPF[0], datasys: [], thalles: [{ ...TH_ATIV, protocol: "1-99999", date: "2026-11-01 10:00:00" }] });
   // Mesmo GSM, CPF diferente: nunca associa.
   const c = sale({ gsm: "61988887777", cpf: CPF[1], datasys: [ATIV], thalles: [] });
   const audit = run([a, b, c]);
@@ -578,7 +579,7 @@ test(35, "Status Thalles diferente de Green não aprova; falha comprovada é err
   assert.equal(category(audit, only(audit, analysis)), "pending");
   assert.equal(category(audit, only(audit, empty)), "pending");
   assert.equal(category(audit, only(audit, red)), "error");
-  assert.equal(category(audit, only(audit, partial)), "pending", "Green só quando todas as linhas são Green");
+  assert.equal(category(audit, only(audit, partial)), "released", "mesmo item reenviado: vale o pacote Green (decisão de 22/12/2026)");
 });
 test(36, "Fibra: documentação Fibra e fidelização própria no CBCF (decisão de 14/12/2026)", () => {
   const s = sale({ datasys: [{ operation: "VENDA_FIBRA", modality: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }], thalles: [{ operation: "Venda Fibra", plan: "TIM Ultrafibra 500MB" }] });

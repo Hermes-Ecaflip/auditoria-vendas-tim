@@ -54,6 +54,18 @@ jobs:
       - name: Build application and installer
         shell: pwsh
         run: ./desktop/build-windows.ps1 -RequireInstaller
+      - name: Install, auto-update and reopen (real Windows, no customer data)
+        shell: pwsh
+        timeout-minutes: 25
+        run: ./desktop/test-update.ps1
+      - name: Upload update test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test-${{ github.sha }}
+          path: dist/update-test
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Compute installer SHA-256
         id: hash
         shell: pwsh

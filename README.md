@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.2.8.**
+**Versão do instalador: 1.2.9.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -26,7 +26,7 @@ O instalador abre a interface e inicia o agente local automaticamente. No primei
 ### Instalar, atualizar e desinstalar
 
 - **Instalar:** execute `TelecelBothSetup.exe`. O assistente (em português) deixa escolher a pasta. O padrão é `%LOCALAPPDATA%\Programs\Telecel Both`, sem precisar de administrador. O componente Microsoft WebView2 é instalado se faltar. Atalhos: menu Iniciar e, opcionalmente, área de trabalho.
-- **Atualizar:** execute o instalador da versão nova. Ele fecha o aplicativo aberto e instala por cima, na mesma pasta. O histórico de auditorias e o perfil do CBCF são mantidos. Auditorias feitas com regras anteriores abrem como **histórico, somente leitura**; para aplicar as regras novas, importe os relatórios de novo (a auditoria antiga continua no histórico).
+- **Atualizar:** automático a partir da 1.2.9. O app baixa a versão nova em segundo plano e a instala na abertura seguinte, com a tela "Atualizando o app"; depois abre sozinho. Para atualizar à mão, execute o instalador da versão nova, sem desinstalar a anterior. Ele fecha o aplicativo aberto e instala por cima, na mesma pasta. O histórico de auditorias e o perfil do CBCF são mantidos. Auditorias feitas com regras anteriores abrem como **histórico, somente leitura**; para aplicar as regras novas, importe os relatórios de novo (a auditoria antiga continua no histórico).
 - **Desinstalar:** Configurações do Windows → Aplicativos → **Auditoria de Vendas TIM - Telecel** → Desinstalar. No fim, o desinstalador pergunta se deve apagar também os **dados locais** em `%LOCALAPPDATA%\Telecel\Both`: o histórico de auditorias (com dados de clientes), o perfil do navegador do CBCF e o registro do aplicativo. O padrão é **manter**, útil para reinstalar. Escolha **Sim** se o computador for usado por outra pessoa.
 
 ### Compilar

@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versões 1.2.1 a 1.2.8 (regras `2026.12.22-r22`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 a 1.2.9 (regras `2026.12.22-r23`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
 > - plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente; a diferença fica no motivo (1.2.6);
 > - só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" = "TIM Black A 9 0"), em todos os planos; venda e pacote do mesmo cliente, linha, tipo e nome de plano, até 15 dias, são vinculados (1.2.5);
 > - venda duplicada;
@@ -21,6 +21,8 @@
 > - Fibra lida no contrato móvel do cliente não é erro: fica pendente e é consultada de novo (1.2.7);
 > - pacote do Thalles feito de 1 a 3 dias antes do lançamento no Datasys: os 15 dias da fidelização contam da data do pacote (1.2.8);
 > - pacote não liberado que foi reenviado e aprovado na mesma venda não é "Não lançada no Datasys"; alteração de endereço não é venda (1.2.8);
+> - pacote errado e pacote certo na mesma linha: vale o liberado que bate com o Datasys, em qualquer ordem; o outro não conta (1.2.9);
+> - baixa com plano diferente do único pacote liberado da linha, até 3 dias: uma venda só, com aviso para conferir a baixa (1.2.9);
 > - outros benefícios não são fidelização, exceto o da Fibra: "Benefício — Taxa Habilitação TIM Live" é a fidelização da Fibra (TIM Live = Fibra) e aprova a venda de Fibra (1.2.4);
 > - linha não localizada no CBCF;
 > - pacote aprovado no lugar do pacote abandonado;

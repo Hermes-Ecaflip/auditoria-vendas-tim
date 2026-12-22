@@ -1,5 +1,26 @@
 # Histórico de versões
 
+## 1.2.9 — 22/12/2026
+
+Regras `2026.12.22-r23`.
+
+### O app se atualiza sozinho
+
+- Com o app aberto e internet, a versão nova é baixada em segundo plano das Releases do GitHub, sem servidor próprio. O download continua de onde parou e só é usado se o SHA-256 conferir.
+- Na abertura seguinte aparece a tela "Atualizando o app", com o Both animado. O app abre sozinho no fim. Histórico e perfil do CBCF são mantidos.
+- Sem internet, com o disco cheio ou se a instalação falhar duas vezes, o app abre normalmente na versão atual.
+- Nenhum dado de auditoria é enviado. `TelecelBoth.exe --no-update` desliga a atualização.
+- **Esta versão ainda precisa ser instalada à mão.** O instalador entra por cima da anterior, sem desinstalar.
+
+### Pacote certo e pacote errado na mesma venda
+
+- **Decisão do responsável (22/12/2026):** vale o pacote liberado que bate com a venda do Datasys, com o errado antes ou depois. A venda conta uma vez, com o ID do pacote certo.
+  - Pacote reprovado depois do liberado não derruba a venda. Cancelamento posterior continua aguardando a regra da gerência.
+  - Pacote com plano errado (reprovado ou liberado) não reprova a venda nem vira "Não lançada no Datasys".
+  - Venda refeita porque o plano não subiu na TIM: o segundo pacote da mesma linha e operação vai para os ignorados, com o motivo.
+  - Outra linha, outra operação (linha nova × troca de plano), outro aparelho ou mais de 15 dias continua sendo outra venda.
+- **Baixa com plano diferente:** se a linha tem uma única baixa e um único pacote liberado, da mesma operação e com até 3 dias de diferença, é uma venda só. Conta o pacote liberado, o CBCF decide e o motivo pede para conferir a baixa.
+
 ## 1.2.8 — 22/12/2026
 
 Regras `2026.12.22-r22`.
