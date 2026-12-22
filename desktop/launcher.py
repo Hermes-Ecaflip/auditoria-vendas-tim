@@ -18,6 +18,8 @@ from pathlib import Path
 import uvicorn
 import webview
 
+import updater
+
 
 # Exibe uma mensagem nativa quando a inicialização do aplicativo falha.
 def show_error(message: str) -> None:
@@ -112,6 +114,16 @@ def main() -> int:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
     logger.info("Iniciando aplicativo Telecel Both.")
+    # Versão nova já baixada: instala antes de abrir. O instalador reabre o app. Falha aqui nunca impede a abertura.
+    auto_update, app_version = False, ""
+    try:
+        app_version = (bundle / "VERSION").read_text(encoding="utf-8").strip()
+        auto_update = updater.enabled()
+        logger.info("Versão instalada: %s.", app_version)
+        if auto_update and updater.install_pending(app_version, data_dir, bundle / "desktop" / "atualizando.html"):
+            return 0
+    except Exception:
+        logger.exception("Falha na atualização automática; o app abre na versão atual.")
     if "--hardware-renderer" not in sys.argv:
         existing_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
         if "--disable-gpu" not in existing_args:
@@ -212,6 +224,12 @@ def main() -> int:
                 window.show()
             except Exception:
                 logger.exception("Falha ao exibir a janela do aplicativo.")
+            if auto_update:
+                try:
+                    updater.finish_update(app_version, data_dir)
+                    updater.start_background(app_version, data_dir)
+                except Exception:
+                    logger.exception("Falha ao concluir a atualização automática.")
 
         # Aplica ajustes da janela depois que a página termina de carregar.
         def on_page_loaded(window) -> None:

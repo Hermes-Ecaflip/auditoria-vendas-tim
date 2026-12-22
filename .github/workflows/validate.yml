@@ -31,7 +31,7 @@ jobs:
       - name: Check version consistency
         run: python scripts/check_version.py
       - name: Check Python syntax
-        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py desktop/launcher.py desktop/static_server.py server/app.py server/backup_postgres.py scripts/check_version.py tests/ui_import_smoke.py
+        run: python -m py_compile both-local/agent.py both-local/audit_helpers.py desktop/launcher.py desktop/static_server.py desktop/updater.py server/app.py server/backup_postgres.py scripts/check_version.py tests/ui_import_smoke.py
       - name: Check JavaScript syntax
         run: |
           for file in src/*.js tests/*.js; do

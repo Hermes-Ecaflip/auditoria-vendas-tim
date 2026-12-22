@@ -111,6 +111,8 @@ foreach ($file in @(
   $dataFiles += @("--add-data", "$(Join-Path $repo $file);$destination")
 }
 $dataFiles += @(
+  "--add-data", "$(Join-Path $repo 'VERSION');.",
+  "--add-data", "$(Join-Path $repo 'desktop/atualizando.html');desktop",
   "--add-data", "$(Join-Path $repo 'both-local/agent.py');both-local",
   "--add-data", "$(Join-Path $repo 'both-local/audit_helpers.py');both-local",
   "--add-data", "$browserRoot;playwright-browsers"
@@ -118,7 +120,7 @@ $dataFiles += @(
 $pyInstallerArgs = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
   "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"), "--paths", $PSScriptRoot,
-  "--hidden-import", "agent", "--hidden-import", "static_server", "--collect-all", "fastapi", "--collect-all", "uvicorn",
+  "--hidden-import", "agent", "--hidden-import", "static_server", "--hidden-import", "updater", "--collect-all", "fastapi", "--collect-all", "uvicorn",
   "--collect-all", "playwright", "--collect-all", "webview",
   "--exclude-module", "webview.platforms.android", "--exclude-module", "webview.platforms.cocoa",
   "--exclude-module", "webview.platforms.gtk", "--exclude-module", "webview.platforms.qt",
