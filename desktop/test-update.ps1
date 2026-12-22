@@ -56,11 +56,27 @@ try {
   $install = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
   if ($install.ExitCode -ne 0 -or -not (Test-Path $app)) { throw "Instalação inicial falhou: $($install.ExitCode)" }
 
+  function Show-Runtime($t) { foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}','HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') { Write-Host "DIAG runtime ${t} $($k.Substring(0,4)) $((Get-ItemProperty $k -ErrorAction SilentlyContinue).pv)" }
+    Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "DIAG pasta $($_.FullName)" }
+    $v = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full').Release; Write-Host "DIAG net $v admin $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'))" }
+  Show-Runtime "depois-do-app"
+  $p = Start-Process (Join-Path $repo "build/windows/prerequisites/MicrosoftEdgeWebView2Setup.exe") -ArgumentList "/silent","/install" -Wait -PassThru
+  Write-Host "DIAG bootstrapper saiu $($p.ExitCode)"
+  Show-Runtime "depois-do-bootstrapper"
   # Comparação: a mesma abertura sem nenhuma atualização pendente.
   Start-Process $app
   $plainLoaded = Wait-Load 0 120 "0-abertura-comum"
   Get-Process TelecelBoth -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null }
   Start-Sleep -Seconds 4
+  if (-not $plainLoaded) {
+    Get-Content $log -Encoding UTF8 | Select-Object -Last 30 | ForEach-Object { Write-Host "DIAG LOG $_" }
+    Remove-Item (Join-Path $data "webview-profile") -Recurse -Force -ErrorAction SilentlyContinue
+    Start-Process $app -ArgumentList "--hardware-renderer"
+    $null = Wait-Load 0 60 "0b-hardware"
+    Get-Process TelecelBoth -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null }
+    Start-Sleep -Seconds 4
+    Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2,3; StartTime=(Get-Date).AddMinutes(-15)} -MaxEvents 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("DIAG EV " + ($_.Message -replace '\s+',' ').Substring(0, [Math]::Min(300, ($_.Message -replace '\s+',' ').Length))) }
+  }
   $loads = Get-Loads
 
   Copy-Item $setup (Join-Path $updates "TelecelBothSetup-99.0.0.exe")
