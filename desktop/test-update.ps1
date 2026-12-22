@@ -19,6 +19,11 @@ function Save-Screen([string]$name) {
     $bitmap = New-Object System.Drawing.Bitmap $area.Width, $area.Height
     [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
     $bitmap.Save((Join-Path $evidence "$name.png"))
+    $jpg = Join-Path $evidence "$name.jpg"
+    $small = New-Object System.Drawing.Bitmap $bitmap, ([int]($area.Width*0.8)), ([int]($area.Height*0.8))
+    $small.Save($jpg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
+    for ($i=0; $i -lt $text.Length; $i+=4000) { Write-Host ("IMG:${name}:" + $text.Substring($i, [Math]::Min(4000, $text.Length-$i))) }
   } catch { Write-Warning "Captura de tela indisponível: $_" }
 }
 function Get-Log { if (Test-Path $log) { Get-Content $log -Raw -Encoding UTF8 } else { "" } }
