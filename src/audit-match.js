@@ -647,10 +647,10 @@
     return /not_|liveness|notfound|facematch/i.test(String(status ?? ""));
   }
 
-  // Alteração cadastral / de perfil de fatura (alt_cadastro, alt_pfl_fatura): não é venda.
+  // Alteração cadastral, de endereço ou de perfil de fatura (alt_cadastro, alt_endereco, alt_pfl_fatura): não é venda.
   function isRegistrationChangeOperation(row) {
     const op = normalizeHeader(rawField(row, ["operation"]) || row?.operation || "");
-    return /^alt(cadastro|pfl)/.test(op) || /alteracaocadastral|alteracaodeperfil/.test(op);
+    return /^alt(cadastro|endereco|pfl)/.test(op) || /alteracaocadastral|alteracaodeendereco|alteracaodeperfil/.test(op);
   }
 
   // Garantia/seguro: produto de empresa parceira, separada da TIM. Consta no Datasys, mas não vai
@@ -713,10 +713,10 @@
     troca_titularidade: "Troca/transferência de titularidade",
     tentativa_sem_pacote: "Tentativa no Thalles sem pacote de venda (sem operação, GSM e plano)",
     tentativa_identidade_reprovada: "Tentativa no Thalles com identidade reprovada, sem pacote (NOT_SAMEPERSON, LIVENESS_ERROR…)",
-    alteracao_cadastral: "Alteração cadastral / perfil de fatura (não é venda)",
+    alteracao_cadastral: "Alteração cadastral, de endereço ou de perfil de fatura (não é venda)",
     pacote_abandonado: "Pacote abandonado no Thalles sem venda no Datasys",
     upgrade_familia_migracao: "Pacote da troca de plano/upgrade da mesma linha no Datasys (no contrato/Thalles consta migração; de um plano para outro é troca de plano)",
-    pacote_substituido: "Pacote não aprovado no Thalles substituído por outro pacote já vinculado à venda do cliente (até 15 dias)",
+    pacote_substituido: "Pacote não aprovado no Thalles substituído por outro pacote do cliente (até 15 dias)",
     fora_do_periodo: "Pacote do Thalles com data fora do período do Datasys",
     esim: "eSIM / troca de tecnologia eSIM",
     plano_dependente: "Plano dependente",

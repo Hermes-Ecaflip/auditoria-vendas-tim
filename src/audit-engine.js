@@ -10,9 +10,12 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.22-r21";
+  const RULES_VERSION = "2026.12.22-r22";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
+  // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
+  // pacote (decisão do responsável, 22/12/2026). O mesmo limite está em both-local/audit_helpers.py.
+  const PACKAGE_LEAD_DAYS = 3;
   const SCHEMA_VERSION = 3;
 
   const load = (globalName, path) => {
@@ -1130,6 +1133,7 @@
     const valuesOf = (rows, key) => new Set(rows.map(item => item[key]).filter(Boolean));
     // Compara um campo identificador: true = igual, false = diferente, null = falta em uma das fontes.
     const compare = (rows, item, key) => { const values = valuesOf(rows, key); return !values.size || !item[key] ? null : values.has(item[key]); };
+    const stampOf = item => String(packageRecency(item) || item.createdDateISO || item.saleDateISO || "").replace(/\D/g, "").padEnd(14, "0");
     const saleDistance = (row, item) => {
       const distance = Math.abs(dayOf(item.saleDateISO || item.createdDateISO) - dayOf(row.saleDate));
       return Number.isNaN(distance) ? Infinity : distance;
@@ -1174,9 +1178,8 @@
         options.push({ owner, item, free });
       });
       if (!options.length) return;
-      const stamp = item => String(packageRecency(item) || item.createdDateISO || item.saleDateISO || "");
       const { owner, item, free } = options.sort((a, b) => (b.free - a.free) || (saleDistance(row, a.item) - saleDistance(row, b.item)) ||
-        stamp(b.item).localeCompare(stamp(a.item)) || (Number(b.item.sourceRow) - Number(a.item.sourceRow)))[0];
+        stampOf(b.item).localeCompare(stampOf(a.item)) || (Number(b.item.sourceRow) - Number(a.item.sourceRow)))[0];
       const oldRows = row.__thRows;
       const linked = rebuild(row, [item], "package_resubmitted", "Pacote reenviado: " + oldRows.map(describe).join(", ") +
         " não liberado, substituído pelo pacote liberado " + packageIdOf(item) +
@@ -1199,7 +1202,28 @@
       linked.possibleDuplicateOf = [owner.id];
       replacement.set(owner, repeated);
     });
-    return replacement.size ? results.filter(row => !removed.has(row)).map(current) : results;
+    const resolved = replacement.size ? results.filter(row => !removed.has(row)).map(current) : results;
+    // Pacote não liberado que ficou sem venda, mas foi reenviado: a venda da mesma linha, tipo e plano já está vinculada
+    // ao pacote green, igual ou posterior a ele. É a tentativa anterior dessa venda, não uma venda não lançada.
+    const approved = resolved.filter(row => row.transactionMatched === true && row.greenConfirmed === true && row.__dsRows.length && row.saleDate);
+    resolved.forEach(row => {
+      if (row.transactionMatched === true || row.__dsRows.length || !row.__thRows.length || row.__thRows.some(isGreen)) return;
+      row.supersededByApproved = row.__thRows.every(item => stampOf(item) && approved.some(sale => matchesSale(sale, item, row.eligibleKind) &&
+        saleDistance(sale, item) <= REPEAT_WINDOW_DAYS - 1 &&
+        sale.__thRows.some(green => isGreen(green) && stampOf(green) >= stampOf(item)))) || undefined;
+    });
+    return resolved;
+  }
+
+  // Data do pacote green da venda, quando ele é de 1 a 3 dias antes do lançamento no Datasys (senão, vazio). É o dia 1
+  // da janela de 15 dias da fidelização: o contrato nasce com o pacote, mesmo que o Datasys seja lançado depois.
+  function packageLeadDate(row, thRows) {
+    const day = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN; };
+    if (row.transactionMatched !== true || !(row.sourceRows?.datasys || []).length || !row.saleDate) return "";
+    return thRows.filter(isGreen).map(item => String(item.saleDateISO || item.createdDateISO || "").slice(0, 10)).filter(date => {
+      const lead = day(row.saleDate) - day(date);
+      return lead >= 1 && lead <= PACKAGE_LEAD_DAYS;
+    }).sort()[0] || "";
   }
 
   // Conclusão para registros que ficaram só em uma fonte depois de todos os vínculos.
@@ -1335,6 +1359,7 @@
           ignoredByGsmDate.get(item.gsmKey + "|" + item.saleDateISO)).find(Boolean);
         if (followReason) return exclude(followReason, th);
         if (th.every(item => /abandon/i.test(String(item.status || "")))) return exclude("pacote_abandonado", th);
+        if (row.supersededByApproved) return exclude("pacote_substituido", th);
         const date = row.saleDate;
         if (date && periodStart && (date < periodStart || date > periodEnd) && !hasCandidate(th, freeDatasys)) {
           return exclude("fora_do_periodo", th);
@@ -1517,7 +1542,11 @@
     });
     const keptFinal = kept.filter(row => !folded.has(row));
     markMissingRecordErrors(keptFinal);
-    results.forEach(row => { delete row.__dsRows; delete row.__thRows; });
+    results.forEach(row => {
+      const packageDate = packageLeadDate(row, row.__thRows || []);
+      if (packageDate) row.packageDate = packageDate;
+      delete row.__dsRows; delete row.__thRows;
+    });
     return { kept: keptFinal, excluded, excludedRows, periodStart, periodEnd, thallesStart, thallesEnd, pairsFolded, linkedByPlanName };
   }
 

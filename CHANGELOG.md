@@ -1,5 +1,21 @@
 # Histórico de versões
 
+## 1.2.8 — 22/12/2026
+
+Regras `2026.12.22-r22`.
+
+### Os 15 dias contam da data do pacote quando ele vem antes do Datasys
+
+- **Decisão do responsável (22/12/2026):** quando o pacote liberado no Thalles é de poucos dias antes do lançamento no Datasys, os 15 dias da fidelização contam da data do pacote. O app aceita de 1 a 3 dias, o mesmo limite do vínculo por linha, operação e plano. Antes, a fidelização criada no dia do pacote ficava "antes da venda" e reprovava uma venda certa.
+  - A janela continua com 15 dias: o dia 1 é a data do pacote.
+  - Pacote do mesmo dia, posterior à venda ou de mais de 3 dias antes: nada muda, conta da data da venda.
+  - O relatório mostra "contada da data do pacote" na evidência do CBCF.
+
+### Menos "Não lançada no Datasys" falsa
+
+- **Pacote reprovado que foi reenviado:** se a venda da mesma linha, tipo e plano já está aprovada por outro pacote, igual ou posterior, o pacote reprovado sai da auditoria e aparece nos ignorados. Antes, virava um erro separado.
+- **Alteração de endereço (`alt_endereco`):** não é venda e sai da auditoria, como as outras alterações cadastrais.
+
 ## 1.2.7 — 22/12/2026
 
 Regras `2026.12.22-r21`.

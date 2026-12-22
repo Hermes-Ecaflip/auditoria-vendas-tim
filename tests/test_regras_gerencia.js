@@ -1155,6 +1155,46 @@ test("N28", "Mesma venda lançada duas vezes: o green com a data da venda reprov
   assert.equal(audit.results.filter(item => item.gsm === gsm).length, 2);
 });
 
+test("N29", "Pacote de 1 a 3 dias antes do Datasys: a janela da fidelização conta da data do pacote (decisão de 22/12/2026)", () => {
+  const withPackage = (date, status = "green") => sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, date, status }] });
+  const items = [["2026-11-09 10:00:00", "2026-11-09"], ["2026-11-07 10:00:00", "2026-11-07"], ["2026-11-10 10:00:00", undefined],
+    ["2026-11-06 10:00:00", undefined], ["2026-11-12 10:00:00", undefined]].map(([date, expected]) => ({ item: withPackage(date), expected }));
+  const notGreen = withPackage("2026-11-09 10:00:00", "red");
+  const audit = run([...items.map(entry => entry.item), notGreen]);
+  items.forEach(({ item, expected }) => {
+    assert.equal(only(audit, item).packageDate, expected);
+    assert.equal(only(audit, item).saleDate, "2026-11-10", "a data da venda não muda");
+  });
+  assert.equal(only(audit, notGreen).packageDate, undefined, "pacote não liberado não define a janela");
+});
+
+test("N30", "Pacote reprovado que foi reenviado e aprovado na mesma venda não vira 'Não lançada no Datasys'", () => {
+  const check = (n, change, excluded, greenDate = "2026-11-10 12:00:00") => {
+    const gsm = gsmOf(n), document = cpf(n);
+    const s = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [{ ...TH_ATIV, date: greenDate }] });
+    const old = sale({ gsm, cpf: document, protocol: "2-" + (99000 + n), contract: "", datasys: [],
+      thalles: [{ ...TH_ATIV, status: "red", date: "2026-11-10 10:00:00", ...change }] });
+    const audit = run([s, old], { cbcf: IN_WINDOW });
+    assert.equal(category(audit.results.find(row => row.protocol === s.protocol)), "released");
+    const left = audit.results.filter(row => row.protocol === old.protocol);
+    assert.equal(left.length, excluded ? 0 : 1, JSON.stringify(change));
+    if (excluded) assert.equal(audit.ignoredList.some(row => row.reason === "pacote_substituido"), true);
+    else assert.equal(state(left[0]).label, "Não lançada no Datasys");
+  };
+  check(9651, {}, true);
+  check(9652, { status: "black" }, true);
+  check(9653, { plan: "TIM Controle Smart" }, false);
+  check(9654, { gsm: gsmOf(9754) }, false);
+  check(9655, { status: "green" }, false);
+  check(9656, { date: "2026-11-10 15:00:00" }, false);
+});
+
+test("N31", "Alteração de endereço no Thalles não é venda", () => {
+  const audit = run([sale({ datasys: [ATIV], thalles: [TH_ATIV] }), sale({ datasys: [], thalles: [{ operation: "alt_endereco", plan: "" }] })]);
+  assert.equal(audit.results.length, 1);
+  assert.equal(audit.ignoredList.some(row => row.reason === "alteracao_cadastral"), true);
+});
+
 test("N22", "Só o nome do plano conta, a numeração não, em todos os planos (decisão de 18/12/2026)", () => {
   const pairs = [["TIM BLACK A 6.0", "TIM Black A 9 0"], ["TIM CONTROLE REDES SOCIAIS 8.0", "TIM Controle Redes Sociais 9 0"],
     ["TIM BLACK FAMÍLIA PREMIUM 2.0", "TIM Black Família Premium 2"], ["TIM CONTROLE SMART 9.0", "TIM Controle Smart"]];

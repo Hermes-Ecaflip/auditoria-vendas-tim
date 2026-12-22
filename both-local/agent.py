@@ -28,7 +28,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.2.7")
+app = FastAPI(title="Both Local Agent", version="1.2.8")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -1071,6 +1071,8 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             "contractAmbiguous": item.get("contractAmbiguous") is True,
             "saleDateAmbiguous": item.get("saleDateAmbiguous") is True,
             "saleDate": sale_date,
+            # Pacote do Thalles até 3 dias antes do Datasys: dia 1 da janela da fidelização (ver fidelity_window_base).
+            "packageDate": str(item.get("packageDate", "") or "").strip()[:20],
             # Tipo da venda (plano, aparelho, acessorio_tim, fibra) para não associar Fibra a contrato móvel.
             "saleKind": str(item.get("saleKind", "")) if str(item.get("saleKind", "")) in {"plano", "aparelho", "acessorio_tim", "fibra"} else "",
         }
