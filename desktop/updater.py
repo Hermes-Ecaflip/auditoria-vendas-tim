@@ -216,7 +216,8 @@ def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> i
         pass
     return _spawn([edge, f"--app={local_page.as_uri()}#v{version}", f"--window-size={width},{height}", *position,
                    f"--user-data-dir={updates_dir(data_dir) / f'tela-{attempt}'}", "--no-first-run", "--no-default-browser-check",
-                   "--disable-extensions", "--disable-sync"])
+                   "--disable-extensions", "--disable-sync",
+                   "--lang=pt-BR", "--disable-features=Translate,msEdgeTranslate"])  # sem o aviso "Traduzir página?"
 
 
 def close_splash(pid: Any) -> None:

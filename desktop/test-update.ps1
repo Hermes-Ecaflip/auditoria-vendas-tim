@@ -30,11 +30,30 @@ function Wait-Log([string]$text, [int]$seconds) {
   }
   throw "Não apareceu no log em $seconds s: $text"
 }
+# Quantas vezes a página do app terminou de carregar até agora (uma por abertura).
+function Get-Loads { ([regex]::Matches((Get-Log), "DOM inicial carregado")).Count }
+function Wait-Load([int]$before, [int]$seconds, [string]$name) {
+  $start = Get-Date
+  while ((Get-Loads) -le $before -and ((Get-Date) - $start).TotalSeconds -lt $seconds) { Start-Sleep -Seconds 1 }
+  $loaded = (Get-Loads) -gt $before
+  Write-Host "Página carregada (${name}): $loaded em $([int]((Get-Date) - $start).TotalSeconds) s"
+  Start-Sleep -Seconds 4
+  Save-Screen $name
+  return $loaded
+}
 function Get-Splash { @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*atualizando.html*" }) }
 
 try {
   $install = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
   if ($install.ExitCode -ne 0 -or -not (Test-Path $app)) { throw "Instalação inicial falhou: $($install.ExitCode)" }
+
+  # Comparação: a mesma abertura sem nenhuma atualização pendente.
+  Start-Process $app
+  $plainLoaded = Wait-Load 0 120 "0-abertura-comum"
+  Get-Process TelecelBoth -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null }
+  Start-Sleep -Seconds 4
+  $loads = Get-Loads
+
   Copy-Item $setup (Join-Path $updates "TelecelBothSetup-99.0.0.exe")
   $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
   [System.IO.File]::WriteAllText((Join-Path $updates "estado.json"), "{`"version`": `"99.0.0`", `"sha256`": `"$hash`", `"attempts`": 0}")
@@ -49,9 +68,9 @@ try {
   Wait-Log "Instalando a versão 99.0.0 (tentativa 2)" 480
   Wait-Log "o app segue na versão atual" 480
   Wait-Log "Exibindo janela" 120
-  Start-Sleep -Seconds 10
-  Save-Screen "2-app-aberto"
+  $updatedLoaded = Wait-Load $loads 120 "2-app-aberto"
   if (-not (Get-Process TelecelBoth -ErrorAction SilentlyContinue)) { throw "O app não ficou aberto depois da atualização." }
+  if (-not $plainLoaded -or -not $updatedLoaded) { throw "A página do app não carregou (comum: $plainLoaded; depois da atualização: $updatedLoaded)." }
   if (-not $splashShown) { throw "A tela de atualização não abriu." }
   if ((Get-Splash).Count -gt 0) { throw "A tela de atualização não foi fechada pelo app." }
   Wait-Log "Atualização: " 90
