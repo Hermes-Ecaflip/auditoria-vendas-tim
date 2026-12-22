@@ -383,13 +383,16 @@ _REASON_FAMILIES = (
     ("acessorio", re.compile(r"acessori")),
     ("aparelho", re.compile(r"aparelho|smartphone|celular|subsidi")),
     ("plano", re.compile(r"plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b")),
+    # "Super Desc Fidel" (categoria "Benefício") é a fidelização do plano pós: nasce na ativação ou no upgrade, com
+    # 12 meses e multa. Só comprova venda de plano; aparelho, acessório e Fibra têm motivo próprio.
+    ("desconto_plano", re.compile(r"super\s*desc")),
 )
-# Benefício/desconto (ex.: "Benefício Super Desc Fidel") não é a fidelização do produto vendido. Sem outra
+# Benefício/desconto avulso não é a fidelização do produto vendido. Sem outra
 # família reconhecida no texto, o motivo é incompatível (decisão do responsável, 17/12/2026: relatório conferido).
 _BENEFIT_PATTERN = re.compile(r"beneficio|super\s*desc|desconto")
 # Motivos aceitos por tipo de venda. Para venda móvel, motivo de Fibra nunca é compatível.
 _COMPATIBLE_FAMILIES = {
-    "plano": {"plano"},
+    "plano": {"plano", "desconto_plano"},
     "aparelho": {"aparelho", "plano"},
     "acessorio_tim": {"acessorio"},
     "fibra": {"fibra"},
