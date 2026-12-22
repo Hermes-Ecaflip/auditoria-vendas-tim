@@ -42,6 +42,10 @@ function Wait-Load([int]$before, [int]$seconds, [string]$name) {
   while ((Get-Loads) -le $before -and ((Get-Date) - $start).TotalSeconds -lt $seconds) { Start-Sleep -Seconds 1 }
   $loaded = (Get-Loads) -gt $before
   Write-Host "Página carregada (${name}): $loaded em $([int]((Get-Date) - $start).TotalSeconds) s"
+  $procs = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'")
+  Write-Host "DIAG $name webview2=$($procs.Count)"
+  $procs | ForEach-Object { Write-Host ("DIAG " + $_.ProcessId + " pai=" + $_.ParentProcessId + " " + $_.CommandLine.Substring(0, [Math]::Min(420, $_.CommandLine.Length))) }
+  foreach ($u in "http://127.0.0.1:8000/index.html","http://127.0.0.1:8000/src/script.js","http://127.0.0.1:8765/health") { try { $r = Invoke-WebRequest $u -TimeoutSec 5; Write-Host "DIAG $u $($r.StatusCode) $($r.RawContentLength)" } catch { Write-Host "DIAG $u falhou $_" } }
   Start-Sleep -Seconds 4
   Save-Screen $name
   return $loaded
