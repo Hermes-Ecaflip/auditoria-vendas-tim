@@ -197,8 +197,11 @@ def _find_edge() -> str:
     return ""
 
 
-def show_splash(version: str, page: Path, data_dir: Path) -> int:
-    """Abre a tela animada numa janela própria do Edge. A página é copiada: a pasta do app será substituída."""
+def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> int:
+    """Abre a tela animada numa janela própria do Edge. A página é copiada: a pasta do app será substituída.
+
+    Cada tentativa usa um perfil próprio: com o mesmo perfil, o Edge entrega a janela ao processo anterior e o número
+    guardado para fechar a tela deixa de valer."""
     edge = _find_edge()
     if not edge or not page.is_file():
         return 0
@@ -212,7 +215,7 @@ def show_splash(version: str, page: Path, data_dir: Path) -> int:
     except Exception:  # noqa: BLE001 - sem a medida da tela, o Edge escolhe a posição
         pass
     return _spawn([edge, f"--app={local_page.as_uri()}#v{version}", f"--window-size={width},{height}", *position,
-                   f"--user-data-dir={updates_dir(data_dir) / 'tela'}", "--no-first-run", "--no-default-browser-check",
+                   f"--user-data-dir={updates_dir(data_dir) / f'tela-{attempt}'}", "--no-first-run", "--no-default-browser-check",
                    "--disable-extensions", "--disable-sync"])
 
 
@@ -246,9 +249,10 @@ def install_pending(current: str, data_dir: Path, page: Path) -> bool:
     # A tentativa é gravada antes: se a instalação falhar, o app nunca fica preso tentando atualizar.
     state["attempts"] = attempts + 1
     write_state(data_dir, state)
+    close_splash(state.get("splash"))  # tela da tentativa anterior, se ficou aberta
     splash = 0
     try:
-        splash = show_splash(version, page, data_dir)
+        splash = show_splash(version, page, data_dir, attempts + 1)
     except Exception as exc:  # noqa: BLE001 - a tela é só visual
         logger.warning("Tela de atualização indisponível: %s", type(exc).__name__)
     state["splash"] = splash
@@ -271,7 +275,8 @@ def finish_update(current: str, data_dir: Path) -> None:
         # O instalador ainda podia estar em uso na abertura anterior; aqui já pode ser apagado (o .part continua).
         for leftover in updates_dir(data_dir).glob("TelecelBothSetup-*.exe"):
             leftover.unlink(missing_ok=True)
-        shutil.rmtree(updates_dir(data_dir) / "tela", ignore_errors=True)
+        for profile in updates_dir(data_dir).glob("tela-*"):
+            shutil.rmtree(profile, ignore_errors=True)
         return
     splash = state.pop("splash", 0)
     if splash:

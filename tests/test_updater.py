@@ -146,6 +146,15 @@ class UpdaterTests(unittest.TestCase):
         close.assert_called_once_with(77)
         self.assertEqual(list(updater.updates_dir(self.data).iterdir()), [])
 
+    def test_second_attempt_closes_the_first_splash_and_uses_another_profile(self):
+        self.ready(attempts=1, splash=77)
+        with mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_find_edge", return_value="/edge/msedge.exe"), \
+                mock.patch.object(updater, "_spawn", return_value=88) as spawn:
+            self.assertTrue(updater.install_pending("1.2.9", self.data, self.page))
+        close.assert_called_once_with(77)
+        self.assertTrue(any(value.startswith("--user-data-dir=") and value.endswith("tela-2") for value in spawn.call_args_list[0].args[0]))
+        self.assertEqual(updater.read_state(self.data)["splash"], 88)
+
     def test_relaunched_app_does_not_inherit_pyinstaller_variables(self):
         with mock.patch.dict("os.environ", {"_PYI_ARCHIVE_FILE": "x", "_MEIPASS2": "y", "MANTIDA": "1"}):
             environment = updater._clean_environment()
