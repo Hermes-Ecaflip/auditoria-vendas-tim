@@ -823,7 +823,7 @@ test("N02", "Pacote de Fibra livre do mesmo CPF não deixa a venda móvel \"Pend
 test("N03", "Venda vinculada a pacote abandonado com pacote aprovado do mesmo cliente sem venda: vale o aprovado (ID do pacote certo)", () => {
   const gsm = gsmOf(9411), document = cpf(9411);
   const s = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [{ ...TH_ATIV, packageId: "PKG-ABANDONADO", status: "AbandonedTIM", date: "2026-11-12 10:00:00" }] });
-  const green = sale({ gsm, cpf: document, protocol: "2-99411", datasys: [], thalles: [{ ...TH_ATIV, packageId: "PKG-APROVADO", date: "2026-11-09 10:00:00" }] });
+  const green = sale({ gsm, cpf: document, protocol: "2-99411", contract: contractOf(s.n), datasys: [], thalles: [{ ...TH_ATIV, packageId: "PKG-APROVADO", date: "2026-11-09 10:00:00" }] });
   const audit = run([s, green], { cbcf: IN_WINDOW });
   const rows = audit.results.filter(item => item.gsm === gsm);
   assert.equal(rows.length, 1, "o pacote aprovado não vira \"Não lançada no Datasys\"");
@@ -1110,6 +1110,49 @@ test("N25", "Fibra lida no contrato móvel do cliente não é erro: fica pendent
     assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: check }), true);
   });
   assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: { status: "contract_type_mismatch" } }), false);
+});
+
+test("N26", "Pacote não liberado (qualquer status) com outro pacote green que bate com a venda: vale o green, mesmo dias depois", () => {
+  ["black", "red", "CPF_NOTFOUND", "CPF_NOTMATCH", "Cancelado", "DISABLED", "AbandonedTIM", "Erro técnico", "Pendente", "Status Novo", ""].forEach((status, index) => {
+    const gsm = gsmOf(9600 + index), document = cpf(9600 + index);
+    const s = sale({ gsm, cpf: document, datasys: [ATIV], thalles: [{ ...TH_ATIV, packageId: "PKG-ANTES", status }] });
+    const green = sale({ gsm, cpf: document, protocol: "2-" + (99600 + index), contract: contractOf(s.n), datasys: [],
+      thalles: [{ ...TH_ATIV, operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano", packageId: "PKG-CERTO", date: "2026-11-30 10:00:00" }] });
+    const rows = run([s, green], { cbcf: IN_WINDOW }).results.filter(item => item.gsm === gsm);
+    assert.equal(rows.length, 1, status);
+    assert.equal(category(rows[0]), "released", status + ": " + state(rows[0]).label);
+    assert.equal(Report.packageIdsOf(rows[0]), "PKG-CERTO", status);
+    assert.equal(rows[0].supersededPackages[0].packageId, "PKG-ANTES", status);
+  });
+});
+
+test("N27", "Green que não bate com a venda do Datasys (linha, plano, cliente, IMEI ou data anterior) não substitui o pacote reprovado", () => {
+  const check = (n, change, datasys = ATIV, old = TH_ATIV) => {
+    const gsm = gsmOf(n), document = cpf(n);
+    const s = sale({ gsm, cpf: document, datasys: [datasys], thalles: [{ ...old, status: "black" }] });
+    const green = sale({ gsm, cpf: document, protocol: "2-" + (99000 + n), contract: contractOf(s.n), datasys: [], thalles: [{ ...old, date: "2026-11-12 10:00:00", ...change }] });
+    const row = run([s, green], { cbcf: IN_WINDOW }).results.find(item => item.protocol === s.protocol);
+    assert.equal(category(row), "error", JSON.stringify(change));
+    assert.notEqual(row.packageReplaced, true);
+  };
+  check(9621, { gsm: gsmOf(9721) });
+  check(9622, { plan: "TIM Controle Smart" });
+  check(9623, { cpf: cpf(9723) });
+  check(9624, { date: "2026-10-01 10:00:00" });
+  check(9625, { imei: imeiOf(9725) }, DEVICE(9625), TH_DEVICE(9625));
+});
+
+test("N28", "Mesma venda lançada duas vezes: o green com a data da venda reprovada volta para ela e o outro lançamento é duplicado", () => {
+  const gsm = gsmOf(9641), document = cpf(9641);
+  const first = sale({ gsm, cpf: document, contract: "", datasys: [ATIV], thalles: [{ ...TH_ATIV, packageId: "PKG-BLACK", status: "black" }] });
+  const second = sale({ gsm, cpf: document, contract: "", date: "12/11/2026", datasys: [{ ...ATIV, modality: "Portabilidade Pós-pago" }], thalles: [] });
+  const green = sale({ gsm, cpf: document, contract: "", protocol: "2-99641", datasys: [], thalles: [{ ...TH_ATIV, packageId: "PKG-GREEN", date: "2026-11-10 10:00:00" }] });
+  const audit = run([first, second, green], { cbcf: IN_WINDOW });
+  const row = audit.results.find(item => item.protocol === first.protocol), other = audit.results.find(item => item.protocol === second.protocol);
+  assert.equal(Report.packageIdsOf(row), "PKG-GREEN");
+  assert.notEqual(category(row), "error");
+  assert.equal(state(other).label, "Venda duplicada");
+  assert.equal(audit.results.filter(item => item.gsm === gsm).length, 2);
 });
 
 test("N22", "Só o nome do plano conta, a numeração não, em todos os planos (decisão de 18/12/2026)", () => {

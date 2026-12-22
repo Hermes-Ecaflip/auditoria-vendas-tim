@@ -57,6 +57,7 @@
     gsm_operation_plan_window: "GSM + operação + plano (até 3 dias; único)",
     gsm_cpf_family_window: "GSM + CPF/CNPJ + tipo de operação (janela de datas; único)",
     cpf_fiber_window: "CPF/CNPJ da Fibra (janela de datas; único)",
+    package_resubmitted: "Pacote reenviado: o pacote liberado que bate com a venda (cliente, linha, tipo e plano) substitui o não liberado",
     customer_plan_window: "Mesmo cliente e linha + tipo de operação + nome do plano, sem a numeração (até 15 dias)",
     datasys_only: "Somente Datasys (operação que não exige Thalles)",
     unmatched: "Sem vínculo entre Datasys e Thalles"
