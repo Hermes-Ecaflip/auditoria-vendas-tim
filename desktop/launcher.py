@@ -113,6 +113,11 @@ def main() -> int:
         handler = logging.FileHandler(log_path, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
+        # Avisos do pywebview (WebView2 ausente ou que não iniciou): sem isso, uma janela em branco não deixa pista.
+        webview_log = logging.FileHandler(log_path, encoding="utf-8")
+        webview_log.setLevel(logging.WARNING)
+        webview_log.setFormatter(handler.formatter)
+        logging.getLogger("pywebview").addHandler(webview_log)
     logger.info("Iniciando aplicativo Telecel Both.")
     # Versão nova já baixada: instala antes de abrir. O instalador reabre o app. Falha aqui nunca impede a abertura.
     auto_update, app_version = False, ""
