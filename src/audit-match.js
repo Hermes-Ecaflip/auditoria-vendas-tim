@@ -1043,9 +1043,11 @@
   // por versões anteriores do agente: "Benefício ..." sem família reconhecida nunca comprova a venda.
   const REASON_FAMILY_PATTERNS = [
     ["fibra", /fibra|fiber|ultrafibra|banda\s*larga|tim\s*live|\blive\b/], ["acessorio", /acessori/], ["aparelho", /aparelho|smartphone|celular|subsidi/],
-    ["plano", /plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b/]
+    ["plano", /plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b/],
+    // "Super Desc Fidel" é a fidelização do plano pós; não comprova aparelho, acessório nem Fibra.
+    ["desconto_plano", /super\s*desc/]
   ];
-  const COMPATIBLE_REASON_FAMILIES = { plano: ["plano"], aparelho: ["aparelho", "plano"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
+  const COMPATIBLE_REASON_FAMILIES = { plano: ["plano", "desconto_plano"], aparelho: ["aparelho", "plano"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
   function fidelityReasonCompatible(saleKind, reason) {
     const text = plainText(reason);
     const families = REASON_FAMILY_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
