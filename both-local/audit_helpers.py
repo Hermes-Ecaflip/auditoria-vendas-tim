@@ -399,6 +399,19 @@ _COMPATIBLE_FAMILIES = {
 }
 
 
+# Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a fidelização nasce com o pacote, e a janela
+# conta da data dele (decisão do responsável, 22/12/2026). O mesmo limite está em src/audit-engine.js.
+PACKAGE_LEAD_DAYS = 3
+
+
+def fidelity_window_base(sale: dict[str, Any], sale_date: date) -> date:
+    """Dia 1 da janela: a data do pacote, se for de 1 a 3 dias antes da venda; senão, a data da venda."""
+    package_date = parse_audit_date(sale.get("packageDate"))
+    if package_date and 1 <= (sale_date - package_date).days <= PACKAGE_LEAD_DAYS:
+        return package_date
+    return sale_date
+
+
 def fidelity_window_bounds(sale_date: date) -> tuple[date, date]:
     """Primeiro e último dia aceitos para o início da fidelização (inclusive)."""
     return sale_date, sale_date + timedelta(days=FIDELITY_WINDOW_DAYS - 1)
@@ -450,7 +463,7 @@ def _evaluate_fidelity_rows(
     sale: dict[str, Any], sale_date: date, rows: list[dict[str, Any]], consulted_on: date, base_evidence: dict[str, Any]
 ) -> tuple[str, str, dict[str, Any]]:
     """Aplica a janela de 15 dias e a compatibilidade do motivo às linhas de fidelização de um contrato comprovado."""
-    window_start, window_end = fidelity_window_bounds(sale_date)
+    window_start, window_end = fidelity_window_bounds(fidelity_window_base(sale, sale_date))
     window_closed = consulted_on > window_end
     evidence = {
         **base_evidence,
@@ -458,6 +471,9 @@ def _evaluate_fidelity_rows(
         "windowEnd": window_end.isoformat(),
         "consultedOn": consulted_on.isoformat(),
     }
+    if window_start != sale_date:
+        evidence["windowFrom"] = "package"
+    origin = "da venda" if window_start == sale_date else "da data do pacote no Thalles"
     window_text = f"{_format_date(window_start)} a {_format_date(window_end)}"
     starts = [fidelity_period(row)[0] for row in rows]
     in_window = [(row, start) for row, start in zip(rows, starts) if start and window_start <= start <= window_end]
@@ -520,7 +536,7 @@ def _evaluate_fidelity_rows(
         evidence.update(latestFidelityStart=latest[1].isoformat(), latestFidelityReason=reason)
     return (
         "no_fidelity_in_window",
-        f"Nenhuma fidelização iniciada entre {window_text} (15 dias a partir da venda){detail}",
+        f"Nenhuma fidelização iniciada entre {window_text} (15 dias a partir {origin}){detail}",
         evidence,
     )
 
@@ -536,7 +552,8 @@ def evaluate_sale_checks(
       explícita no GSM e no CPF; sem CPF, com cadastro no CPF ou com falha → pendente.
     - Contrato exato obrigatório (ou associação única e segura); Fibra nunca em contrato móvel.
     - Fidelização: início em até 15 dias contando a venda como dia 1, com motivo compatível.
-      Fidelização anterior à venda não comprova. Janela ainda aberta → pendente.
+      Pacote do Thalles de 1 a 3 dias antes da venda: o dia 1 é a data do pacote.
+      Fidelização anterior ao dia 1 não comprova. Janela ainda aberta → pendente.
     - Falha técnica nunca é erro.
     """
     consulted_on = consulted_on or date.today()
@@ -652,7 +669,7 @@ def evaluate_sale_checks(
                             fidelity_rows.extend(row for row in table["rows"] if isinstance(row, dict))
             if not fidelity_rows:
                 empty = contract.get("fidelityTabsEmptyConfirmed") or {}
-                window_start, window_end = fidelity_window_bounds(sale_date)
+                window_start, window_end = fidelity_window_bounds(fidelity_window_base(sale, sale_date))
                 if not (empty.get("current") is True and empty.get("terminated") is True):
                     sale_checks.append(_check(sale, "fidelity_read_incomplete", "Abas de fidelização sem linhas e sem mensagem explícita de vazio", base_evidence))
                 elif consulted_on <= window_end:

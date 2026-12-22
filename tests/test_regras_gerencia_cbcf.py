@@ -161,6 +161,26 @@ class FidelityWindowTests(unittest.TestCase):
         late = completed(contract([{**row, "Criação": "12/09/2026"}]))
         self.assertEqual(evaluate(sale(saleKind="plano"), late)["status"], "no_fidelity_in_window")
 
+    def test_T21d_window_starts_on_the_package_date_when_it_comes_first(self):
+        # Decisão de 22/12/2026: pacote de 1 a 3 dias antes do Datasys é o dia 1 da janela.
+        rows = [fidelity("09/11/2026", "Super Desc Fidel")]
+        self.assertEqual(evaluate(sale(), completed(contract(rows)))["status"], "no_fidelity_in_window")
+        check = evaluate(sale(packageDate="2026-11-09"), completed(contract(rows)))
+        self.assertEqual(check["status"], "fidelity_in_window")
+        self.assertIn("dia 1 de 15", check["label"])
+        self.assertEqual(check["evidence"]["windowStart"], "2026-11-09")
+        self.assertEqual(check["evidence"]["windowEnd"], "2026-11-23")
+        self.assertEqual(check["evidence"]["windowFrom"], "package")
+        # Fidelização anterior ao pacote continua sem comprovar.
+        early = evaluate(sale(packageDate="2026-11-09"), completed(contract([fidelity("08/11/2026", "Super Desc Fidel")])))
+        self.assertEqual(early["status"], "no_fidelity_in_window")
+        self.assertIn("a partir da data do pacote", early["label"])
+        # Mesmo dia, depois da venda, mais de 3 dias antes, vazio ou inválido: conta da data da venda.
+        for value in ("2026-11-10", "2026-11-12", "2026-11-06", "", "x", None):
+            evidence = evaluate(sale(packageDate=value), completed(contract(rows)))["evidence"]
+            self.assertEqual(evidence["windowStart"], "2026-11-10", value)
+            self.assertNotIn("windowFrom", evidence)
+
     def test_contract_code_is_reported_in_evidence(self):
         rows = [fidelity("12/11/2026", "Multa TIM Controle")]
         check = evaluate(sale(), completed(contract(rows, heading="Contrato 70000001 - Linha móvel")))

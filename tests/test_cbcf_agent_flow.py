@@ -193,6 +193,14 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(checks["f4"]["status"], "fidelity_in_window", checks["f4"])
         self.assertEqual(checks["f4"]["evidence"]["associationMethod"], "unique_fiber_row")
 
+    def test_package_date_before_the_sale_starts_the_window(self):
+        # Pacote do Thalles um dia antes do Datasys: a fidelização criada no dia do pacote comprova a venda.
+        def check(**extra):
+            cbcf = FakeCBCF(by_gsm={GSM: [mobile_account(fidelities=[fidelity("09/11/2026", "Fidelização de plano")])]})
+            return self.checks(self.run_batch(cbcf, {"gsms": [GSM], "sales": [{**sale("w1", "plano"), **extra}]}))["w1"]
+        self.assertEqual(check()["status"], "no_fidelity_in_window")
+        self.assertEqual(check(packageDate="2026-11-09")["status"], "fidelity_in_window")
+
     def test_cancelled_contract_is_pending_for_management(self):
         cbcf = FakeCBCF(by_gsm={GSM: [mobile_account(status="Cancelado", fidelities=[fidelity("11/11/2026", "Fidelização de plano")])]})
         response = self.run_batch(cbcf, {"gsms": [GSM], "sales": [sale("c1", "plano", contract="70000001")]})

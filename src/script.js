@@ -12,7 +12,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.7";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.8";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -1153,6 +1153,8 @@
         transactionMatched: row.transactionMatched === true || row.thallesWaived === "fibra_sem_pacote",
         greenConfirmed: row.greenConfirmed === true || row.thallesWaived === "fibra_sem_pacote",
         saleDate: String(row.saleDate || ""),
+        // Pacote do Thalles até 3 dias antes do Datasys: a janela de 15 dias conta da data do pacote.
+        packageDate: String(row.packageDate || ""),
         saleDateAmbiguous: row.saleDateAmbiguous === true,
         saleKind: String(row.eligibleKind || "")
       });

@@ -94,7 +94,8 @@
     const parts = [];
     if (evidence.contractType) parts.push("contrato " + ({ fiber: "Fibra", mobile: "móvel" }[evidence.contractType] || "tipo não identificado") +
       (evidence.associationMethod ? " (" + (ASSOCIATION_LABELS[evidence.associationMethod] || evidence.associationMethod) + ")" : ""));
-    if (evidence.windowStart && evidence.windowEnd) parts.push("janela " + BR_DATE(evidence.windowStart) + " a " + BR_DATE(evidence.windowEnd));
+    if (evidence.windowStart && evidence.windowEnd) parts.push("janela " + BR_DATE(evidence.windowStart) + " a " + BR_DATE(evidence.windowEnd) +
+      (evidence.windowFrom === "package" ? " (contada da data do pacote)" : ""));
     if (evidence.fidelityStart) parts.push("início " + BR_DATE(evidence.fidelityStart) + (evidence.fidelityDay ? " (dia " + evidence.fidelityDay + ")" : ""));
     if (evidence.fidelityReason) parts.push("motivo: " + evidence.fidelityReason);
     if (evidence.latestFidelityStart) parts.push("fidelização mais recente: " + BR_DATE(evidence.latestFidelityStart) +
@@ -309,7 +310,7 @@
       ["Coluna", "Como usar"],
       ["Situação", "Aprovado (verde): venda conferida sem impedimento. Erro (vermelho): divergência comprovada. Pendente (laranja): falta informação ou confirmação; não é reprovação."],
       ["Ignorados", "Linhas fora da auditoria (devolução, troca de chip isolada, pacote de outro período...). Não entram nos totais e aparecem só na aba Ignorados, com o motivo."],
-      ["Evidência CBCF", "Contrato associado, janela de 15 dias corridos (dia da venda = dia 1), início e motivo da fidelização usada na decisão e data da consulta."],
+      ["Evidência CBCF", "Contrato associado, janela de 15 dias corridos (dia da venda = dia 1; se o pacote do Thalles é de 1 a 3 dias antes, dia do pacote = dia 1), início e motivo da fidelização usada na decisão e data da consulta."],
       ["Buscas CBCF realizadas", "Contratos listados pelo GSM e buscas por CPF/CNPJ feitas pelo agente local. Sem busca completa por CPF, contrato ausente fica pendente."],
       ["Ação na planilha", "Em cada venda, altere o valor padrão Manter para Ocultar ou Excluir."],
       ["Manter", "Mantém o registro no relatório."],
