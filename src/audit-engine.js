@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.20-r19";
+  const RULES_VERSION = "2026.12.22-r20";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   const SCHEMA_VERSION = 3;

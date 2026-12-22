@@ -875,9 +875,9 @@ test("N07", "Plano com nome genérico no Datasys (\"TIM CONTROLE\" × \"TIM Cont
   assert.equal(rows[0].transactionMatched, true);
   assert.ok(!rows[0].errors.some(error => /Plano diverge/.test(error)));
 });
-test("N08", "CBCF: benefício (\"Super Desc\") no prazo é erro de fidelidade; resultado antigo do agente é reinterpretado", () => {
+test("N08", "CBCF: benefício avulso no prazo é erro de fidelidade; resultado antigo do agente é reinterpretado", () => {
   const old = { status: "fidelity_reason_unverified", label: "motivo não comprovado",
-    evidence: { windowStart: "2026-11-10", windowEnd: "2026-11-24", consultedOn: "2026-12-16", fidelityReason: "Benefício Super Desc Fidel" } };
+    evidence: { windowStart: "2026-11-10", windowEnd: "2026-11-24", consultedOn: "2026-12-16", fidelityReason: "Benefício Desconto Avulso" } };
   const fixed = Match.reinterpretCbcfCheck(old, "plano");
   assert.equal(fixed.status, "fidelity_reason_incompatible");
   assert.equal(Match.isFidelityNotCreatedStatus(fixed.status), true);
@@ -1084,6 +1084,32 @@ test("N21", "Fibra: fidelização 'Benefício — Taxa Habilitação TIM Live' n
   // Benefício sem relação com a Fibra continua erro de fidelidade.
   const other = Match.reinterpretCbcfCheck({ ...legacy, evidence: { ...legacy.evidence, fidelityReason: "Benefício Super Desc Fidel" } }, "fibra");
   assert.equal(other.status, "fidelity_reason_incompatible");
+});
+
+test("N24", "CBCF: 'Super Desc Fidel' é a fidelização do plano, em todos os planos (decisão de 22/12/2026)", () => {
+  assert.equal(Match.fidelityReasonCompatible("plano", "Benefício Super Desc Fidel"), true);
+  ["aparelho", "acessorio_tim", "fibra"].forEach(kind =>
+    assert.equal(Match.fidelityReasonCompatible(kind, "Benefício Super Desc Fidel"), false, kind));
+  const evidence = { contractType: "mobile", windowStart: "2026-11-10", windowEnd: "2026-11-24", fidelityStart: "2026-11-10",
+    consultedOn: "2026-12-16", fidelityReason: "Benefício Super Desc Fidel" };
+  // Erro gravado por versão anterior é reinterpretado e aprova.
+  const legacy = { status: "fidelity_reason_incompatible", label: "x", evidence };
+  assert.equal(Match.reinterpretCbcfCheck(legacy, "plano").status, "fidelity_in_window");
+  assert.equal(Match.reinterpretCbcfCheck(legacy, "aparelho").status, "fidelity_reason_incompatible");
+  assert.equal(Match.reinterpretCbcfCheck({ ...legacy, evidence: { ...evidence, fidelityStart: "2026-10-01" } }, "plano").status,
+    "fidelity_reason_incompatible", "início fora da janela não aprova");
+});
+
+test("N25", "Fibra lida no contrato móvel do cliente não é erro: fica pendente e é consultada de novo", () => {
+  const evidence = { contractType: "mobile", windowStart: "2026-11-10", windowEnd: "2026-11-24", fidelityStart: "2026-11-10",
+    consultedOn: "2026-12-16", fidelityReason: "Benefício Super Desc Fidel" };
+  ["fidelity_reason_unverified", "fidelity_reason_incompatible"].forEach(status => {
+    const check = Match.reinterpretCbcfCheck({ status, label: "x", evidence }, "fibra");
+    assert.equal(check.status, "contract_type_mismatch");
+    assert.equal(Match.isFidelityNotCreatedStatus(check.status), false);
+    assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: check }), true);
+  });
+  assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: { status: "contract_type_mismatch" } }), false);
 });
 
 test("N22", "Só o nome do plano conta, a numeração não, em todos os planos (decisão de 18/12/2026)", () => {

@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versões 1.2.1 a 1.2.6 (regras `2026.12.20-r19`):** as decisões do responsável de 17 a 20/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 a 1.2.7 (regras `2026.12.22-r20`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
 > - plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente; a diferença fica no motivo (1.2.6);
 > - só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" = "TIM Black A 9 0"), em todos os planos; venda e pacote do mesmo cliente, linha, tipo e nome de plano, até 15 dias, são vinculados (1.2.5);
 > - venda duplicada;
@@ -16,7 +16,9 @@
 > - migração é só do pré-pago para um plano; de um plano para outro é troca de plano/upgrade ("Plano Antigo" decide);
 > - venda (ativação, migração, troca de plano, aparelho ou acessório) feita com troca de chip: a troca de chip da mesma linha, no outro sistema, vale como evidência da venda;
 > - pacote green do pacote certo comprova a liberação (G1, padrão desde 1.2.3); o vínculo alternativo só junta venda e pacote do mesmo grupo (produto, plano ou Fibra);
-> - benefício não é fidelização, exceto o da Fibra: "Benefício — Taxa Habilitação TIM Live" é a fidelização da Fibra (TIM Live = Fibra) e aprova a venda de Fibra (1.2.4);
+> - "Benefício — Super Desc Fidel" é a fidelização do plano, em todos os planos móveis; não comprova aparelho, acessório nem Fibra (1.2.7);
+> - Fibra lida no contrato móvel do cliente não é erro: fica pendente e é consultada de novo (1.2.7);
+> - outros benefícios não são fidelização, exceto o da Fibra: "Benefício — Taxa Habilitação TIM Live" é a fidelização da Fibra (TIM Live = Fibra) e aprova a venda de Fibra (1.2.4);
 > - linha não localizada no CBCF;
 > - pacote aprovado no lugar do pacote abandonado;
 > - "Plano Operadora" como plano vendido.

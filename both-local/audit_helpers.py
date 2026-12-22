@@ -383,7 +383,7 @@ _REASON_FAMILIES = (
     ("acessorio", re.compile(r"acessori")),
     ("aparelho", re.compile(r"aparelho|smartphone|celular|subsidi")),
     ("plano", re.compile(r"plano|controle|\bpos\b|pos[\s-]*pago|black|familia|express|\bfit\b")),
-    # "Super Desc Fidel" (categoria "Benefício") é a fidelização do plano pós: nasce na ativação ou no upgrade, com
+    # "Super Desc Fidel" (categoria "Benefício") é a fidelização do plano (decisão de 22/12/2026, todos os planos móveis): nasce na ativação ou no upgrade, com
     # 12 meses e multa. Só comprova venda de plano; aparelho, acessório e Fibra têm motivo próprio.
     ("desconto_plano", re.compile(r"super\s*desc")),
 )

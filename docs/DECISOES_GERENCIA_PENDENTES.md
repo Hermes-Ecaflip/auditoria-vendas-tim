@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.2.6
+# Decisões pendentes da gerência — versão 1.2.7
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 
@@ -211,6 +211,8 @@ Motivo de Fibra nunca vale para venda móvel.
 **Código dependente.** `_REASON_FAMILIES`, `_COMPATIBLE_FAMILIES` e `reason_compatible` em `both-local/audit_helpers.py`.
 
 **Decidido em 17/12/2026 (responsável, 1.2.1), a partir do relatório conferido:** benefício/desconto ("Benefício Super Desc Fidel", "Benefício Fidelização Aparelho" em venda de acessório) não é a fidelização do produto vendido. Só benefício no prazo → erro de fidelidade (reconsultado enquanto a janela estiver aberta). "Multa TIM Controle", "Fidelização Aparelho Pós Loja", "Fidelização Acessório Pós Loja" e "Fidelizacao Aparelho TIM Controle Loja" foram confirmados como compatíveis.
+
+**Revisto em 22/12/2026 (responsável, 1.2.7):** "Super Desc Fidel" é a fidelização do plano, em todos os planos móveis. Continua não valendo para aparelho, acessório e Fibra.
 
 **Provisório (seguro).** Motivo vazio ou não reconhecido fica pendente; motivo de outra família (sem ser benefício) não aprova e fica pendente. Testes: `test_regras_gerencia.js` T10 e `tests/test_audit_helpers.py`. Validar na homologação H17.
 

@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## 1.2.7 — 22/12/2026
+
+Regras `2026.12.22-r20`.
+
+### "Super Desc Fidel" é a fidelização do plano
+
+- **Decisão do responsável (22/12/2026):** no CBCF, a fidelização do plano pode aparecer com categoria "Benefício" e motivo "Super Desc Fidel". Ela comprova a venda de plano, em todos os planos móveis. Substitui, só para esse motivo, a decisão de 17/12/2026.
+  - A janela continua a mesma: início em até 15 dias da venda.
+  - Aparelho, acessório e Fibra continuam exigindo a fidelização própria deles.
+  - Resultado gravado por versão anterior é reinterpretado quando a data de início está registrada.
+- **Fibra lida no contrato do celular:** versões anteriores do agente podiam ler o contrato móvel do cliente e reprovar a Fibra. Agora esse resultado não é erro: fica pendente e é consultado de novo.
+
 ## 1.2.6 — 20/12/2026
 
 Regras `2026.12.20-r19`.
