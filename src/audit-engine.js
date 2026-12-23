@@ -2338,7 +2338,7 @@
     const part = Number(value) || 0, whole = Number(total) || 0;
     if (whole <= 0 || part <= 0) return "0%";
     if (part >= whole) return "100%";
-    const pct = Math.floor(part / whole * 100);
+    const pct = Math.floor(part * 100 / whole); // multiplica antes: 29 de 100 dá 29%, não 28,99%
     return pct < 1 ? "<1%" : pct + "%";
   }
 

@@ -15,6 +15,7 @@
     throw new Error("Módulo " + globalName + " não carregado.");
   };
   const Match = () => load("TelecelAuditMatch", "./audit-match.js");
+  const Ranking = () => load("TelecelAuditRanking", "./audit-ranking.js");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const code = value => String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const isIso = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
@@ -48,8 +49,9 @@
     return {
       id: String(audit.id || ""), createdAt: String(audit.createdAt || ""), updatedAt: String(audit.updatedAt || ""), readOnly: audit.rulesOutdated === true,
       sales: (audit.results || []).map(row => ({
+        ...Ranking().rankingFields(row, audit.cbcfByGsm || {}), // motivos e responsável, para o ranking do mês
         id: String(row.id), keys: saleKeys(row), category: categoryOf(row, audit.cbcfByGsm || {}), customer: row.customer || "", gsm: digits(row.gsm), cpfCnpj: digits(row.cpfCnpj),
-        contract: digits(row.contract), store: row.store || "", seller: row.seller || "", sellerSuggestion: row.sellerSuggestion || "", packageCreator: row.packageCreator || "",
+        contract: digits(row.contract), seller: row.seller || "", sellerSuggestion: row.sellerSuggestion || "", packageCreator: row.packageCreator || "",
         saleDate: row.saleDate || "", packageDate: row.packageDate || "", eligibleKind: row.eligibleKind || "", cbcfRequired: row.cbcfRequired === true,
         cbcfSaleCheck: row.cbcfSaleCheck, cbcfBatch: Match().isCbcfApprovalStatus(row.cbcfSaleCheck?.status) ? row.cbcfBatch : undefined
       }))

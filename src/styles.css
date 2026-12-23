@@ -726,3 +726,40 @@ button.issue-dynamic.agenda-item{display:grid;grid-template-columns:minmax(0,1fr
 :root[data-theme="dark"] .followup-chips :is(.tag-corrigida,.tag-concluida,.tag-resolvida,.tag-corrigido) b{color:#7fd6a5}
 :root[data-theme="dark"] .followup-chips :is(.tag-persiste,.tag-voltou,.tag-nova,.tag-nao_confirmado,.tag-a_corrigir) b{color:#ff8f8d}
 :root[data-theme="dark"] .followup-chips :is(.tag-melhorou,.tag-cobrado) b{color:#f2c67a}
+
+/* 1.5.0: ranking, cobrança pronta e PDF */
+.rank-controls{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;padding:4px 14px 14px}
+.rank-controls label{display:grid;gap:4px;font-size:12px;color:#646c79}
+.rank-controls select{border:1px solid #d5d9e0;border-radius:8px;background:#fff;color:#20232b;padding:8px 9px;font:600 12.5px var(--font)}
+.rank-fields{display:flex;gap:6px}
+.rank-fields button{border:1px solid var(--line);border-radius:8px;background:none;color:inherit;padding:9px 14px;font:700 12.5px var(--font);cursor:pointer}
+.rank-fields button:hover{border-color:var(--orange)}
+.rank-fields button[aria-pressed=true]{background:var(--orange-dark);border-color:var(--orange-dark);color:#fff}
+.rank-note{margin:0;padding:0 14px 14px;line-height:1.5}
+.rank-list{list-style:none;margin:0;padding:0;counter-reset:rank}
+.rank-line{counter-increment:rank;display:grid;grid-template-columns:26px minmax(0,1fr) auto 104px 224px;gap:14px;align-items:center;padding:12px 14px;border-top:1px solid var(--line)}
+.rank-line:before{content:counter(rank);font:800 14px var(--display);color:#737b88;text-align:center}
+.rank-name{display:grid;gap:3px;min-width:0}.rank-name :is(b,small){overflow-wrap:anywhere}
+.rank-line b{font-size:13px}.rank-line small{font-size:12px;color:#646c79}
+.rank-name .rank-probable{color:#875409}
+.rank-score{display:grid;gap:3px;text-align:right}.rank-score b{font:800 15px var(--display)}
+.rank-actions{display:flex;gap:6px;justify-content:flex-end}
+.rank-weeks{display:flex;gap:6px;align-items:flex-end}
+.rank-weeks i{display:grid;justify-items:center;gap:2px;width:38px;font-style:normal}
+.rank-weeks em{font:700 11px var(--font);font-style:normal}
+.rank-weeks u{display:block;width:16px;border-radius:3px 3px 0 0;background:var(--red);text-decoration:none}
+.rank-weeks small{width:100%;border-top:1px solid #d5d9e0;padding-top:2px;text-align:center;font-size:11px}
+.charge{width:min(640px,calc(100vw - 32px))}
+.charge p{margin:0 0 12px;font-size:13px;line-height:1.5}
+.charge textarea{width:100%;box-sizing:border-box;border:1px solid #d5d9e0;border-radius:10px;background:#fff;color:#20232b;padding:12px;font:500 13px/1.5 var(--font);resize:vertical}
+.charge textarea:focus{outline:none;border-color:var(--orange);box-shadow:0 0 0 3px #ff5a1f2e}
+.charge-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;margin-top:14px}
+.charge-actions .button{border:0;cursor:pointer}
+@media(max-width:1180px){.rank-line{grid-template-columns:26px minmax(0,1fr) auto 104px}.rank-actions{grid-column:2/-1}.rank-actions:empty{display:none}}
+@media(max-width:650px){.rank-line{grid-template-columns:22px minmax(0,1fr) auto;gap:10px}.rank-weeks{grid-column:2/-1;grid-row:2}.rank-actions{justify-content:flex-start}}
+:root[data-theme="dark"] :is(.rank-line,.rank-fields button){border-color:#414957}
+:root[data-theme="dark"] :is(.rank-controls select,.charge textarea){background:#292f3a;color:#edf0f5;border-color:#414957}
+:root[data-theme="dark"] :is(.rank-controls label,.rank-line small,.rank-line:before){color:#b8c0cc}
+:root[data-theme="dark"] .rank-name .rank-probable{color:#f2c67a}
+:root[data-theme="dark"] .rank-weeks u{background:#e0696b}
+:root[data-theme="dark"] .rank-weeks small{border-color:#414957}

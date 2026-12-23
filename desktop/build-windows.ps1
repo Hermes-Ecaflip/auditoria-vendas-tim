@@ -103,7 +103,7 @@ $work = Join-Path $buildRoot "pyinstaller"
 $dataFiles = @()
 foreach ($file in @(
   "index.html", "apresentacao.html",
-  "src/script.js", "src/styles.css", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-store.js", "src/audit-engine.js", "src/audit-report.js", "src/audit-followup.js",
+  "src/script.js", "src/styles.css", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-store.js", "src/audit-engine.js", "src/audit-report.js", "src/audit-followup.js", "src/audit-ranking.js", "src/audit-pdf.js",
   "assets/telecel-logo.jpg", "assets/telecel-logo.png", "assets/telecel-logo.svg", "assets/both.svg",
   "vendor/xlsx-js-style.bundle.js", "vendor/SHEETJS-LICENSE.txt", "vendor/XLSX-JS-STYLE-LICENSE.txt"
 )) {

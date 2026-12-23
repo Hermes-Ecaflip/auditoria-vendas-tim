@@ -91,12 +91,13 @@ class DesktopApi:
             raise ValueError("Conteúdo do relatório inválido ou muito grande.")
         safe_name = Path(str(filename or "relatorio.xlsx")).name
         safe_name = re.sub(r"[^A-Za-z0-9_.() -]", "_", safe_name).strip(" .") or "relatorio.xlsx"
-        if not safe_name.lower().endswith(".xlsx"):
-            safe_name += ".xlsx"
+        extension = ".pdf" if safe_name.lower().endswith(".pdf") else ".xlsx"
+        if not safe_name.lower().endswith(extension):
+            safe_name += extension
         try:
             content = base64.b64decode(base64_content, validate=True)
         except (ValueError, binascii.Error) as exc:
-            raise ValueError("Não foi possível decodificar o relatório Excel.") from exc
+            raise ValueError("Não foi possível decodificar o relatório.") from exc
         if not content or len(content) > 100 * 1024 * 1024:
             raise ValueError("O relatório está vazio ou excede o limite de 100 MB.")
 
@@ -109,20 +110,20 @@ class DesktopApi:
             selected = window.create_file_dialog(
                 save_dialog_type,
                 save_filename=safe_name,
-                file_types=("Planilhas Excel (*.xlsx)",),
+                file_types=("Documento PDF (*.pdf)" if extension == ".pdf" else "Planilhas Excel (*.xlsx)",),
             )
             if isinstance(selected, (tuple, list)):
                 selected = selected[0] if selected else None
             if not selected:
                 return {"saved": False, "cancelled": True}
             target = Path(str(selected)).expanduser()
-            if target.suffix.lower() != ".xlsx":
-                target = target.with_suffix(".xlsx")
+            if target.suffix.lower() != extension:
+                target = target.with_suffix(extension)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
         except Exception as exc:  # noqa: BLE001 - a interface recebe a mensagem e oferece o download alternativo.
             # Só o tipo do erro vai para o log: o caminho escolhido pode conter o nome do usuário.
-            logging.getLogger("telecel-both").error("Falha ao salvar relatório Excel: %s", type(exc).__name__)
+            logging.getLogger("telecel-both").error("Falha ao salvar relatório: %s", type(exc).__name__)
             return {"saved": False, "cancelled": False, "message": "O Windows não conseguiu salvar o arquivo (" + type(exc).__name__ + ")."}
         return {"saved": True, "name": target.name, "path": str(target)}
 

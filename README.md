@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.4.0.**
+**Versão do instalador: 1.5.0.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -155,6 +155,8 @@ src/                            Código da interface
   audit-products.js               Catálogo de aparelhos e acessórios TIM
   audit-report.js                 Excel exportado
   audit-followup.js               Correção, comparação entre auditorias e agenda
+  audit-ranking.js                Ranking, texto da cobrança e resumo da gerência
+  audit-pdf.js                    PDF de uma página
   audit-store.js                  Histórico local no navegador
 assets/                         Logos e ícone (telecel-logo.*, both.svg)
 vendor/                         Terceiros, não editar: biblioteca Excel, cpexcel.js (Node) e licenças
@@ -182,6 +184,8 @@ Os principais arquivos de código receberam comentários em português. Este map
 | `src/script.js` | Controlador da tela: arquivos, painel, filtros, lote CBCF, histórico e sincronização | Comportamento da tela |
 | `src/audit-engine.js` | Leitura das planilhas, cruzamento, resultado, classificação final e totais | Importação, vínculo, situação final |
 | `src/audit-report.js` | Planilhas Excel exportadas | Abas, colunas, cores e filtros do Excel |
+| `src/audit-ranking.js` | Ranking e cobrança | Totais por loja e vendedor, evolução por semana e texto da cobrança sem dados completos do cliente |
+| `src/audit-pdf.js` | PDF da gerência | Desenha uma página A4 sem biblioteca externa e sem internet |
 | `src/audit-followup.js` | Acompanhamento entre auditorias | Correção, comparação, aprovação do CBCF reaproveitada e agenda |
 | `src/audit-match.js` | Correspondência entre fontes, elegibilidade e regras de auditoria | Regras de negócio e critérios de conferência |
 | `src/audit-products.js` | Catálogo e identificação de aparelhos e acessórios TIM | Inclusão ou correção de produtos TIM |

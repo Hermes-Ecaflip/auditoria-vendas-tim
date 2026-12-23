@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.4.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.5.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -91,7 +91,7 @@
     else if (key === "-" || key === "_" || event.code === "NumpadSubtract") { event.preventDefault(); applyZoom(zoomLevel - ZOOM_STEP, true); }
     else if (key === "0" || event.code === "Numpad0") { event.preventDefault(); applyZoom(100, true); }
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "", followup: "", change: "" }, previous: new Map(), missingErrors: 0, summaries: [], followups: [], auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
+  const state = { ranking: { field: "store", order: "errors", scope: "" }, datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "", followup: "", change: "" }, previous: new Map(), missingErrors: 0, summaries: [], followups: [], auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
   // ============================================================
   // 2. CONEXÃO COM A API CENTRAL E AUTENTICAÇÃO
   // ============================================================
@@ -504,6 +504,7 @@
   const Engine = window.TelecelAuditEngine;
   const Report = window.TelecelAuditReport;
   const Followup = window.TelecelAuditFollowup;
+  const Ranking = window.TelecelAuditRanking;
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const parseDateOnly = value => window.TelecelAuditMatch.parseDateOnly(value);
@@ -646,13 +647,8 @@
   // Motivos de uma venda com erro ou pendente, pelo título (o texto antes dos dois-pontos), sem repetir.
   // Os detalhes de cada venda (números, datas) ficam no painel da venda.
   function rowReasons(row) {
-    const category = categoryOf(row);
-    if (category === "released") return [];
-    const texts = category === "error" && row.errors?.length ? row.errors : [resultState(row).label];
-    return [...new Set(texts.map(text => {
-      const [title, detail] = String(text).split(/:\s*/, 2);
-      return detail && /^status /i.test(detail) ? title + ": " + detail : title;
-    }))];
+    const current = resultState(row);
+    return Ranking.reasonsOf(row, current.category, current.label);
   }
   const matchesReason = (row, reason) => categoryOf(row) === reason.category && rowReasons(row).includes(reason.text);
   // Listas de motivos (erros, pendentes e os principais na visão geral). Clicar abre as vendas do motivo.
@@ -704,7 +700,7 @@
   function filteredResults() {
     return state.results.filter(row =>
       (!state.filters.store || row.store === state.filters.store) &&
-      (!state.filters.seller || (row.sellerSuggestion || row.seller) === state.filters.seller) &&
+      (!state.filters.seller || Ranking.personOf(row).person === state.filters.seller) &&
       (!state.filters.gsm || normalize(row.gsm).includes(normalize(state.filters.gsm))) &&
       (!state.filters.customer || customerMatches(row, state.filters.customer)) &&
       (!state.filters.protocol || normalize(row.protocol + " " + Report.salesOrdersOf(row)).includes(normalize(state.filters.protocol))) &&
@@ -729,7 +725,7 @@
       ["#filter-origin","source","Todas as origens"]].forEach(([selector,key,placeholder]) => {
       const filterKey = key === "source" ? "origin" : key;
       const select=$(selector); if(!select) return;
-      const values=[...new Set(state.results.map(row=>key==="seller" ? row.sellerSuggestion || row.seller : row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+      const values=[...new Set(state.results.map(row=>key==="seller" ? Ranking.personOf(row).person : row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
       const previous=state.filters[filterKey];
       select.innerHTML='<option value="">'+placeholder+'</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'">'+escapeHtml(value)+'</option>').join("");
       select.value=values.includes(previous)?previous:""; state.filters[filterKey]=select.value;
@@ -932,6 +928,7 @@
     renderIssues();
     renderFollowup();
     renderAgenda();
+    if (!$('[data-view-panel="ranking"]').hidden) renderRanking();
     updateChart(state.results);
     renderImportPanel();
     const count = $("#sidebar-error-count");
@@ -1053,14 +1050,18 @@
     $("#export-status").textContent = message;
     showToast(message);
   }
-  async function saveWorkbook(workbook, filename) {
+  function saveWorkbook(workbook, filename) {
     exportStatus("Gerando o relatório Excel...");
+    return saveReport(filename, () => XLSX.write(workbook, { bookType: "xlsx", type: "base64", compression: true }),
+      () => XLSX.writeFile(workbook, filename, { compression: true }));
+  }
+  // Grava pela janela "Salvar como" do aplicativo ou, sem ela, pelo download do navegador.
+  async function saveReport(filename, toBase64, download) {
     const api = window.pywebview && window.pywebview.api;
     let nativeFailure = "";
     if (api && typeof api.save_file === "function") {
       try {
-        const base64 = XLSX.write(workbook, { bookType: "xlsx", type: "base64", compression: true });
-        const result = await api.save_file(filename, base64);
+        const result = await api.save_file(filename, toBase64());
         if (result && result.cancelled) {
           exportStatus("Exportação cancelada. Nenhum arquivo foi salvo.");
           return false;
@@ -1076,7 +1077,7 @@
     }
     // Sem a janela "Salvar como" (ou se ela falhar), usa o download do navegador (pasta Downloads).
     try {
-      XLSX.writeFile(workbook, filename, { compression: true });
+      download();
       exportStatus((nativeFailure ? "Não foi possível abrir a janela Salvar como (" + nativeFailure + "). " : "") +
         "Download do relatório iniciado: " + filename + " (pasta Downloads).");
       return true;
@@ -1532,7 +1533,7 @@
       bothInspectButton.disabled = false;
     }
   });
-  const validViews = ["overview", "divergencias", "fontes", "conferencia", "agenda"];
+  const validViews = ["overview", "divergencias", "fontes", "conferencia", "agenda", "ranking"];
   // Alterna entre as telas principais da aplicação.
   function activateView(view) {
     if (!validViews.includes(view)) return;
@@ -1547,6 +1548,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
+    if (view === "ranking") renderRanking();
   }
   document.addEventListener("click", event => {
     const button = event.target.closest("button[data-view]");
@@ -1776,6 +1778,109 @@
   $("#agenda-query").addEventListener("click", () => { activateView("conferencia"); $("#resume-audit").click(); });
 
   // ============================================================
+  // 13. RANKING, COBRANÇA PRONTA E PDF DA GERÊNCIA (regras em audit-ranking.js e audit-pdf.js)
+  // ============================================================
+  const monthLabel = month => new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(month + "-15T00:00:00Z")).replace(/^./, letter => letter.toUpperCase());
+  const auditDay = () => new Date(state.auditCreatedAt || Date.now()).toLocaleDateString("pt-BR");
+  // Vendas do ranking: as da auditoria aberta ou as de um mês inteiro, somando as auditorias salvas.
+  function rankingSales() {
+    if (!state.ranking.scope) return { sales: state.results.map(row => Ranking.rankingFields(row, state.cbcfByGsm)), audits: 1 };
+    const audits = rankingAudits().filter(audit => audit.sales.some(sale => String(sale.saleDate).startsWith(state.ranking.scope)));
+    return { sales: Ranking.monthSales(audits, state.ranking.scope), audits: audits.length };
+  }
+  function rankingAudits() {
+    const current = state.results.length ? [Followup.summarizeAudit({ id: state.auditId, createdAt: state.auditCreatedAt, results: state.results, cbcfByGsm: state.cbcfByGsm }, Engine.categoryOf)] : [];
+    return current.concat(state.summaries.filter(audit => audit.id !== state.auditId));
+  }
+  function renderRanking() {
+    const { field, order } = state.ranking, select = $("#ranking-scope"), months = Ranking.monthsOf(rankingAudits());
+    if (!months.includes(state.ranking.scope)) state.ranking.scope = "";
+    select.replaceChildren(new Option("Esta auditoria", ""), ...months.map(month => new Option(monthLabel(month) + " (todas as auditorias)", month)));
+    select.value = state.ranking.scope;
+    document.querySelectorAll("[data-ranking-field]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.rankingField === field)));
+    $("#ranking-order").value = order;
+    const { sales, audits } = rankingSales(), lines = Ranking.rank(sales, field, order), here = !state.ranking.scope;
+    $("#ranking-pdf").disabled = !sales.length;
+    $("#ranking-note").textContent = here ? "" : "Soma de " + audits + (audits === 1 ? " auditoria salva" : " auditorias salvas") + " neste computador (até as " + (MEMORY_LIMIT + 1) + " mais recentes). Cada venda conta uma vez, pela auditoria mais nova. Para cobrar, escolha “Esta auditoria”.";
+    $("#ranking-note").hidden = here;
+    const percent = item => Engine.safePercent(item.error, item.total), day = iso => brDate(iso).slice(0, 5);
+    // As mesmas semanas em todas as linhas: quem não vendeu em uma delas mostra "–".
+    const shown = Ranking.weeksOf(sales).slice(-4);
+    const weeks = line => {
+      const own = shown.map(({ start, end }) => line.weeks.find(week => week.start === start) || { start, end, total: 0, error: 0, share: 0 });
+      const value = week => week.total ? percent(week) : "–";
+      return '<span class="rank-weeks" role="img" aria-label="' + escapeHtml("Porcentagem de erro por semana: " + own.map(week => day(week.start) + ", " + (week.total ? percent(week) : "sem vendas")).join("; ")) + '">' +
+        own.map(week => '<i title="' + escapeHtml("Semana de " + day(week.start) + " a " + day(week.end) + ": " + (week.total ? week.error + " com erro de " + week.total : "sem vendas")) + '"><em>' + value(week) + '</em><u style="height:' + Math.round(week.share * 26) + 'px"></u><small>' + day(week.start) + '</small></i>').join("") + '</span>';
+    };
+    $("#ranking-list").innerHTML = !lines.length ? '<div class="empty-state">Importe os relatórios para ver o ranking.</div>' : '<ol class="rank-list">' + lines.map(line => {
+      const name = escapeHtml(line.name);
+      return '<li class="rank-line"><span class="rank-name"><b>' + name + '</b>' + (line.store ? '<small>' + escapeHtml(line.store) + '</small>' : "") +
+        '<small>' + (line.error ? "Erro mais comum: " + escapeHtml(line.topReason) + " (" + line.topCount + ")" : "Nenhuma venda com erro") + '</small>' +
+        (field === "person" && line.probable ? '<small class="rank-probable">' + (line.probable === line.error ? "Todos os erros" : line.probable + " dos erros") + ' com vendedor provável, pela matrícula do Thalles</small>' : "") + '</span>' + weeks(line) +
+        '<span class="rank-score"><b>' + line.error + (line.error === 1 ? " erro" : " erros") + '</b><small>' + percent(line) + " de " + line.total + (line.total === 1 ? " venda" : " vendas") + '</small></span>' +
+        (here && line.error ? '<span class="rank-actions"><button type="button" class="outline-button" data-rank-open="' + name + '">Ver vendas</button><button type="button" class="outline-button" data-rank-charge="' + name + '">Copiar cobrança</button></span>' : '<span class="rank-actions"></span>') + '</li>';
+    }).join("") + '</ol>';
+  }
+  $("#ranking-scope").addEventListener("change", event => { state.ranking.scope = event.target.value; renderRanking(); });
+  $("#ranking-order").addEventListener("change", event => { state.ranking.order = event.target.value; renderRanking(); });
+  document.querySelectorAll("[data-ranking-field]").forEach(button => button.addEventListener("click", () => { state.ranking.field = button.dataset.rankingField; renderRanking(); }));
+  $("#ranking-list").addEventListener("click", event => {
+    const open = event.target.closest("[data-rank-open]"), charge = event.target.closest("[data-rank-charge]");
+    if (open) openSales("error", null, { [state.ranking.field === "store" ? "store" : "seller"]: open.dataset.rankOpen });
+    else if (charge) openCharge(charge.dataset.rankCharge);
+  });
+
+  // Cobrança: mostra o texto antes de copiar, para a pessoa conferir e mudar o que quiser.
+  const chargeDialog = $("#charge");
+  let chargeRows = [];
+  function openCharge(name) {
+    const field = state.ranking.field, message = Ranking.chargeMessage({ rows: state.results, field, name, cbcfByGsm: state.cbcfByGsm, auditCreatedAt: state.auditCreatedAt, auditDate: auditDay() });
+    if (!message.rows.length) { showToast("Todos os erros de " + name + " já estão marcados como corrigidos."); return; }
+    chargeRows = message.rows.filter(row => ["a_corrigir", "nao_confirmado"].includes(followupOf(row)));
+    $("#charge-title").textContent = "Cobrança: " + name;
+    $("#charge-text").value = message.text;
+    $("#charge-note").textContent = ["Sem CPF, telefone completo nem contrato. Confira antes de enviar.",
+      message.probable ? message.probable + (message.probable === 1 ? " venda tem" : " vendas têm") + " vendedor provável: confirme antes de cobrar." : "",
+      message.skipped ? message.skipped + (message.skipped === 1 ? " venda já marcada como corrigida ficou" : " vendas já marcadas como corrigidas ficaram") + " de fora." : ""].filter(Boolean).join(" ");
+    $("#charge-mark").hidden = !chargeRows.length;
+    $("#charge-mark").textContent = "Copiar e marcar " + chargeRows.length + " como " + (chargeRows.length === 1 ? "cobrada" : "cobradas");
+    chargeDialog.showModal();
+    $("#charge-text").scrollTop = 0;
+  }
+  async function copyCharge(mark) {
+    const rows = chargeRows;
+    chargeDialog.close(); // com a janela aberta, o aviso ficaria escondido atrás dela
+    if (!await copyText($("#charge-text").value)) { chargeDialog.showModal(); $("#charge-text").select(); return; }
+    if (!mark) return;
+    const now = new Date().toISOString();
+    storeFollowups(rows.map(row => Followup.updateFollowup(row, { status: "cobrado", confirm: true }, now)));
+    renderRows(); renderFollowup();
+  }
+  $("#charge-copy").addEventListener("click", () => copyCharge(false));
+  $("#charge-mark").addEventListener("click", () => copyCharge(true));
+  $("#charge-close").addEventListener("click", () => chargeDialog.close());
+
+  // Resumo de uma página para a gerência: só totais, lojas e vendedores, sem nenhum dado de cliente.
+  function exportSummaryPdf() {
+    const { sales, audits } = rankingSales();
+    if (!sales.length) { exportStatus("Execute uma auditoria antes de gerar o PDF."); return; }
+    const summary = Ranking.managementSummary(sales), marks = Object.entries(Followup.FOLLOWUP_LABELS)
+      .map(([key, label]) => ({ label, count: state.results.filter(row => followupOf(row) === key).length })).filter(item => item.count);
+    const stores = summary.stores.length === 1 ? summary.stores[0].name : summary.stores.length + " lojas";
+    const file = window.TelecelAuditPdf.buildSummaryPdf({ summary, corrections: state.ranking.scope ? [] : marks,
+      scope: state.ranking.scope ? monthLabel(state.ranking.scope) + " · " + stores + " · " + audits + (audits === 1 ? " auditoria" : " auditorias") : "Auditoria de " + auditDay() + " · " + stores,
+      generatedAt: new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }).replace(",", "") });
+    const filename = "resumo-auditoria-" + (state.ranking.scope || localToday()) + ".pdf";
+    return saveReport(filename, () => btoa(file), () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([Uint8Array.from(file, char => char.charCodeAt(0))], { type: "application/pdf" }));
+      link.download = filename; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    });
+  }
+  $("#ranking-pdf").addEventListener("click", exportSummaryPdf);
+
+  // ============================================================
   // 11. ATALHOS DO TECLADO, COPIAR E AVISOS RÁPIDOS
   // ============================================================
   let toastTimer = 0;
@@ -1797,7 +1902,8 @@
       try { copied = document.execCommand("copy"); } catch (_) {}
       field.remove();
     }
-    showToast(copied ? label + " copiado: " + text : "Não foi possível copiar. Selecione o número e use Ctrl + C.");
+    showToast(!copied ? "Não foi possível copiar. Selecione o texto e use Ctrl + C." : label ? label + " copiado: " + text : "Texto copiado. Agora é só colar no WhatsApp.");
+    return copied;
   }
   const shortcuts = $("#shortcuts");
   const toggleShortcuts = () => shortcuts.open ? shortcuts.close() : shortcuts.showModal();
@@ -1817,7 +1923,7 @@
     const key = event.key;
     if (key === "F1") { event.preventDefault(); toggleShortcuts(); return; }
     if ((key === "Enter" || key === " ") && event.target.matches?.("[data-open-category]")) { event.preventDefault(); event.target.click(); return; }
-    if (shortcuts.open || event.altKey || event.metaKey || event.shiftKey) return;
+    if (shortcuts.open || chargeDialog.open || event.altKey || event.metaKey || event.shiftKey) return;
     if (event.ctrlKey) {
       if (key.toLowerCase() === "f") {
         event.preventDefault();
