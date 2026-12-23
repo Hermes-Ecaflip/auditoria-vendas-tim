@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.13";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.14";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -525,27 +525,42 @@
   // ============================================================
   // 6. PAINEL, FILTROS E APRESENTAÇÃO DOS RESULTADOS
   // ============================================================
-  // Both: avatar com quatro estados (aguardando, trabalhando, problema, concluído). O texto ao lado
+  // Both: dorme sem trabalho, gira trabalhando e acorda quando precisa do usuário. O texto ao lado
   // sempre acompanha o estado (cor e desenho nunca são o único indicador).
   const BOTH_STATES = {
-    waiting: { label: "Both aguardando", activity: "BOT AGUARDANDO" },
+    sleeping: { label: "Both descansando", activity: "BOT AGUARDANDO" },
+    waiting: { label: "Both esperando você", activity: "BOT ESPERANDO VOCÊ" },
     working: { label: "Both trabalhando na conferência", activity: "BOT EM ATIVIDADE" },
     error: { label: "Both encontrou um problema e precisa de atenção", activity: "BOT PRECISA DE ATENÇÃO" },
     done: { label: "Both concluiu a etapa", activity: "BOT CONCLUÍDO" }
   };
-  let bothState = "waiting", bothAgentDown = false;
+  const BOTH_REST_AFTER = 5 * 60 * 1000; // depois de concluir, o desenho volta a dormir (o texto continua)
+  let bothState = "sleeping", bothAgentDown = false, bothRestTimer = 0;
   function setBothState(name, message, activity) {
-    bothState = BOTH_STATES[name] ? name : "waiting";
+    bothState = BOTH_STATES[name] ? name : "sleeping";
     const info = BOTH_STATES[bothState];
     const text = message || (bothState === "working" ? "TRABALHANDO..." : "CBCF NÃO CONECTADO");
     document.querySelectorAll("[data-both-avatar]").forEach(node => {
       node.setAttribute("data-state", bothState);
       if (node.getAttribute("role") === "img") node.setAttribute("aria-label", info.label + ": " + text.toLocaleLowerCase("pt-BR"));
     });
+    window.clearTimeout(bothRestTimer);
+    if (bothState === "done") bothRestTimer = window.setTimeout(() =>
+      document.querySelectorAll("[data-both-avatar]").forEach(node => node.setAttribute("data-state", "sleeping")), BOTH_REST_AFTER);
     const status = $("#bot-status");
     if (status) status.textContent = text;
     const badge = $("#bot-activity");
     if (badge) badge.textContent = activity || info.activity;
+  }
+  // Aviso do Windows (ícone piscando e notificação, sem som) quando o usuário está em outra janela. Só totais, nunca clientes.
+  function notifyDesktop(title, message) {
+    const api = window.pywebview?.api;
+    if (typeof api?.notify !== "function") return;
+    Promise.resolve(api.notify(title, message)).catch(error => console.warn("Aviso do Windows indisponível.", error));
+  }
+  function notifyAuditDone(counts) {
+    const errors = state.results.filter(row => categoryOf(row) === "error").length;
+    notifyDesktop("Auditoria concluída", state.results.length + " venda(s) conferida(s): " + errors + " com erro e " + counts.pending + " pendente(s).");
   }
   function setMetric(id, value, note) {
     const node = $(id);
@@ -1051,7 +1066,7 @@
     if (progress && state.results.length) renderProgress(progress);
     if (bothAgentDown) {
       bothAgentDown = false;
-      if (bothState === "error") setBothState("waiting", authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO"));
+      if (bothState === "error") setBothState("sleeping", authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO"));
     }
     if (bothInspectButton) bothInspectButton.disabled = !running;
     if (bothFidelityInspectButton) bothFidelityInspectButton.disabled = !authenticated;
@@ -1178,6 +1193,7 @@
       renderProgress();
       setBothState("done", counts.pending ? "CONFERÊNCIA CONCLUÍDA — " + counts.pending + " PENDÊNCIA(S) PARA REVISAR" : "CONFERÊNCIA CONCLUÍDA",
         counts.pending ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO");
+      notifyAuditDone(counts);
       return;
     }
     if (!bothAuthenticated) throw new Error("Autenticação CBCF pendente.");
@@ -1251,6 +1267,7 @@
         if (bothBatchResult) bothBatchResult.textContent = message;
         if ($("#import-status")) $("#import-status").textContent = message;
         setBothState("waiting", "AGUARDANDO LOGIN NO CBCF");
+        notifyDesktop("O Both precisa de você", "A sessão do CBCF expirou. Faça login de novo e clique em Retomar.");
         return;
       }
       if (discarded) {
@@ -1259,6 +1276,7 @@
         state.auditStatus = "paused"; await persistAudit(); updateResumeButton(); renderProgress();
         if (bothBatchResult) bothBatchResult.textContent = "Consulta CBCF interrompida: a resposta do agente não corresponde a este lote e foi descartada. Nenhuma venda foi alterada por ela; retome a consulta.";
         setBothState("error", "CONSULTA CBCF INTERROMPIDA");
+        notifyDesktop("O Both precisa de você", "A consulta ao CBCF parou no meio. Abra o app para retomar.");
         return;
       }
       const required = state.results.filter(row => row.cbcfRequired);
@@ -1275,12 +1293,14 @@
       updateDashboard();
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
       renderProgress();
+      notifyAuditDone(counts);
     } catch (error) {
       if (!isCurrent()) return;
       state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
       state.auditStatus = "paused"; await persistAudit(); updateResumeButton(); renderProgress();
       if (bothBatchResult) bothBatchResult.textContent = "Consulta interrompida: " + error.message + ". Nenhuma venda foi liberada automaticamente.";
       setBothState("error", "CONSULTA CBCF INTERROMPIDA");
+      notifyDesktop("O Both precisa de você", "A consulta ao CBCF parou no meio. Abra o app para retomar.");
     } finally {
       if (state.cbcfRun?.batchId === batchId) state.cbcfRun = { ...state.cbcfRun, running: false };
       updateResumeButton();
@@ -1349,7 +1369,7 @@
       const current = await bothRequest("/api/cbcf/status");
       showBothStatus({ ...current, authenticated: hasLogout });
       if (bothDetail) bothDetail.textContent = "CBCF acessível. " + (hasLogout ? "Sessão autenticada indicada pelo botão LOGOUT. " : "Autenticação ainda não confirmada. ") + "Campos reconhecidos: " + fields.join(", ") + ".";
-      setBothState("waiting", hasLogout ? "CBCF CONECTADO" : "CBCF ABERTO — VALIDAR LOGIN");
+      setBothState(hasLogout ? "sleeping" : "waiting", hasLogout ? "CBCF CONECTADO" : "CBCF ABERTO — VALIDAR LOGIN");
     } catch (error) {
       if (bothDetail) bothDetail.textContent = "Não foi possível verificar: " + error.message;
     } finally {

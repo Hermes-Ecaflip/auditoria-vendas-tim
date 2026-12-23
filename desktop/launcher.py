@@ -18,6 +18,7 @@ from pathlib import Path
 import uvicorn
 import webview
 
+import notifier
 import updater
 
 
@@ -59,6 +60,15 @@ class DesktopApi:
     # Versão nova já baixada, para o aviso na interface; vazio quando não há.
     def update_ready(self) -> str:
         return str(self._update_ready() or "") if self._update_ready else ""
+
+    # Auditoria concluída ou parada com o app em segundo plano: pisca na barra de tarefas e mostra a notificação.
+    def notify(self, title: str, message: str) -> bool:
+        try:
+            handle = int(self._window.native.Handle.ToInt64())
+            return notifier.notify(handle, title, message, lambda: notifier.bring_to_front(handle))
+        except Exception as exc:  # noqa: BLE001 - o aviso é um extra; a auditoria segue
+            logging.getLogger("telecel-both").warning("Aviso do Windows não mostrado: %s", type(exc).__name__)
+            return False
 
     # Botão "Atualizar agora": inicia a instalação e fecha o app, que o instalador reabre.
     def install_update(self) -> bool:
@@ -308,6 +318,7 @@ def main() -> int:
         return 1
     finally:
         logger.info("Encerrando servidores locais.")
+        notifier.dismiss()
         api_server.should_exit = True
         static_server.shutdown()
         static_server.server_close()

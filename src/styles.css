@@ -472,45 +472,58 @@ html.theme-animating body *::after{
   .progress-stats{font-size:10px}.progress-heading strong{font-size:15px}
   .sales-search input{font-size:16px}
 }
-/* ===== Both: avatar laranja com olhos e quatro estados (aguardando, trabalhando, problema, concluído).
+/* ===== Both: o desenho oficial (assets/both.svg), animado conforme o que ele está fazendo.
+   sleeping = dorme · waiting = acordado, esperando o usuário · working = anéis girando · error = problema · done = concluído.
    O estado também aparece em texto ao lado (cor nunca é o único indicador); movimento reduzido desliga as animações. ===== */
-.both-avatar-wrap{flex:0 0 56px;width:56px;height:56px;display:grid;place-items:center}
+.both-art{position:absolute}
+.both-avatar-wrap{flex:0 0 88px;width:88px;height:88px;display:grid;place-items:center}
 .both-avatar{display:block;width:100%;height:100%;overflow:visible}
-.both-avatar-small{width:44px;height:44px;flex:0 0 44px}
-.both-avatar .ba-face{fill:var(--orange)}
-.both-avatar .ba-halo{fill:none;stroke:#ffd8c7;stroke-width:2.5}
-.both-avatar .ba-sclera{fill:#fff}
-.both-avatar .ba-pupil{fill:#20232b}
-.both-avatar .ba-line{fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
-.both-avatar .ba-mouth-o{fill:#7a2306}
-.both-avatar .ba-badge circle{stroke:#fff;stroke-width:2}
-.both-avatar .ba-badge path{fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.both-avatar-small{width:68px;height:68px;flex:0 0 68px}
+.both-avatar .ba-body,.both-avatar .ba-ring,.both-avatar .ba-face,.both-avatar .ba-eyes{transform-origin:553px 553px}
+.both-avatar .ba-ring{fill:#ff4b0b;transition:opacity .5s}
+.both-avatar .ba-eyes{fill:#202020}
+.both-avatar .ba-lids,.both-avatar .ba-cross{fill:none;stroke:#202020;stroke-width:46;stroke-linecap:round;stroke-linejoin:round}
+.both-avatar .ba-zzz path{fill:none;stroke:#ff8a5c;stroke-width:34;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
+.both-avatar .ba-badge circle{stroke:#fff;stroke-width:36}
+.both-avatar .ba-badge path{fill:none;stroke:#fff;stroke-width:52;stroke-linecap:round;stroke-linejoin:round}
 .both-avatar .ba-badge-done circle{fill:var(--green)}
 .both-avatar .ba-badge-error circle{fill:var(--red)}
-.both-avatar .ba-eyes-done,.both-avatar .ba-eyes-error,.both-avatar .ba-mouth-smile,.both-avatar .ba-mouth-frown,.both-avatar .ba-mouth-o,.both-avatar .ba-badge{display:none}
-.both-avatar .ba-eye,.both-avatar .ba-pupil{transform-box:fill-box;transform-origin:center}
-.both-avatar[data-state="waiting"] .ba-eye{animation:ba-blink 5s infinite}
-.both-avatar[data-state="working"]{animation:ba-bob 1.5s ease-in-out infinite}
-.both-avatar[data-state="working"] .ba-halo{stroke:var(--orange);stroke-dasharray:12 7;transform-origin:32px 32px;animation:ba-spin 2.4s linear infinite}
-.both-avatar[data-state="working"] .ba-pupil{animation:ba-scan 1.5s ease-in-out infinite}
-.both-avatar[data-state="working"] .ba-mouth-flat{display:none}
-.both-avatar[data-state="working"] .ba-mouth-o{display:inline}
-.both-avatar[data-state="error"] .ba-halo{stroke:var(--red)}
-.both-avatar[data-state="error"] .ba-eyes,.both-avatar[data-state="error"] .ba-mouth-flat{display:none}
-.both-avatar[data-state="error"] .ba-eyes-error,.both-avatar[data-state="error"] .ba-mouth-frown,.both-avatar[data-state="error"] .ba-badge-error{display:inline}
-.both-avatar[data-state="done"] .ba-halo{stroke:var(--green)}
-.both-avatar[data-state="done"] .ba-eyes,.both-avatar[data-state="done"] .ba-mouth-flat{display:none}
-.both-avatar[data-state="done"] .ba-eyes-done,.both-avatar[data-state="done"] .ba-mouth-smile,.both-avatar[data-state="done"] .ba-badge-done{display:inline}
-@keyframes ba-blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.12)}}
-@keyframes ba-scan{0%,100%{transform:translateX(-2.6px)}50%{transform:translateX(2.6px)}}
-@keyframes ba-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+.both-avatar .ba-badge-waiting circle{fill:#d98a12}
+.both-avatar .ba-lids,.both-avatar .ba-cross,.both-avatar .ba-zzz,.both-avatar .ba-badge{display:none}
+.both-avatar[data-state="sleeping"] .ba-body{animation:ba-breathe 4s ease-in-out infinite}
+.both-avatar[data-state="sleeping"] .ba-ring{opacity:.6}
+.both-avatar[data-state="sleeping"] .ba-eyes{display:none}
+.both-avatar[data-state="sleeping"] .ba-lids,.both-avatar[data-state="sleeping"] .ba-zzz{display:inline}
+.both-avatar[data-state="sleeping"] .ba-zzz path{animation:ba-zzz 3.6s ease-in-out infinite}
+.both-avatar[data-state="sleeping"] .ba-zzz path:nth-child(2){animation-delay:.6s}
+.both-avatar[data-state="sleeping"] .ba-zzz path:nth-child(3){animation-delay:1.2s}
+.both-avatar[data-state="waiting"] .ba-body{animation:ba-hop 2.6s ease-in-out infinite}
+.both-avatar[data-state="waiting"] .ba-eyes,.both-avatar[data-state="working"] .ba-eyes{animation:ba-blink 4.2s infinite}
+.both-avatar[data-state="waiting"] .ba-badge-waiting{display:inline}
+.both-avatar[data-state="working"] .ba-body{animation:ba-bob 2.4s ease-in-out infinite}
+.both-avatar[data-state="working"] .ba-outer{animation:ba-spin 3.2s linear infinite}
+.both-avatar[data-state="working"] .ba-inner{animation:ba-spin 2.2s linear infinite reverse}
+.both-avatar[data-state="working"] .ba-face{animation:ba-look 5s ease-in-out infinite}
+.both-avatar[data-state="error"] .ba-body{animation:ba-shake .5s ease-in-out 3}
+.both-avatar[data-state="error"] .ba-eyes{display:none}
+.both-avatar[data-state="error"] .ba-cross,.both-avatar[data-state="error"] .ba-badge-error,.both-avatar[data-state="done"] .ba-badge-done{display:inline}
+.both-avatar[data-state="done"] .ba-body{animation:ba-jump .7s ease-out 3,ba-bob 3s ease-in-out 2.1s infinite}
+.both-avatar[data-state="done"] .ba-outer{animation:ba-spin 1.4s cubic-bezier(.2,.7,.2,1) 1}
+.both-avatar[data-state="done"] .ba-inner{animation:ba-spin 1.4s cubic-bezier(.2,.7,.2,1) 1 reverse}
 @keyframes ba-spin{to{transform:rotate(360deg)}}
+@keyframes ba-breathe{50%{transform:scale(.95)}}
+@keyframes ba-zzz{0%,100%{opacity:.15;transform:translateY(30px)}50%{opacity:.95;transform:none}}
+@keyframes ba-hop{0%,70%,100%{transform:none}80%{transform:translateY(-70px)}90%{transform:none}95%{transform:translateY(-25px)}}
+@keyframes ba-bob{50%{transform:translateY(-36px)}}
+@keyframes ba-jump{40%{transform:translateY(-110px)}}
+@keyframes ba-shake{25%{transform:translateX(-45px)}75%{transform:translateX(45px)}}
+@keyframes ba-look{0%,18%,100%{transform:none}28%,44%{transform:translateX(-38px)}56%,72%{transform:translateX(38px)}84%{transform:translateY(-20px)}}
+@keyframes ba-blink{0%,44%,50%,90%,100%{transform:none}47%,95%{transform:scaleY(.08)}}
 .progress-heading>.progress-title{display:flex;align-items:center;gap:12px}
 .progress-title>div{display:grid;gap:5px}
-:root[data-theme="dark"] .both-avatar .ba-halo{stroke:#5a3a2c}
-:root[data-theme="dark"] .both-avatar[data-state="working"] .ba-halo{stroke:var(--orange)}
-:root[data-theme="dark"] .both-avatar[data-state="error"] .ba-halo{stroke:var(--red)}
-:root[data-theme="dark"] .both-avatar[data-state="done"] .ba-halo{stroke:var(--green)}
+:root[data-theme="dark"] .both-avatar .ba-eyes{fill:#f4f5f7}
+:root[data-theme="dark"] .both-avatar .ba-lids,:root[data-theme="dark"] .both-avatar .ba-cross{stroke:#f4f5f7}
+:root[data-theme="dark"] .both-avatar .ba-badge circle{stroke:#242833}
 /* Painel: seis indicadores (total, aprovadas, com erro, pendentes, ignoradas, conclusão real) e aviso
    de qual auditoria está na tela (atual ou aberta do histórico). */
 .metrics{grid-template-columns:repeat(6,minmax(0,1fr))}
