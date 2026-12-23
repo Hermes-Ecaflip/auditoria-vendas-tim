@@ -303,6 +303,7 @@ def main() -> int:
         fallback_timer.start()
 
         logger.info("Janela oculta criada; aguardando DOM antes de mostrá-la.")
+        webview.settings["REMOTE_DEBUGGING_PORT"] = 9222  # só neste ramo de teste
         webview.start(
             gui="edgechromium",
             debug=False,
