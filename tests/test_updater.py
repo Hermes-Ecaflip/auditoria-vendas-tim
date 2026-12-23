@@ -142,9 +142,15 @@ class UpdaterTests(unittest.TestCase):
     def test_finish_closes_splash_and_removes_the_installer(self):
         self.ready(attempts=1, splash=77)
         with mock.patch.object(updater, "close_splash") as close:
-            updater.finish_update("1.3.0", self.data)
+            self.assertTrue(updater.finish_update("1.3.0", self.data), "reaberto pelo instalador")
+            self.assertFalse(updater.finish_update("1.3.0", self.data), "abertura comum")
         close.assert_called_once_with(77)
         self.assertEqual(list(updater.updates_dir(self.data).iterdir()), [])
+
+    def test_window_comes_to_front_only_right_after_the_installer(self):
+        self.ready(attempts=updater.MAX_ATTEMPTS, splash=0)
+        self.assertTrue(updater.finish_update("1.2.9", self.data))
+        self.assertFalse(updater.finish_update("1.2.9", self.data))
 
     def test_second_attempt_closes_the_first_splash_and_uses_another_profile(self):
         self.ready(attempts=1, splash=77)

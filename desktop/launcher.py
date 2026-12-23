@@ -231,7 +231,10 @@ def main() -> int:
                 logger.exception("Falha ao exibir a janela do aplicativo.")
             if auto_update:
                 try:
-                    updater.finish_update(app_version, data_dir)
+                    if updater.finish_update(app_version, data_dir):
+                        # Reaberto pelo instalador, o Windows deixaria a janela atrás das outras.
+                        window.on_top = True
+                        window.on_top = False
                     updater.start_background(app_version, data_dir)
                 except Exception:
                     logger.exception("Falha ao concluir a atualização automática.")

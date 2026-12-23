@@ -41,6 +41,24 @@ function Wait-Load([int]$before, [int]$seconds, [string]$name) {
   Save-Screen $name
   return $loaded
 }
+# Processos donos das janelas visíveis com título, da frente para trás (sem as "sempre no topo", como a barra de tarefas).
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class Windows {
+  [DllImport("user32.dll")] static extern bool EnumWindows(Callback c, IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  delegate bool Callback(IntPtr h, IntPtr p);
+  public static int[] FrontToBack() {
+    var list = new List<int>();
+    EnumWindows((h, p) => { uint id; if (IsWindowVisible(h) && !IsIconic(h) && GetWindowTextLength(h) > 0 && (GetWindowLong(h, -20) & 8) == 0) { GetWindowThreadProcessId(h, out id); list.Add((int)id); } return true; }, IntPtr.Zero);
+    return list.ToArray();
+  }
+}
+"@
 function Get-Splash { @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*atualizando.html*" }) }
 
 try {
@@ -74,6 +92,9 @@ try {
   Wait-Log "o app segue na versão atual" 480
   Wait-Log "Exibindo janela" 120
   $updatedLoaded = Wait-Load $loads 60 "2-app-aberto"
+  $order = @([Windows]::FrontToBack() | ForEach-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).ProcessName })
+  Write-Host "Janelas, da frente para trás: $($order -join ', ')"
+  if ($order[0] -ne "TelecelBoth") { throw "O app reabriu atrás de outra janela." }
   if (-not (Get-Process TelecelBoth -ErrorAction SilentlyContinue)) { throw "O app não ficou aberto depois da atualização." }
   if (-not $plainLoaded -or -not $updatedLoaded) { throw "A página do app não carregou (comum: $plainLoaded; depois da atualização: $updatedLoaded)." }
   if (-not $splashShown) { throw "A tela de atualização não abriu." }
