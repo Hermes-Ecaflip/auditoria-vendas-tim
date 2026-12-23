@@ -7,7 +7,7 @@
   - Sem internet ou sem versão nova, o app abre direto.
 - **Versão nova com o app aberto:** ele procura a cada 30 minutos (antes, 6 horas) e mostra um aviso com o botão "Atualizar agora". O botão fica bloqueado durante a consulta ao CBCF.
 - A versão instalada aparece no rodapé.
-- O atalho de teclado "Pular para o conteúdo" (tecla Tab) não cobre mais o logo e ficou legível no tema escuro.
+- Removido o atalho de teclado "Pular para o conteúdo", que aparecia em cima do logo.
 - A busca não usa mais a consulta limitada do GitHub (60 por hora para toda a internet da loja), a não ser quando há versão nova.
 - Regras de auditoria sem mudança (`2026.12.22-r23`).
 
