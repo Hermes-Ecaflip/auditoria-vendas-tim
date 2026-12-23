@@ -33,7 +33,7 @@
   // Colunas comuns às abas de vendas: identificação, origem, resultado e ação.
   const SALE_HEADERS = [
     "ID auditoria", "Situação", "Resultado detalhado", "Motivo / evidência", "Ação recomendada",
-    "Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor",
+    "Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor", "Vendedor provável (matrícula no Thalles)",
     "Operação", "Operação principal", "Plano", "Produto(s) do pedido", "Protocolo / ordem Siebel", "Pedido de venda (Datasys)", "ID do pacote Thalles", "Data da venda",
     "IMEI do aparelho", "Serial do acessório", "ICCID",
     "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
@@ -165,6 +165,7 @@
       result.contract || (result.contractAmbiguous ? "Ambíguo" : ""),
       result.store || "",
       result.seller || "",
+      result.packageCreator ? [result.sellerSuggestion, "matrícula " + result.packageCreator].filter(Boolean).join(" · ") : "",
       result.operation || "",
       result.primaryOperation || "",
       result.plan || "",
@@ -272,7 +273,7 @@
       { name: "Divergências", headers: SALE_HEADERS, rows: sales(errors), source: errors, kind: "sales" },
       { name: "Pendências", headers: SALE_HEADERS, rows: sales(pending), source: pending, kind: "sales" },
       { name: "Registros exclusivos Datasys", headers: SALE_HEADERS, rows: sales(exclusiveDatasys), source: exclusiveDatasys, kind: "sales" },
-      { name: "Registros exclusivos Thales", headers: SALE_HEADERS, rows: sales(exclusiveThalles), source: exclusiveThalles, kind: "sales" },
+      { name: "Registros exclusivos Thalles", headers: SALE_HEADERS, rows: sales(exclusiveThalles), source: exclusiveThalles, kind: "sales" },
       { name: "Duplicidades", headers: DUPLICATE_HEADERS, rows: duplicateRecords.map(duplicateRow), kind: "duplicates" },
       { name: "Ignorados", headers: IGNORED_HEADERS, rows: (Array.isArray(ignoredList) ? ignoredList : []).map(ignoredRow), kind: "ignored" }
     ];

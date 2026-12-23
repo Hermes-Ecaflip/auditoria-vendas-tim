@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import html
 import json
@@ -158,6 +159,19 @@ async def run() -> None:
                 await page.keyboard.press("Control+0")
                 await page.wait_for_function("() => document.documentElement.dataset.zoom === '100' && !document.documentElement.style.zoom", timeout=5000)
                 assert await page.evaluate("() => localStorage.getItem('telecel-zoom')") == "100"
+                # Arrastar para a janela: arquivo estranho é recusado; os dois relatórios, em qualquer ordem, são reconhecidos.
+                drop = """files => { const data = new DataTransfer();
+                    files.forEach(([name, text]) => data.items.add(new File([Uint8Array.from(atob(text), c => c.charCodeAt(0))], name)));
+                    const fire = type => document.body.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+                    fire('dragover'); const shown = !document.querySelector('#drop-overlay').hidden;
+                    return [shown, !fire('drop'), document.querySelector('#drop-overlay').hidden]; }"""
+                encoded = lambda name: base64.b64encode((test_data / name).read_bytes()).decode()
+                assert await page.evaluate(drop, [["lista.csv", base64.b64encode(b"Coluna A;Coluna B\n1;2\n").decode()]]) == [True, True, True]
+                await page.wait_for_function("() => document.querySelector('#toast').textContent.startsWith('Não reconheci lista.csv')", timeout=15000)
+                assert await page.locator("#analyze-files").is_disabled()
+                await page.evaluate(drop, [["b.csv", encoded("thalles.csv")], ["a.xlsx", encoded("datasys.xlsx")]])
+                await page.wait_for_function("() => !document.querySelector('#analyze-files').disabled", timeout=15000)
+                assert await page.locator("#datasys-file-name").inner_text() == "a.xlsx" and await page.locator("#thalles-file-name").inner_text() == "b.csv"
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
                 # O foco que o Windows põe no logo, ao abrir ou ao voltar para o app, não desenha moldura; o Tab desenha.
@@ -220,14 +234,65 @@ async def run() -> None:
                 context_text = await page.locator("#audit-context").inner_text()
                 assert context_text.startswith("Auditoria atual"), context_text
                 # Filtro por cliente (nome ou parte do CPF/CNPJ) e limpeza dos filtros.
-                await page.locator('button[data-view="overview"]').first.click()
+                # Depois de conferir, a lista de vendas é a tela aberta e a importação encolhe.
+                assert await page.locator("#sales-rows").is_visible() and not await page.locator(".upload-grid").is_visible()
+                assert await page.locator("#import-files").inner_text() == "datasys.xlsx + thalles.csv"
+                await page.locator("#import-toggle").click()
+                assert await page.locator(".upload-grid").is_visible()
+                await page.locator("#import-toggle").click()
+                await page.wait_for_function("() => document.querySelector('#table-state').textContent === 'REVISÃO NECESSÁRIA'", timeout=5000)
+                # Filtros junto da lista: os números das categorias acompanham e cada filtro sai com um clique.
+                count_text = lambda key: page.locator(f"#category-{key}-count").inner_text()
+                await page.locator("#filter-panel summary").click()
                 await page.locator("#filter-customer").fill("cliente teste")
-                filtered = await page.locator("#filter-count").inner_text()
-                assert filtered.startswith("Mostrando ") and not filtered.startswith("Mostrando 44 "), filtered
-                await page.locator("#clear-filters").click()
+                assert (await page.locator("#filter-count").inner_text()).startswith("Mostrando 1 de 44"), await page.locator("#filter-count").inner_text()
+                assert await count_text("all") == "1" and await count_text("error") == "0"
+                await page.locator('[data-clear-filter="customer"]').click()
                 assert (await page.locator("#filter-customer").input_value()) == ""
+                await page.locator("#filter-from").fill("2026-12-10")
+                assert await count_text("all") == "0" and "10/12/2026" in await page.locator("#filter-chips").inner_text()
+                await page.locator("#filter-from").fill("2026-12-09")
+                await page.locator("#filter-to").fill("2026-12-09")
+                assert await count_text("all") == "44"
+                await page.locator("#clear-filters").click()
                 assert (await page.locator("#filter-count").inner_text()).startswith("Mostrando 44 de 44"), await page.locator("#filter-count").inner_text()
-                # Selecionar uma venda não recria a lista nem perde a rolagem.
+                assert not await page.locator("#filter-chips").is_visible()
+                # Motivos, cartões e legenda abrem as vendas correspondentes.
+                await page.locator('.side-link[data-view="divergencias"]').click()
+                assert "40 vendas" in await page.locator("#issue-list button").first.inner_text()
+                await page.locator('#pending-list button', has_text="Pacote não aprovado no Thalles").click()
+                assert await page.locator("#sales-visible-count").inner_text() == "2 vendas"
+                assert "Motivo: Pacote não aprovado no Thalles" in await page.locator("#filter-chips").inner_text()
+                await page.locator('.metric[data-open-category="released"]').click()
+                assert await page.locator("#sales-visible-count").inner_text() == "2 vendas" and not await page.locator("#filter-chips").is_visible()
+                # Atalhos do teclado; dentro de um campo de texto os números continuam sendo texto.
+                await page.keyboard.press("4")
+                assert await page.locator("#sales-visible-count").inner_text() == "40 vendas"
+                selected = lambda: page.locator("#sales-rows .sale-item.selected b").inner_text()
+                assert await selected() == "Cliente Volume 00"
+                for _ in range(12):
+                    await page.keyboard.press("ArrowDown")
+                await page.keyboard.press("ArrowUp")
+                assert await selected() == "Cliente Volume 11", await selected()
+                assert await page.evaluate("""() => { const list = document.querySelector('#sales-rows').getBoundingClientRect(),
+                    item = document.querySelector('.sale-item.selected').getBoundingClientRect(); return item.top >= list.top - 1 && item.bottom <= list.bottom + 1; }""")
+                await page.keyboard.press("Control+f")
+                assert await page.evaluate("() => document.activeElement.id") == "sales-search"
+                await page.keyboard.type("volume 1")
+                assert await page.locator("#sales-visible-count").inner_text() == "10 vendas"
+                await page.locator("#sales-search").fill("")
+                await page.keyboard.press("F1")
+                assert await page.locator("#shortcuts").is_visible()
+                await page.keyboard.press("Escape")
+                assert not await page.locator("#shortcuts").is_visible()
+                await page.locator("#sales-toolbar, .sales-toolbar > span").first.click()
+                await page.keyboard.press("1")
+                assert await page.locator("#sales-visible-count").inner_text() == "44 vendas"
+                # Clicar no número copia.
+                await page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+                await page.locator('#sale-detail [data-copy-label="GSM"]').click()
+                await page.wait_for_function("() => document.querySelector('#toast').textContent.startsWith('GSM copiado')", timeout=5000)
+                assert await page.evaluate("() => navigator.clipboard.readText()") == await page.locator('#sale-detail [data-copy-label="GSM"]').inner_text()
                 await page.locator('button[data-view="conferencia"]').first.click()
                 await page.set_viewport_size({"width": 1280, "height": 800})
                 # Durante uma animação (entrada da tela, scroll-behavior:smooth) o Playwright considera o item

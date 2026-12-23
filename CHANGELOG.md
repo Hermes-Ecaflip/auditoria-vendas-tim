@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 1.3.0 — 23/12/2026
+
+- **Vendedor provável nas vendas "Não lançada no Datasys".** O Thalles informa a matrícula de quem criou o pacote. Quando pelo menos 3 vendas da mesma auditoria ligam a matrícula a um vendedor em 90% dos casos, o app mostra o nome com "(provável)"; senão, mostra só a matrícula. O Excel ganhou a coluna "Vendedor provável (matrícula no Thalles)". É uma sugestão: não muda o vendedor nem o resultado da venda.
+- **Motivos clicáveis.** Clicar em um motivo de erro ou de pendência, em um cartão do topo ou na legenda do gráfico abre as vendas correspondentes. A tela Divergências mostra também os motivos dos pendentes.
+- **Filtros junto da lista de vendas**, com período de verdade (no lugar do "Últimos 7 dias", que não fazia nada). Os filtros ligados aparecem acima da lista e os números das categorias os acompanham.
+- **Arrastar os dois relatórios para a janela:** o app reconhece qual é o Datasys e qual é o Thalles.
+- **Atalhos:** setas passam as vendas, Ctrl + F pesquisa, 1 a 4 mudam a categoria, Ctrl + E exporta e F1 mostra a lista. Clicar em GSM, CPF, contrato, pacote, pedido, protocolo ou IMEI copia o número.
+- **Resultado primeiro:** depois de conferir, a importação encolhe e a lista de vendas aparece. Letras maiores, menos números repetidos, percentuais iguais em toda a tela e datas no formato brasileiro.
+- Corrigido o aviso "Auditoria em andamento" que continuava na tela depois do fim, e a contagem de vendas sem decisão do CBCF no resumo da consulta.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.2.15 — 23/12/2026
 
 - **O app só abre depois de atualizar** (ou se você fechar a tela de atualização, ou se o download falhar). Em alguns computadores ele abria junto com a tela, que ficava parada em 0%: o Edge entregava a tela a outro processo dele e o app achava que ela tinha sido fechada.
