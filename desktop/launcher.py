@@ -18,6 +18,7 @@ from pathlib import Path
 import uvicorn
 import webview
 
+import notifier
 import updater
 
 
@@ -29,6 +30,10 @@ def show_error(message: str) -> None:
         ctypes.windll.user32.MessageBoxW(0, message, "Auditoria Telecel", 0x10)
     except Exception:
         pass
+
+
+def window_handle(window) -> int:
+    return int(window.native.Handle.ToInt64())
 
 
 # Resolve recursos tanto no projeto aberto quanto no executável empacotado.
@@ -59,6 +64,15 @@ class DesktopApi:
     # Versão nova já baixada, para o aviso na interface; vazio quando não há.
     def update_ready(self) -> str:
         return str(self._update_ready() or "") if self._update_ready else ""
+
+    # Auditoria concluída ou parada com o app em segundo plano: pisca na barra de tarefas e mostra a notificação.
+    def notify(self, title: str, message: str) -> bool:
+        try:
+            handle = window_handle(self._window)
+            return notifier.notify(handle, title, message, lambda: notifier.bring_to_front(handle))
+        except Exception as exc:  # noqa: BLE001 - o aviso é um extra; a auditoria segue
+            logging.getLogger("telecel-both").warning("Aviso do Windows não mostrado: %s", type(exc).__name__)
+            return False
 
     # Botão "Atualizar agora": inicia a instalação e fecha o app, que o instalador reabre.
     def install_update(self) -> bool:
@@ -264,8 +278,7 @@ def main() -> int:
                     release_opening()
                     if updater.finish_update(app_version, data_dir) or had_splash:
                         # Depois da tela do Both, o Windows poderia deixar a janela atrás das outras.
-                        window.on_top = True
-                        window.on_top = False
+                        notifier.bring_to_front(window_handle(window))
                     updater.start_background(app_version, data_dir)
                 except Exception:
                     logger.exception("Falha ao concluir a atualização automática.")
@@ -308,6 +321,7 @@ def main() -> int:
         return 1
     finally:
         logger.info("Encerrando servidores locais.")
+        notifier.dismiss()
         api_server.should_exit = True
         static_server.shutdown()
         static_server.server_close()

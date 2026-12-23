@@ -122,7 +122,7 @@ $dataFiles += @(
 $pyInstallerArgs = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
   "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"), "--paths", $PSScriptRoot,
-  "--hidden-import", "agent", "--hidden-import", "static_server", "--hidden-import", "updater", "--collect-all", "fastapi", "--collect-all", "uvicorn",
+  "--hidden-import", "agent", "--hidden-import", "static_server", "--hidden-import", "updater", "--hidden-import", "notifier", "--collect-all", "fastapi", "--collect-all", "uvicorn",
   "--collect-all", "playwright", "--collect-all", "webview",
   "--exclude-module", "webview.platforms.android", "--exclude-module", "webview.platforms.cocoa",
   "--exclude-module", "webview.platforms.gtk", "--exclude-module", "webview.platforms.qt",
