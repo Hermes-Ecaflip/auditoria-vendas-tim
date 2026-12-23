@@ -75,7 +75,9 @@ const sharp = require("sharp");
   Write-Warning "npm/node indisponível: build seguirá sem ícone personalizado do executável."
 }
 # Download Microsoft's official WebView2 bootstrapper for clean Windows PCs.
-$webView2Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
+# 2124703 = instalador online que escolhe 64 ou 32 bits conforme o Windows. Não use 2099617: é o pacote de 32 bits,
+# que substitui o WebView2 de 64 bits do computador e deixa a janela do app em branco.
+$webView2Url = "https://go.microsoft.com/fwlink/?linkid=2124703"
 Invoke-WebRequest -Uri $webView2Url -OutFile $webView2Bootstrapper
 if (-not (Test-Path -LiteralPath $webView2Bootstrapper) -or (Get-Item -LiteralPath $webView2Bootstrapper).Length -lt 100KB) {
   throw "Não foi possível baixar o instalador oficial do Microsoft Edge WebView2 Runtime."

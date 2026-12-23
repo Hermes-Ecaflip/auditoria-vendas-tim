@@ -164,6 +164,10 @@ class UpdaterTests(unittest.TestCase):
     def test_disabled_outside_the_installed_windows_app(self):
         self.assertFalse(updater.enabled())
 
+    def test_installer_uses_the_webview2_that_matches_windows(self):
+        build = (ROOT / "desktop" / "build-windows.ps1").read_text(encoding="utf-8")
+        self.assertIn('$webView2Url = "https://go.microsoft.com/fwlink/?linkid=2124703"', build)
+
     def test_splash_page_is_self_contained_and_bundled(self):
         page = self.page.read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(?:src|href)=|https?://|fetch\(")
