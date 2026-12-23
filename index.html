@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.4.0">
+  <link rel="stylesheet" href="src/styles.css?v=1.5.0">
 </head>
 <body>
   <!-- Desenho do Both (assets/both.svg), usado pelos avatares da tela com <use>. -->
@@ -76,6 +76,7 @@
           <button class="side-link" type="button" data-view="conferencia"><span>✓</span> Conferência de Vendas</button>
           <button class="side-link" type="button" data-view="divergencias"><span>◈</span> Divergências <b id="sidebar-error-count">0</b></button>
           <button class="side-link" type="button" data-view="agenda"><span>◷</span> Agenda dos 15 dias <b id="sidebar-agenda-count" title="Prazo terminado ou perto do fim" hidden>0</b></button>
+          <button class="side-link" type="button" data-view="ranking"><span>≡</span> Ranking e cobrança</button>
           <button class="side-link" type="button" data-view="fontes"><span>⇄</span> Fontes de dados</button>
           <div class="side-bottom"><span class="avatar">TC</span><span><b>Auditoria diária</b><small>Grupo Telecel</small></span></div>
         </aside>
@@ -85,6 +86,7 @@
             <button type="button" data-view="conferencia">Conferência de Vendas</button>
             <button type="button" data-view="divergencias">Divergências</button>
             <button type="button" data-view="agenda">Agenda</button>
+            <button type="button" data-view="ranking">Ranking</button>
             <button type="button" data-view="fontes">Fontes</button>
           </nav>
           <section class="view-panel active" data-view-panel="overview">
@@ -123,6 +125,18 @@
             <section class="inner-panel">
               <div class="inner-heading"><div><h4>Agenda dos 15 dias</h4><p>Vendas já consultadas que ainda esperam a fidelização certa aparecer no CBCF</p></div><button type="button" class="outline-button" id="agenda-query" hidden>Consultar no CBCF agora</button></div>
               <div id="agenda-list"><div class="empty-state">Nenhuma venda esperando a fidelização.</div></div>
+            </section>
+          </section>
+          <section class="view-panel" data-view-panel="ranking" hidden>
+            <section class="inner-panel">
+              <div class="inner-heading"><div><h4>Ranking e cobrança</h4><p>Onde estão os erros, por semana, e o texto pronto para cobrar</p></div><button type="button" class="outline-button" id="ranking-pdf" disabled>↓ PDF para a gerência</button></div>
+              <div class="rank-controls">
+                <span class="rank-fields" role="group" aria-label="Agrupar por"><button type="button" data-ranking-field="store" aria-pressed="true">Lojas</button><button type="button" data-ranking-field="person" aria-pressed="false">Vendedores</button></span>
+                <label>Período<select id="ranking-scope"><option value="">Esta auditoria</option></select></label>
+                <label>Ordem<select id="ranking-order"><option value="errors">Mais erros</option><option value="share">Maior % de erro</option></select></label>
+              </div>
+              <p class="followup-note rank-note" id="ranking-note" hidden></p>
+              <div id="ranking-list"><div class="empty-state">Importe os relatórios para ver o ranking.</div></div>
             </section>
           </section>
           <section class="view-panel" data-view-panel="fontes" hidden>
@@ -187,18 +201,27 @@
     <form method="dialog"><button class="button button-primary">Fechar</button></form>
   </dialog>
 
+  <dialog class="shortcuts charge" id="charge" aria-labelledby="charge-title">
+    <h3 id="charge-title">Cobrança</h3>
+    <p id="charge-note"></p>
+    <textarea id="charge-text" rows="14" aria-label="Texto da cobrança"></textarea>
+    <div class="charge-actions"><button type="button" class="outline-button" id="charge-close">Fechar</button><button type="button" class="outline-button" id="charge-copy">Só copiar</button><button type="button" class="button button-primary" id="charge-mark">Copiar e marcar como cobradas</button></div>
+  </dialog>
+
   <footer class="footer">
     <a class="brand footer-brand" href="#"><img class="brand-logo" src="./assets/telecel-logo.png?v=transparent-20261209" alt="Grupo Telecel" width="180" height="90"></a>
     <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-followup.js?v=1.4.0"></script>
-  <script src="src/audit-store.js?v=1.4.0"></script>
-  <script src="src/audit-products.js?v=1.4.0"></script>
-  <script src="src/audit-match.js?v=1.4.0"></script>
-  <script src="src/audit-thales.js?v=1.4.0"></script>
-  <script src="src/audit-engine.js?v=1.4.0"></script>
-  <script src="src/audit-report.js?v=1.4.0"></script>
-  <script src="src/script.js?v=1.4.0"></script>
+  <script src="src/audit-ranking.js?v=1.5.0"></script>
+  <script src="src/audit-pdf.js?v=1.5.0"></script>
+  <script src="src/audit-followup.js?v=1.5.0"></script>
+  <script src="src/audit-store.js?v=1.5.0"></script>
+  <script src="src/audit-products.js?v=1.5.0"></script>
+  <script src="src/audit-match.js?v=1.5.0"></script>
+  <script src="src/audit-thales.js?v=1.5.0"></script>
+  <script src="src/audit-engine.js?v=1.5.0"></script>
+  <script src="src/audit-report.js?v=1.5.0"></script>
+  <script src="src/script.js?v=1.5.0"></script>
 </body>
 </html>

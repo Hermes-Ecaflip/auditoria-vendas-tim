@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.5.0 — 23/12/2026
+
+- **Ranking por loja e por vendedor.** Tela nova com vendas, erros, porcentagem, erro mais comum e a porcentagem de erro por semana. Mostra a auditoria aberta ou um mês inteiro, somando as auditorias salvas (cada venda conta uma vez, pela auditoria mais nova). Na ordem por porcentagem, quem tem menos de 10 vendas vai para o fim.
+- **Cobrança pronta.** Um botão monta o texto dos erros da loja ou do vendedor para colar no WhatsApp, com data, primeiro nome do cliente, final do telefone, pedido ou pacote, motivo e o que fazer. Não leva CPF, telefone completo, contrato, IMEI nem nome completo do cliente. Dá para conferir e mudar o texto antes de copiar e, no mesmo clique, marcar as vendas como Cobrado. O que já foi marcado como corrigido fica de fora.
+- **PDF de uma página para a gerência**, só com totais, lojas e vendedores, sem dados de clientes.
+- Vendedor provável (pela matrícula do Thalles) aparece sempre identificado como tal no ranking, na cobrança e no PDF.
+- O filtro de vendedor também aceita a matrícula do Thalles, quando não há nome.
+- Corrigida a porcentagem que, em alguns casos exatos, aparecia 1 ponto menor (29 de 100 mostrava 28%).
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.4.0 — 23/12/2026
 
 - **Controle de correção.** Cada venda com erro ou pendente pode ser marcada como A corrigir, Cobrado ou Corrigido, com responsável e observação. Dá para marcar a lista filtrada de uma vez. A marcação acompanha a venda nas próximas auditorias; se ela foi marcada como corrigida e o erro continua, o app avisa. Fica salva neste computador e, com login central, segue junto com a auditoria.

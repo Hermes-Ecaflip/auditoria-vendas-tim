@@ -51,6 +51,9 @@ jobs:
         run: node tests/test_vendedor_provavel.js
       - name: Test correction follow-up, comparison and 15-day agenda
         run: node tests/test_acompanhamento.js
+
+      - name: Ranking, cobrança e PDF
+        run: node tests/test_ranking.js
       - name: Official management rules tests (T01-T28, dados fictícios)
         run: node tests/test_regras_gerencia.js
       - name: Install Chromium for UI smoke test

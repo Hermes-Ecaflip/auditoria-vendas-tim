@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versões 1.2.1 a 1.4.0 (regras `2026.12.22-r23`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 a 1.5.0 (regras `2026.12.22-r23`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
 > - plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente; a diferença fica no motivo (1.2.6);
 > - só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" = "TIM Black A 9 0"), em todos os planos; venda e pacote do mesmo cliente, linha, tipo e nome de plano, até 15 dias, são vinculados (1.2.5);
 > - venda duplicada;
@@ -74,6 +74,8 @@ O CBCF é uma fonte externa autenticada, acessada pelo navegador local do operad
 | `script.js` | Controlador da interface: seleção de arquivos, painel, filtros, detalhes, lote CBCF, histórico e sincronização central. Delega regras ao motor. |
 | `audit-engine.js` | Motor testável (sem DOM): leitura de planilhas, cabeçalhos, normalização, cruzamento, montagem do resultado, classificação final (`resultState`), totais e migração de auditorias antigas. |
 | `audit-report.js` | Montagem das planilhas Excel (Resumo, abas de auditoria, Instruções), cores e filtros. |
+| `audit-ranking.js` | Ranking por loja e vendedor, texto da cobrança e resumo da gerência. Só conta resultados; não muda nenhum. |
+| `audit-pdf.js` | PDF de uma página para a gerência, sem biblioteca externa. |
 | `audit-followup.js` | Mesma venda em auditorias diferentes: comparação, controle de correção, aprovação do CBCF reaproveitada e agenda dos 15 dias. Não muda o resultado das regras. |
 | `audit-match.js` | Regras reutilizáveis de vínculo entre fontes, elegibilidade, classificação, documentação, diagnósticos e exclusões. |
 | `audit-thales.js` | Deduplicação do Thalles e leitura de valores por cabeçalho. |
@@ -987,6 +989,14 @@ Essas ações afetam somente o arquivo Excel exportado. Não alteram os arquivos
 - **Agenda:** vendas já consultadas com a janela aberta, só com fidelização de outro produto ou Fibra ainda não localizada. A data limite é o 15º dia.
 - **Correções:** guardadas no banco local `telecel-auditoria-correcoes`, com os números da venda e o que foi anotado, sem nome, CPF ou telefone. Não mudam o resultado da auditoria.
 
+### 18.0.1 Ranking, cobrança e PDF
+
+- **Vendedor:** o do relatório; sem ele, o provável pela matrícula do Thalles (sempre marcado como provável); sem os dois, a matrícula.
+- **Mês:** soma a auditoria aberta e as salvas (até 16), pela data da venda. Cada venda conta uma vez, pela auditoria mais nova em que aparece.
+- **Semanas:** de segunda a domingo, pela data da venda.
+- **Cobrança:** só vendas com erro, sem as marcadas como corrigidas depois da auditoria. Leva data, primeiro nome e inicial do cliente, 4 últimos números do telefone, pedido ou pacote, motivo e ação. Nunca leva CPF/CNPJ, telefone completo, contrato, IMEI ou nome completo.
+- **PDF:** só totais, lojas e vendedores.
+
 ### 18.1 Histórico local
 
 O armazenamento local usa IndexedDB, banco `telecel-auditoria-local`, com:
@@ -1122,6 +1132,7 @@ Esta seção registra situações que não devem ser escondidas pela documentaç
 | Deduplicação Thalles | `audit-thales.js` | `tests/test_audit_thales.js` |
 | CBCF, contrato ou fidelidade | `both-local/agent.py`, `both-local/audit_helpers.py`, `audit-engine.js` | `tests/test_audit_helpers.py`, `tests/test_audit_pipeline.js` e homologação CBCF real |
 | Estados e classificações | `audit-engine.js` (`resultState`) | `tests/test_audit_pipeline.js` |
+| Ranking, cobrança e PDF | `audit-ranking.js`, `audit-pdf.js` | `tests/test_ranking.js`, `tests/ui_followup_smoke.py` |
 | Acompanhamento e agenda | `audit-followup.js`, `audit-store.js` | `tests/test_acompanhamento.js`, `tests/ui_followup_smoke.py` |
 | Planilhas Excel | `audit-report.js` | `tests/test_excel_export.js`, `tests/test_audit_pipeline.js` |
 | Histórico local | `audit-store.js`, `audit-engine.js` (`migrateAuditRecord`) | `tests/ui_import_smoke.py`, `tests/test_audit_pipeline.js` |

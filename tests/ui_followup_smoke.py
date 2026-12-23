@@ -164,6 +164,70 @@ async def run() -> None:
                 await page.set_viewport_size({"width": 1360, "height": 900})
                 if shots:
                     await page.locator('.side-link[data-view="agenda"]').click()
+                # Ranking, cobrança e PDF: a tela inteira, da lista ao texto copiado.
+                await page.locator('.side-link[data-view="ranking"]').click()
+                line = await text(".rank-line")
+                assert "Loja Teste" in line and "2 erros" in line and "40% de 5 vendas" in line and "Sem pacote no Thalles (2)" in line, line
+                await page.locator('[data-ranking-field="person"]').click()
+                assert (await text(".rank-line")).startswith("Ana Teste"), await text(".rank-line")
+                await page.locator("#ranking-scope").select_option("2026-12")
+                assert "40% de" not in await text(".rank-line") and "Soma de 2 auditorias" in await text("#ranking-note") and not await page.locator("[data-rank-charge]").count()
+                assert "3 erros" in await text(".rank-line") and "42% de 7 vendas" in await text(".rank-line"), await text(".rank-line")
+                await page.locator("#ranking-scope").select_option("")
+                if shots:
+                    await page.screenshot(path=shots + "/ranking.png", full_page=True, animations="disabled")
+                await page.evaluate("() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } }, configurable: true }); }")
+                await page.locator("[data-rank-charge]").click()
+                message = await page.locator("#charge-text").input_value()
+                assert "Vendedor: Ana Teste" in message and "Cliente N." in message and "pedido PV-7707" in message, message
+                assert "Cliente Novo" not in message and "61900007707" not in message and "70007707" not in message, message
+                assert not await page.locator("#charge-mark").is_visible(), "todas já estavam marcadas como cobradas"
+                if shots:
+                    await page.screenshot(path=shots + "/cobranca.png", animations="disabled")
+                await page.locator("#charge-text").press("1")  # digitar no texto não aciona os atalhos da tela
+                assert await page.locator("#charge").is_visible() and await page.locator('[data-view-panel="ranking"]').is_visible()
+                await page.locator("#charge-copy").click()
+                await page.wait_for_function("() => window.copied")
+                assert "WhatsApp" in await text("#toast") and not await page.locator("#charge").is_visible()
+                async with page.expect_download() as info:
+                    await page.locator("#ranking-pdf").click()
+                pdf = await info.value
+                content = Path(await pdf.path()).read_bytes()
+                assert pdf.suggested_filename == "resumo-auditoria-2026-12-21.pdf" and content.startswith(b"%PDF-1.4"), pdf.suggested_filename
+                assert b"Ana Teste" in content and b"Cliente" not in content and b"6190000770" not in content
+                # Pela ponte do aplicativo Windows, o mesmo PDF vai para a janela "Salvar como".
+                await page.evaluate("() => { window.pywebview = { api: { save_file: async (name, data) => { window.sent = [name, atob(data).slice(0, 8)]; return { saved: true, path: name }; } } }; }")
+                await page.locator("#ranking-pdf").click()
+                await page.wait_for_function("() => window.sent")
+                assert await page.evaluate("() => window.sent") == ["resumo-auditoria-2026-12-21.pdf", "%PDF-1.4"]
+                await page.evaluate("() => { delete window.pywebview; }")
+                await page.locator("[data-rank-open]").click()
+                assert await text("#sales-visible-count") == "2 vendas" and "Vendedor: Ana Teste" in await text("#filter-chips")
+                # "Copiar e marcar": desfaz uma marcação e cobra de novo pela loja.
+                await page.locator("#sales-rows .sale-item", has_text="Cliente Novo").click()
+                await page.locator("[data-followup=a_corrigir]").click()
+                await page.locator('.side-link[data-view="ranking"]').click()
+                await page.locator('[data-ranking-field="store"]').click()
+                await page.locator("[data-rank-charge]").click()
+                assert await text("#charge-mark") == "Copiar e marcar 1 como cobrada", await text("#charge-mark")
+                await page.locator("#charge-mark").click()
+                await page.wait_for_function("() => window.copied.includes('Loja: Loja Teste')")
+                await page.locator('.side-link[data-view="conferencia"]').click()
+                assert "Cobrado" in await tag("Cliente Novo")
+                if shots:
+                    await page.locator('.side-link[data-view="ranking"]').click()
+                    await page.locator("#theme-toggle").click()
+                    await page.screenshot(path=shots + "/ranking-escuro.png", full_page=True, animations="disabled")
+                    await page.locator("[data-rank-charge]").click()
+                    await page.screenshot(path=shots + "/cobranca-escuro.png", animations="disabled")
+                    await page.locator("#charge-close").click()
+                    await page.locator("#theme-toggle").click()
+                await page.set_viewport_size({"width": 390, "height": 844})
+                await page.locator('.mobile-view-nav [data-view="ranking"]').click()
+                assert await page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 1
+                if shots:
+                    await page.screenshot(path=shots + "/ranking-celular.png", full_page=True, animations="disabled")
+                await page.set_viewport_size({"width": 1360, "height": 900})
                 # O Excel leva as marcações.
                 await page.locator('.side-link[data-view="overview"]').click()
                 async with page.expect_download() as info:
@@ -191,7 +255,7 @@ async def run() -> None:
                 stored = await page.evaluate("async () => (await window.TelecelAuditStore.listFollowups()).map(item => item.note)")
                 assert "Texto final" in stored, stored
                 assert not errors, errors
-                print("OK: comparação entre duas auditorias, correção com responsável e observação, marcação em lista, aprovação do CBCF reaproveitada, agenda e Excel.")
+                print("OK: comparação entre duas auditorias, correção com responsável e observação, marcação em lista, aprovação do CBCF reaproveitada, agenda, ranking, cobrança, PDF e Excel.")
                 await browser.close()
         finally:
             server.shutdown()
