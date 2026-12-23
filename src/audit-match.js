@@ -301,8 +301,10 @@
     if (!raw || typeof raw !== "object") return "";
     let wanted = aliasSets.get(aliases);
     if (!wanted) { wanted = new Set(aliases.map(normalizeHeader)); aliasSets.set(aliases, wanted); }
-    for (const [key, value] of Object.entries(raw)) {
-      if (wanted.has(normalizeHeader(key)) && String(value ?? "").trim()) return String(value).trim();
+    for (const key of Object.keys(raw)) {
+      if (!wanted.has(normalizeHeader(key))) continue;
+      const value = String(raw[key] ?? "").trim();
+      if (value) return value;
     }
     return "";
   }

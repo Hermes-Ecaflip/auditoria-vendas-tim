@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.2.11 — 22/12/2026
+
+- **Auditoria muito mais rápida.** A regra de pacotes da 1.2.9 comparava cada pacote sem venda com todas as vendas e relia as datas a cada comparação. Um relatório real de cerca de 2.100 vendas levava 48 segundos; agora leva menos de 3 (na 1.2.8, eram 4).
+- Resultado idêntico ao da 1.2.10, venda por venda. Regras sem mudança (`2026.12.22-r23`).
+- Novo teste de volume com muitas colunas e pacotes sem venda, o caso que o teste anterior não cobria.
+
 ## 1.2.10 — 22/12/2026
 
 - Depois de se atualizar, o app abre na frente das outras janelas. Antes podia ficar atrás, só com o ícone piscando na barra de tarefas.

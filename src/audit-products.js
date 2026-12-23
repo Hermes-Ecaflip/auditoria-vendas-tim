@@ -30,8 +30,10 @@
   // Procura um campo na linha original usando possíveis nomes de cabeçalho.
   function rawField(raw, aliases) {
     if (!raw || typeof raw !== "object") return "";
-    for (const [key, value] of Object.entries(raw)) {
-      if (aliases.has(normalize(key)) && String(value ?? "").trim()) return String(value).trim();
+    for (const key of Object.keys(raw)) {
+      if (!aliases.has(normalize(key))) continue;
+      const value = String(raw[key] ?? "").trim();
+      if (value) return value;
     }
     return "";
   }
