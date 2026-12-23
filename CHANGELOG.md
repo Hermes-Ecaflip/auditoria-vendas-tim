@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.4.0 — 23/12/2026
+
+- **Controle de correção.** Cada venda com erro ou pendente pode ser marcada como A corrigir, Cobrado ou Corrigido, com responsável e observação. Dá para marcar a lista filtrada de uma vez. A marcação acompanha a venda nas próximas auditorias; se ela foi marcada como corrigida e o erro continua, o app avisa. Fica salva neste computador e, com login central, segue junto com a auditoria.
+- **Comparação com a auditoria anterior.** O app reconhece a mesma venda pelo pacote, pedido ou protocolo e mostra o que foi corrigido, o que continua com erro (e desde quando), o que voltou a ter erro e o que é novo. Vale também para as auditorias já salvas.
+- **Aprovação do CBCF reaproveitada.** Venda já aprovada no CBCF em auditoria anterior, com os mesmos dados e a evidência gravada, não é consultada de novo. Erros e pendências continuam sendo consultados.
+- **Agenda dos 15 dias.** Lista as vendas que ainda esperam a fidelização, com a data limite, das que já venceram às que estão no prazo, inclusive as de auditorias anteriores.
+- Filtros novos por correção e por mudança. O Excel ganhou as colunas "Comparação com a auditoria anterior", "Situação da correção" e "Responsável pela correção", e a observação anotada no app já sai preenchida.
+- Quando chega um resultado do CBCF, o painel da venda aberta não volta mais para o topo.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.3.0 — 23/12/2026
 
 - **Vendedor provável nas vendas "Não lançada no Datasys".** O Thalles informa a matrícula de quem criou o pacote. Quando pelo menos 3 vendas da mesma auditoria ligam a matrícula a um vendedor em 90% dos casos, o app mostra o nome com "(provável)"; senão, mostra só a matrícula. O Excel ganhou a coluna "Vendedor provável (matrícula no Thalles)". É uma sugestão: não muda o vendedor nem o resultado da venda.

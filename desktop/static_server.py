@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 ALLOWED_FILES = frozenset({
     "index.html", "apresentacao.html", "favicon.ico",
     "src/script.js", "src/styles.css",
-    "src/audit-store.js", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-engine.js", "src/audit-report.js",
+    "src/audit-store.js", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-engine.js", "src/audit-report.js", "src/audit-followup.js",
     "assets/telecel-logo.jpg", "assets/telecel-logo.png", "assets/telecel-logo.svg", "assets/both.svg",
     "vendor/xlsx-js-style.bundle.js", "vendor/SHEETJS-LICENSE.txt", "vendor/XLSX-JS-STYLE-LICENSE.txt",
 })

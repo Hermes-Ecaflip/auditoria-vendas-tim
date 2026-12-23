@@ -28,7 +28,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.3.0")
+app = FastAPI(title="Both Local Agent", version="1.4.0")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.

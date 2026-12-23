@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versões 1.2.1 a 1.3.0 (regras `2026.12.22-r23`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
+> **Versões 1.2.1 a 1.4.0 (regras `2026.12.22-r23`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
 > - plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente; a diferença fica no motivo (1.2.6);
 > - só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" = "TIM Black A 9 0"), em todos os planos; venda e pacote do mesmo cliente, linha, tipo e nome de plano, até 15 dias, são vinculados (1.2.5);
 > - venda duplicada;
@@ -74,6 +74,7 @@ O CBCF é uma fonte externa autenticada, acessada pelo navegador local do operad
 | `script.js` | Controlador da interface: seleção de arquivos, painel, filtros, detalhes, lote CBCF, histórico e sincronização central. Delega regras ao motor. |
 | `audit-engine.js` | Motor testável (sem DOM): leitura de planilhas, cabeçalhos, normalização, cruzamento, montagem do resultado, classificação final (`resultState`), totais e migração de auditorias antigas. |
 | `audit-report.js` | Montagem das planilhas Excel (Resumo, abas de auditoria, Instruções), cores e filtros. |
+| `audit-followup.js` | Mesma venda em auditorias diferentes: comparação, controle de correção, aprovação do CBCF reaproveitada e agenda dos 15 dias. Não muda o resultado das regras. |
 | `audit-match.js` | Regras reutilizáveis de vínculo entre fontes, elegibilidade, classificação, documentação, diagnósticos e exclusões. |
 | `audit-thales.js` | Deduplicação do Thalles e leitura de valores por cabeçalho. |
 | `audit-products.js` | Catálogo de acessórios TIM e regras para reconhecer produto por código ou nome comercial. |
@@ -978,6 +979,14 @@ Essas ações afetam somente o arquivo Excel exportado. Não alteram os arquivos
 
 ## 18. Histórico local, retomada e sincronização central
 
+### 18.0 Acompanhamento entre auditorias
+
+- **Mesma venda:** reconhecida só por ID do pacote, pedido do Datasys ou protocolo. Número que aparece em mais de uma venda da mesma auditoria não liga nenhuma.
+- **Comparação:** usa, entre as 15 auditorias salvas mais recentes, a última anterior que contém a venda.
+- **Aprovação reaproveitada:** só `fidelity_in_window`, com GSM, CPF/CNPJ, contrato, data da venda, data do pacote e tipo iguais, evidência gravada dentro da janela de 15 dias e motivo aceito pela tabela atual. Erros e pendências nunca são reaproveitados.
+- **Agenda:** vendas já consultadas com a janela aberta, só com fidelização de outro produto ou Fibra ainda não localizada. A data limite é o 15º dia.
+- **Correções:** guardadas no banco local `telecel-auditoria-correcoes`, com os números da venda e o que foi anotado, sem nome, CPF ou telefone. Não mudam o resultado da auditoria.
+
 ### 18.1 Histórico local
 
 O armazenamento local usa IndexedDB, banco `telecel-auditoria-local`, com:
@@ -1113,6 +1122,7 @@ Esta seção registra situações que não devem ser escondidas pela documentaç
 | Deduplicação Thalles | `audit-thales.js` | `tests/test_audit_thales.js` |
 | CBCF, contrato ou fidelidade | `both-local/agent.py`, `both-local/audit_helpers.py`, `audit-engine.js` | `tests/test_audit_helpers.py`, `tests/test_audit_pipeline.js` e homologação CBCF real |
 | Estados e classificações | `audit-engine.js` (`resultState`) | `tests/test_audit_pipeline.js` |
+| Acompanhamento e agenda | `audit-followup.js`, `audit-store.js` | `tests/test_acompanhamento.js`, `tests/ui_followup_smoke.py` |
 | Planilhas Excel | `audit-report.js` | `tests/test_excel_export.js`, `tests/test_audit_pipeline.js` |
 | Histórico local | `audit-store.js`, `audit-engine.js` (`migrateAuditRecord`) | `tests/ui_import_smoke.py`, `tests/test_audit_pipeline.js` |
 | Contas, lojas, histórico central | `server/app.py` e migrações | `tests/test_central_api.py` |

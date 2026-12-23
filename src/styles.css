@@ -676,3 +676,53 @@ button.issue-dynamic strong{white-space:nowrap;font-size:13px}
 :root[data-theme="dark"] .sale-item-status.error,:root[data-theme="dark"] .detail-fields .detail-errors b{color:#ff8f8d}
 :root[data-theme="dark"] .sale-item-status.ok{color:#7fd6a5}
 :root[data-theme="dark"] .sale-item-status:not(.ok):not(.error){color:#f2c67a}
+/* 1.4.0: acompanhamento das correções, comparação e agenda */
+.followup-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;padding:4px 14px 16px}
+.followup-groups h5,.agenda-title{margin:0 0 9px;font:700 13px var(--font)}
+.followup-chips{display:flex;flex-wrap:wrap;gap:8px}
+.followup-chips button{border:1px solid var(--line);border-radius:9px;background:none;color:inherit;padding:8px 11px;font:600 12px var(--font);cursor:pointer;text-align:left}
+.followup-chips button:hover{border-color:var(--orange)}
+.followup-chips b{font-size:15px;margin-right:3px}
+.followup-note{margin:9px 0 0;font-size:12px;line-height:1.5;color:#646c79}
+.followup-chips :is(.tag-corrigida,.tag-concluida,.tag-resolvida,.tag-corrigido) b{color:#13714a}
+.followup-chips :is(.tag-persiste,.tag-voltou,.tag-nova,.tag-nao_confirmado,.tag-a_corrigir) b{color:#b93235}
+.followup-chips :is(.tag-melhorou,.tag-cobrado) b{color:#96600d}
+.sale-tags{display:flex;flex-wrap:wrap;gap:4px}
+.sale-tag{margin-top:4px;padding:2px 6px;border-radius:5px;background:#eef0f3;color:#4b5361;font:700 10.5px var(--font)}
+.sale-tag:is(.tag-corrigido,.tag-corrigida){background:#e6f4ed;color:#13714a}
+.sale-tag.tag-cobrado{background:#fdf1dc;color:#875409}
+.sale-tag:is(.tag-nova,.tag-voltou,.tag-nao_confirmado){background:#fdeaea;color:#b02c2f}
+.followup-form{display:grid;gap:10px;margin:14px 0 16px;padding:12px;border:1px solid var(--line);border-radius:10px}
+.followup-form p,.followup-change{margin:0;font-size:12.5px;line-height:1.5}
+p.followup-change{margin:14px 0 12px}.followup-form p.followup-change{margin:0}
+.followup-alert{color:#b02c2f;font-weight:700}
+.followup-choices{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.followup-choices button{border:1px solid var(--line);border-radius:8px;background:none;color:inherit;padding:8px 4px;font:700 12px var(--font);cursor:pointer}
+.followup-choices button:hover{border-color:var(--orange)}
+.followup-choices button[aria-pressed=true]{background:var(--orange-dark);border-color:var(--orange-dark);color:#fff}
+.followup-fields{display:grid;gap:8px}
+.followup-fields label{display:grid;gap:4px;font-size:12px;color:#646c79}
+.followup-fields :is(input,textarea){width:100%;box-sizing:border-box;border:1px solid #d5d9e0;border-radius:8px;background:#fff;color:#20232b;padding:8px 9px;font:500 13px var(--font);resize:vertical}
+.sales-toolbar{flex-wrap:wrap;height:auto}
+.sales-toolbar .sales-search{flex:1 1 100%}
+#bulk-followup{margin-left:auto;max-width:190px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit;padding:6px 8px;font:600 12px var(--font)}
+.agenda-title{display:flex;gap:8px;align-items:center;margin:0;padding:18px 14px 9px}
+.agenda-title b{padding:2px 8px;border-radius:999px;background:#eef0f3;color:#4b5361;font-size:12px}
+.agenda-vencida b{background:#fdeaea;color:#b02c2f}.agenda-perto b{background:#fdf1dc;color:#875409}
+button.issue-dynamic.agenda-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;width:100%}
+.agenda-item>span{display:grid;gap:3px;min-width:0}.agenda-item :is(b,small){overflow-wrap:anywhere}
+#agenda-list>.followup-note{padding:0 14px 14px}
+.resume-audit{margin-top:10px}
+.agenda-item b{font-size:13px}.agenda-item small{font-size:12px}
+.agenda-item strong{text-align:right}.agenda-item strong small{display:block;font-weight:500}
+:root[data-theme="dark"] :is(.followup-form,.followup-chips button,.followup-choices button,#bulk-followup){border-color:#414957}
+:root[data-theme="dark"] :is(.followup-fields input,.followup-fields textarea,#bulk-followup){background:#292f3a;color:#edf0f5;border-color:#414957}
+:root[data-theme="dark"] :is(.followup-note,.followup-fields label){color:#b8c0cc}
+:root[data-theme="dark"] :is(.sale-tag,.agenda-title b){background:#333a47;color:#c6ced9}
+:root[data-theme="dark"] .sale-tag:is(.tag-corrigido,.tag-corrigida){background:#20392f;color:#a8e0bd}
+:root[data-theme="dark"] :is(.sale-tag.tag-cobrado,.agenda-perto b){background:#40331d;color:#f2c67a}
+:root[data-theme="dark"] :is(.sale-tag:is(.tag-nova,.tag-voltou,.tag-nao_confirmado),.agenda-vencida b){background:#43282a;color:#ffaba9}
+:root[data-theme="dark"] .followup-alert{color:#ff9d9b}
+:root[data-theme="dark"] .followup-chips :is(.tag-corrigida,.tag-concluida,.tag-resolvida,.tag-corrigido) b{color:#7fd6a5}
+:root[data-theme="dark"] .followup-chips :is(.tag-persiste,.tag-voltou,.tag-nova,.tag-nao_confirmado,.tag-a_corrigir) b{color:#ff8f8d}
+:root[data-theme="dark"] .followup-chips :is(.tag-melhorou,.tag-cobrado) b{color:#f2c67a}
