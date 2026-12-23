@@ -32,6 +32,10 @@ def show_error(message: str) -> None:
         pass
 
 
+def window_handle(window) -> int:
+    return int(window.native.Handle.ToInt64())
+
+
 # Resolve recursos tanto no projeto aberto quanto no executável empacotado.
 def resource_path(relative: str) -> Path:
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
@@ -64,17 +68,8 @@ class DesktopApi:
     # Auditoria concluída ou parada com o app em segundo plano: pisca na barra de tarefas e mostra a notificação.
     def notify(self, title: str, message: str) -> bool:
         try:
-            window = self._window
-            handle = int(window.native.Handle.ToInt64())
-
-            def open_app() -> None:
-                notifier.bring_to_front(handle)
-                if not notifier.is_in_front():
-                    # O Windows pode negar o foco a quem está em segundo plano; isto ao menos põe a janela na frente.
-                    window.on_top = True
-                    window.on_top = False
-
-            return notifier.notify(handle, title, message, open_app)
+            handle = window_handle(self._window)
+            return notifier.notify(handle, title, message, lambda: notifier.bring_to_front(handle))
         except Exception as exc:  # noqa: BLE001 - o aviso é um extra; a auditoria segue
             logging.getLogger("telecel-both").warning("Aviso do Windows não mostrado: %s", type(exc).__name__)
             return False
@@ -283,8 +278,7 @@ def main() -> int:
                     release_opening()
                     if updater.finish_update(app_version, data_dir) or had_splash:
                         # Depois da tela do Both, o Windows poderia deixar a janela atrás das outras.
-                        window.on_top = True
-                        window.on_top = False
+                        notifier.bring_to_front(window_handle(window))
                     updater.start_background(app_version, data_dir)
                 except Exception:
                     logger.exception("Falha ao concluir a atualização automática.")

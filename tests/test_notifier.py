@@ -43,6 +43,10 @@ class NotifierTests(unittest.TestCase):
     def test_outside_windows_does_nothing(self):
         self.assertFalse(notifier.notify(10, "a", "b", print))
 
+    def test_window_is_never_raised_through_pywebview(self):
+        # window.on_top a partir de outra linha de execução já travou o app com a janela presa no topo.
+        self.assertNotIn(".on_top", (ROOT / "desktop" / "launcher.py").read_text(encoding="utf-8"))
+
     def test_notice_is_silent_and_bundled(self):
         self.assertIn("NIIF_NOSOUND", (ROOT / "desktop" / "notifier.py").read_text(encoding="utf-8"))
         self.assertIn('"--hidden-import", "notifier"', (ROOT / "desktop" / "build-windows.ps1").read_text(encoding="utf-8"))

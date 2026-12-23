@@ -71,14 +71,22 @@ def flash(window_handle: int) -> None:
 
 
 def bring_to_front(window_handle: int) -> None:
+    """Põe a janela na frente das outras, sem deixá-la presa no topo.
+
+    Não usar window.on_top do pywebview: ele mexe na janela a partir de outra linha de execução e pode travar o app com a
+    janela por cima de tudo. Aqui os pedidos são assíncronos (nunca esperam a tela)."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32")
     for name in ("IsIconic", "SetForegroundWindow"):
         getattr(user32, name).argtypes = [wintypes.HWND]
-    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
     if user32.IsIconic(window_handle):
-        user32.ShowWindow(window_handle, 9)  # SW_RESTORE
+        user32.ShowWindowAsync(window_handle, 9)  # SW_RESTORE
+    # O Windows pode negar o foco a quem está em segundo plano; subir e soltar do topo ao menos põe a janela na frente.
+    for position in (-1, -2):  # HWND_TOPMOST, HWND_NOTOPMOST
+        user32.SetWindowPos(window_handle, position, 0, 0, 0, 0, 0x4000 | 0x10 | 0x2 | 0x1)  # ASYNC, NOACTIVATE, NOMOVE, NOSIZE
     user32.SetForegroundWindow(window_handle)
 
 

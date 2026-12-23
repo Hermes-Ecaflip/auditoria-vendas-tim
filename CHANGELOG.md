@@ -6,6 +6,7 @@
 - **Aviso no Windows quando a auditoria termina** e o app não está na frente: o ícone pisca na barra de tarefas e aparece uma notificação, sem som. Clicar nela abre o app. O mesmo aviso aparece se a consulta ao CBCF parar e precisar de alguém.
 - O aviso mostra só totais, nunca dados de clientes.
 - O logo não aparece mais com uma moldura preta ao abrir o app.
+- Corrigido um risco de o app travar com a janela presa por cima das outras logo depois de abrir.
 - Regras de auditoria sem mudança (`2026.12.22-r23`).
 
 ## 1.2.13 — 23/12/2026
