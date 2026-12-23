@@ -64,8 +64,17 @@ class DesktopApi:
     # Auditoria concluída ou parada com o app em segundo plano: pisca na barra de tarefas e mostra a notificação.
     def notify(self, title: str, message: str) -> bool:
         try:
-            handle = int(self._window.native.Handle.ToInt64())
-            return notifier.notify(handle, title, message, lambda: notifier.bring_to_front(handle))
+            window = self._window
+            handle = int(window.native.Handle.ToInt64())
+
+            def open_app() -> None:
+                notifier.bring_to_front(handle)
+                if not notifier.is_in_front():
+                    # O Windows pode negar o foco a quem está em segundo plano; isto ao menos põe a janela na frente.
+                    window.on_top = True
+                    window.on_top = False
+
+            return notifier.notify(handle, title, message, open_app)
         except Exception as exc:  # noqa: BLE001 - o aviso é um extra; a auditoria segue
             logging.getLogger("telecel-both").warning("Aviso do Windows não mostrado: %s", type(exc).__name__)
             return False
