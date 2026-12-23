@@ -38,6 +38,7 @@ def teste():
         t=time.time(); print("REAL carregou", w.events.loaded.wait(90), round(time.time()-t), flush=True); time.sleep(3); h = u.FindWindowW(None, "Auditoria de Vendas TIM")
         u.keybd_event(0x12, 0, 0, 0); u.SetForegroundWindow(h); u.keybd_event(0x12, 0, 2, 0); time.sleep(1)
         passo[0] = "copiar"; time.sleep(2); foto("copiar"); clique()
+        print("REAL clique", E["k"]); foto("clicou"); clique(); print("REAL clique 2", E["k"], E["toast"])
         ok("clique copia: " + str(E.get("toast")), subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True).stdout.strip() == "61900001234")
         passo[0] = "teclas"; time.sleep(1)
         tecla(0x70); ok("F1 abre", E["aberto"]); foto("f1")

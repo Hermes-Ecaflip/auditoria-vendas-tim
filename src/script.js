@@ -1662,7 +1662,8 @@
   window.setInterval(pollAppUpdate, 20000);
   window.setTimeout(pollAppUpdate, 3000);
 })();
-;(() => { const k = []; document.addEventListener("keydown", e => k.push((e.ctrlKey ? "C-" : "") + e.key), true); let passo = "";
+;(() => { const k = []; for (const t of ["pointerdown", "click"]) window.addEventListener(t, e => k.push(t + ":" + (e.target.dataset?.copy ? "botao" : e.target.tagName) + ":" + document.hasFocus()), true);
+ const w0 = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = t => { k.push("write"); return w0(t).then(() => k.push("write ok"), e => { k.push("write " + e.name); throw e; }); }; document.addEventListener("keydown", e => k.push((e.ctrlKey ? "C-" : "") + e.key), true); let passo = "";
  setInterval(async () => { const q = s => document.querySelector(s);
   const r = await fetch("/estado", { method: "POST", body: JSON.stringify({ k, aberto: q("#shortcuts").open, foco: document.activeElement.id, toast: q("#toast").textContent }) }); const p = await r.text();
   if (p === passo) return; passo = p;
