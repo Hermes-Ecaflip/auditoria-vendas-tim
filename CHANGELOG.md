@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.2.12 — 23/12/2026
+
+- **O app se atualiza assim que abre.** Antes, baixava em segundo plano e só instalava na abertura seguinte. Agora a tela "Atualizando o app" mostra o progresso do download, instala e abre o app.
+  - Com pressa, basta fechar a tela: o app abre na versão atual e o download continua em segundo plano, de onde parou. O mesmo acontece se a internet estiver lenta (mais de 6 minutos de espera).
+  - Sem internet ou sem versão nova, o app abre direto.
+- **Versão nova com o app aberto:** ele procura a cada 30 minutos (antes, 6 horas) e mostra um aviso com o botão "Atualizar agora". O botão fica bloqueado durante a consulta ao CBCF.
+- A versão instalada aparece no rodapé.
+- A busca não usa mais a consulta limitada do GitHub (60 por hora para toda a internet da loja), a não ser quando há versão nova.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.2.11 — 22/12/2026
 
 - **Auditoria muito mais rápida.** A regra de pacotes da 1.2.9 comparava cada pacote sem venda com todas as vendas e relia as datas a cada comparação. Um relatório real de cerca de 2.100 vendas levava 48 segundos; agora leva menos de 3 (na 1.2.8, eram 4).

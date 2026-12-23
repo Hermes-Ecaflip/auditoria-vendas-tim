@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import itertools
 import json
 import re
 import sys
@@ -28,6 +29,10 @@ def release(version="v1.3.0", **asset):
 
 class Response(io.BytesIO):
     status = 200
+    url = ""
+
+    def geturl(self):
+        return self.url
 
 
 class FakeGitHub:
@@ -36,6 +41,10 @@ class FakeGitHub:
 
     def __call__(self, url, headers=None, timeout=30):
         self.calls.append((url, dict(headers or {})))
+        if url == updater.LATEST_PAGE:
+            response = Response(b"")
+            response.url = f"https://github.com/{updater.REPOSITORY}/releases/tag/{self.latest['tag_name']}"
+            return response
         if url == updater.LATEST_URL:
             return Response(json.dumps(self.latest).encode())
         start = re.match(r"bytes=(\d+)-", (headers or {}).get("Range", ""))
@@ -78,7 +87,8 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(updater.read_state(self.data)["attempts"], 0)
         # Já baixada: não baixa de novo.
         self.assertIn("já baixada", updater.check_and_download("1.2.9", self.data, github))
-        self.assertEqual(sum(url != updater.LATEST_URL for url, _ in github.calls), 1)
+        self.assertEqual(sum(url.endswith(".exe") for url, _ in github.calls), 1)
+        self.assertEqual(sum(url == updater.LATEST_URL for url, _ in github.calls), 1, "API (limitada por hora) só com versão nova")
         self.assertEqual(updater.check_and_download("1.3.0", self.data, github), "sem versão nova")
 
     def test_download_resumes_and_survives_a_server_without_ranges(self):
@@ -155,11 +165,62 @@ class UpdaterTests(unittest.TestCase):
     def test_second_attempt_closes_the_first_splash_and_uses_another_profile(self):
         self.ready(attempts=1, splash=77)
         with mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_find_edge", return_value="/edge/msedge.exe"), \
-                mock.patch.object(updater, "_spawn", return_value=88) as spawn:
+                mock.patch.object(updater, "_spawn", return_value=mock.Mock(pid=88)) as spawn:
             self.assertTrue(updater.install_pending("1.2.9", self.data, self.page))
         close.assert_called_once_with(77)
         self.assertTrue(any(value.startswith("--user-data-dir=") and value.endswith("tela-2") for value in spawn.call_args_list[0].args[0]))
         self.assertEqual(updater.read_state(self.data)["splash"], 88)
+
+    def open_app(self, github, current="1.2.9", splash=77, closed=False):
+        window = mock.Mock(pid=77)
+        window.poll.return_value = 0 if closed else None
+        with mock.patch.object(updater, "show_splash", return_value=splash) as show, mock.patch.object(updater, "_splash", window), \
+                mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_spawn") as spawn:
+            leaving = updater.update_on_open(current, self.data, self.page, github)
+        return leaving, show.call_count, [call.args[0] for call in close.call_args_list if call.args[0]], spawn
+
+    def test_opening_downloads_and_installs_the_new_version_at_once(self):
+        leaving, shown, closed, spawn = self.open_app(FakeGitHub(release()))
+        self.assertTrue(leaving)
+        self.assertEqual((shown, closed), (1, []), "a mesma tela do download até o fim da instalação")
+        self.assertIn("/AUTOUPDATE=1", spawn.call_args.args[0])
+        self.assertEqual(updater.read_state(self.data)["splash"], 77)
+        self.assertIn('"fase": "instalando"', (updater.updates_dir(self.data) / updater.PROGRESS_NAME).read_text())
+
+    def test_opening_without_news_or_internet_is_immediate(self):
+        self.assertEqual(self.open_app(FakeGitHub(release("v1.2.9")))[:2], (False, 0))
+        self.assertEqual(self.open_app(mock.Mock(side_effect=OSError))[:2], (False, 0))
+        # Sem internet, mas com a versão já baixada: instala.
+        self.ready()
+        self.assertTrue(self.open_app(mock.Mock(side_effect=OSError))[0])
+
+    def test_closing_the_screen_or_slow_internet_opens_the_app_and_keeps_the_partial(self):
+        with mock.patch.object(updater, "CHUNK", 1000):
+            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()), closed=True)
+        self.assertFalse(leaving)
+        spawn.assert_not_called()
+        partial = updater.installer_path(self.data, "1.3.0").with_name("TelecelBothSetup-1.3.0.exe.part")
+        self.assertGreater(partial.stat().st_size, 0)
+        self.assertEqual(updater.ready_version("1.2.9", self.data), "")
+        with mock.patch.object(updater, "CHUNK", 1000), mock.patch.object(updater.time, "monotonic", side_effect=itertools.count(0, 25)):
+            leaving, _, closed, _ = self.open_app(FakeGitHub(release()))
+        self.assertEqual((leaving, closed), (False, [77]))
+        # O segundo plano continua de onde parou e avisa a interface.
+        github = FakeGitHub(release())
+        updater.check_and_download("1.2.9", self.data, github)
+        self.assertIn("Range", github.calls[-1][1])
+        self.assertEqual(updater.ready_version("1.2.9", self.data), "1.3.0")
+
+    def test_opening_without_screen_does_not_make_the_user_wait(self):
+        github = FakeGitHub(release())
+        self.assertFalse(self.open_app(github, splash=0)[0])
+        self.assertFalse(any(url.endswith(".exe") for url, _ in github.calls))
+
+    def test_version_that_failed_twice_is_not_downloaded_again_when_opening(self):
+        self.ready(attempts=updater.MAX_ATTEMPTS)
+        github = FakeGitHub(release())
+        self.assertFalse(self.open_app(github)[0])
+        self.assertEqual([url for url, _ in github.calls], [updater.LATEST_PAGE])
 
     def test_relaunched_app_does_not_inherit_pyinstaller_variables(self):
         with mock.patch.dict("os.environ", {"_PYI_ARCHIVE_FILE": "x", "_MEIPASS2": "y", "MANTIDA": "1"}):
@@ -176,7 +237,7 @@ class UpdaterTests(unittest.TestCase):
 
     def test_splash_page_is_self_contained_and_bundled(self):
         page = self.page.read_text(encoding="utf-8")
-        self.assertNotRegex(page, r"(?:src|href)=|https?://|fetch\(")
+        self.assertNotRegex(page, r"(?:src|href)=[\"']|https?://|fetch\(")
         build = (ROOT / "desktop" / "build-windows.ps1").read_text(encoding="utf-8")
         for name in ("'VERSION'", "desktop/atualizando.html", '"updater"'):
             self.assertIn(name, build)

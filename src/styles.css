@@ -540,3 +540,9 @@ html.theme-animating body *::after{
 .zoom-hint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1000;padding:9px 14px;border-radius:20px;background:#20232b;color:#fff;font:700 12px var(--font);box-shadow:0 8px 24px #0003;pointer-events:none}
 .zoom-hint[hidden]{display:none}
 :root[data-theme="dark"] .zoom-hint{background:#edf0f5;color:#171a21}
+
+/* Aviso de versão nova pronta para instalar (aplicativo Windows). */
+.update-notice{position:fixed;right:18px;bottom:18px;z-index:60;display:flex;align-items:center;flex-wrap:wrap;gap:10px;max-width:min(560px,calc(100vw - 36px));padding:14px 16px;border:1px solid #ffc8b2;border-radius:12px;background:#fff;color:var(--ink);font-size:13px;line-height:1.5;box-shadow:0 12px 34px #20232b26}
+.update-notice[hidden]{display:none}
+.update-notice>span{flex:1 1 220px}
+:root[data-theme="dark"] .update-notice{background:#242833;border-color:#5b4035;color:#f2f3f5}
