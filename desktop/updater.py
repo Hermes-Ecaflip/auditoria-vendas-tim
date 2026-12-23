@@ -181,7 +181,7 @@ def _download(info: dict[str, Any], data_dir: Path, opener, progress) -> Path:
                     written += len(block)
                     if written > info["size"]:
                         raise ValueError("Download maior que o informado.")
-                    stream.write(block)
+                    stream.write(block); time.sleep(0.02)  # só neste ramo de teste
                     if progress:
                         progress(written, info["size"])
     if partial.stat().st_size != info["size"]:
