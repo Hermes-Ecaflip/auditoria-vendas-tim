@@ -72,12 +72,20 @@ try {
 
   # Abertura comum, sem versão nova: a tela "Verificando atualizações" aparece, some, e o app fica na frente.
   # A segunda, com --no-update, serve só para comparar o tempo.
-  foreach ($round in 1..3) {
+  foreach ($round in 1..4) {
     $options = @{ FilePath = $app }; if ($round -eq 2) { $options.ArgumentList = "--no-update" }
+    if ($round -eq 4) {
+      # Edge que sobrou de uma tela anterior: a tela nova não pode ser entregue a ele nem ficar para trás.
+      $edge = @("${env:ProgramFiles(x86)}", "$env:ProgramFiles") | ForEach-Object { "$_/Microsoft/Edge/Application/msedge.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+      Start-Process $edge -ArgumentList "--app=about:blank", "--user-data-dir=`"$(Join-Path $updates 'tela-0')`"", "--no-first-run"
+      Start-Sleep -Seconds 5
+      $leftover = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like "*about:blank*tela-0*" })
+      if ($leftover.Count -eq 0) { throw "O Edge de teste não abriu." }
+    }
     $loads = Get-Loads; $start = Get-Date; $seen = $null
     Start-Process @options
     while ((Get-Loads) -le $loads -and ((Get-Date) - $start).TotalSeconds -lt 60) {
-      if (-not $seen -and (Get-Splash | Where-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle -gt 0 })) {
+      if ($null -eq $seen -and (Get-Splash | Where-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle -gt 0 })) {
         $seen = [math]::Round(((Get-Date) - $start).TotalSeconds, 1)
         Start-Sleep -Milliseconds 500; Save-Screen "0-verificando-$round"
       }
@@ -89,8 +97,10 @@ try {
     Save-Screen "0-abertura-$round"
     if (-not $plainLoaded) { throw "A página do app não carregou na abertura $round." }
     if ($round -ne 2) {
-      if (-not $seen) { throw "A tela de verificação não apareceu." }
+      # Na abertura 4 o Edge acabou de ser encerrado e demora mais: o app, já verificado, pode aparecer antes da tela.
+      if ($null -eq $seen -and $round -ne 4) { throw "A tela de verificação não apareceu." }
       if ((Get-Splash).Count -gt 0) { throw "A tela de verificação não foi fechada." }
+      if ($round -eq 4 -and (Get-Process -Id $leftover.ProcessId -ErrorAction SilentlyContinue)) { throw "O Edge que sobrou da tela anterior não foi encerrado." }
       $front = (Get-Process -Id ([Windows]::FrontToBack()[0])).ProcessName
       if ($front -ne "TelecelBoth") { throw "Depois da verificação, a janela da frente é $front." }
     }

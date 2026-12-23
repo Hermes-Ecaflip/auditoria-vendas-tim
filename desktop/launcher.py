@@ -24,12 +24,16 @@ import updater
 
 # Exibe uma mensagem nativa quando a inicialização do aplicativo falha.
 def show_error(message: str) -> None:
-    updater.close_opening()
+    updater.close_opening(app_data_dir())
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(0, message, "Auditoria Telecel", 0x10)
     except Exception:
         pass
+
+
+def app_data_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "Telecel" / "Both"
 
 
 def window_handle(window) -> int:
@@ -136,8 +140,7 @@ def main() -> int:
             return 1
 
     bundle = resource_path(".")
-    local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    data_dir = local_app_data / "Telecel" / "Both"
+    data_dir = app_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
     log_path = data_dir / "launcher.log"
     logger = logging.getLogger("telecel-both")
@@ -274,7 +277,7 @@ def main() -> int:
                 logger.exception("Falha ao exibir a janela do aplicativo.")
             if auto_update:
                 try:
-                    had_splash = updater.close_opening()
+                    had_splash = updater.close_opening(data_dir)
                     release_opening()
                     if updater.finish_update(app_version, data_dir) or had_splash:
                         # Depois da tela do Both, o Windows poderia deixar a janela atrás das outras.
@@ -333,5 +336,5 @@ if __name__ == "__main__":
     try:
         code = main()
     finally:
-        updater.close_opening()  # se o app não chegou a abrir, a tela não fica para trás
+        updater.close_opening(app_data_dir())  # se o app não chegou a abrir, a tela não fica para trás
     raise SystemExit(code)

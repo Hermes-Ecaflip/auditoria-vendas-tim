@@ -2,8 +2,8 @@
 
 1. Toda abertura mostra a tela do Both "Verificando atualizações". Se houver versão nova, a mesma tela mostra o
    download, confere o SHA-256 e instala em silêncio; o instalador reabre o app. Se não houver, a tela fica até a janela
-   do app aparecer. Fechar a tela (ou internet lenta) abre o app na versão atual, e o download continua em segundo
-   plano, de onde parou.
+   do app aparecer. O app só abre depois de atualizar, se o usuário fechar a tela ou se o download falhar; nesses dois
+   casos ele abre na versão atual e o download continua em segundo plano, de onde parou.
 2. Com o app aberto, procura de novo a cada 30 minutos, baixa em segundo plano e avisa na interface. A instalação só
    acontece se o usuário tocar em "Atualizar agora" ou na próxima abertura.
 
@@ -41,8 +41,8 @@ MAX_INSTALLER_BYTES = 2 * 1024 ** 3
 FIRST_CHECK_SECONDS = 20
 CHECK_INTERVAL_SECONDS = 30 * 60
 OPEN_CHECK_TIMEOUT = 6  # sem resposta do GitHub nesse tempo, o app abre sem esperar
-SPEED_SAMPLE_SECONDS = 20
-MAX_WAIT_SECONDS = 6 * 60  # download que levaria mais que isso não segura a abertura do app
+SCREEN_WAIT_SECONDS = 30  # tela que não aparece nesse tempo não segura a abertura do app
+SCREEN_TITLE = "Auditoria Telecel"  # <title> de atualizando.html
 CHUNK = 256 * 1024
 
 logger = logging.getLogger("telecel-both")
@@ -247,7 +247,7 @@ def _find_edge() -> str:
     return ""
 
 
-# Janela da tela de atualização aberta por este processo (para saber se o usuário a fechou).
+# Tela de atualização aberta por este processo.
 _splash: subprocess.Popen | None = None
 
 
@@ -266,12 +266,13 @@ def write_progress(data_dir: Path, **values: Any) -> None:
 def show_splash(page: Path, data_dir: Path, attempt: int = 0) -> int:
     """Abre a tela animada numa janela própria do Edge. A página é copiada: a pasta do app será substituída.
 
-    O perfil 0 é o da abertura (guardado, para a tela aparecer mais rápido). Cada tentativa de instalar usa outro: com o mesmo perfil, o Edge entrega a janela ao processo anterior e o número
-    guardado para fechar a tela deixa de valer."""
+    O perfil 0 é o da abertura (guardado, para a tela aparecer mais rápido); cada tentativa de instalar usa outro. Um Edge
+    que sobrou de uma tela anterior é encerrado antes, para não receber a janela nova."""
     global _splash
     edge = _find_edge()
     if not edge or not page.is_file():
         return 0
+    close_screens(data_dir)
     updates_dir(data_dir).mkdir(parents=True, exist_ok=True)
     local_page = updates_dir(data_dir) / SPLASH_NAME
     shutil.copyfile(page, local_page)
@@ -289,60 +290,133 @@ def show_splash(page: Path, data_dir: Path, attempt: int = 0) -> int:
     return _splash.pid
 
 
-def _has_window(pid: int) -> bool:
-    """O processo tem alguma janela visível (minimizada também conta)?"""
+def _is_screen(command_line: str, data_dir: Path) -> bool:
+    """O Edge usa a pasta da tela? Ao reabrir a si mesmo, ele muda as aspas de lugar: --user-data-dir="C:\\..."."""
+    plain = lambda text: text.replace('"', "").replace("/", "\\").lower()  # noqa: E731
+    return plain("--user-data-dir=" + str(updates_dir(data_dir) / "tela-")) in plain(command_line)
+
+
+def _edge_command_line(kernel, ntdll, handle: int) -> str:
+    """Linha de comando do processo, se ele for do Edge; senão, vazio."""
     import ctypes
     from ctypes import wintypes
-    user32, found = ctypes.WinDLL("user32"), []
+    name, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+    if not kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)) or not name.value.lower().endswith("\\msedge.exe"):
+        return ""
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ushort), ("maximum", ctypes.c_ushort), ("text", ctypes.c_void_p)]
+
+    data = ctypes.create_string_buffer(70000)
+    if ntdll.NtQueryInformationProcess(handle, 60, data, len(data), None):  # ProcessCommandLineInformation
+        return ""
+    value = UnicodeString.from_buffer(data)
+    return ctypes.wstring_at(value.text, value.length // 2) if value.text else ""
+
+
+def _find_screens(data_dir: Path, close: bool = False) -> bool:
+    """Há alguma tela de atualização visível (minimizada também conta)? Com `close`, encerra todas.
+
+    A tela é reconhecida pelo perfil do Edge que ela usa, e não pelo número do processo aberto: o Edge pode entregar a
+    janela a outro processo e sair na hora, e isso não quer dizer que o usuário a fechou."""
+    import ctypes
+    from ctypes import wintypes
+    kernel, ntdll, user32 = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll"), ctypes.WinDLL("user32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    # O título é exato: a janela comum do Edge termina com "- Microsoft Edge" e nunca é confundida com a tela.
+    windows = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(window, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(window):
-            found.append(window)
-        return not found
+        title, kind = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(80)
+        if user32.IsWindowVisible(window):
+            user32.GetWindowTextW(window, title, 80)
+            user32.GetClassNameW(window, kind, 80)
+            if title.value == SCREEN_TITLE and kind.value.startswith("Chrome_WidgetWin"):
+                windows.append(window)
+        return True
 
     user32.EnumWindows(visit, 0)
-    return bool(found)
+    if not close:
+        return bool(windows)
+    for window in windows:
+        user32.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE
+    # Encerra também o Edge que ficou sem janela, só o que usa a pasta desta tela.
+    pids, used = (wintypes.DWORD * 8192)(), wintypes.DWORD()
+    kernel.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(used))
+    for pid in pids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
+        handle = kernel.OpenProcess(0x101001, False, pid) if pid else None  # consultar, encerrar e esperar
+        if not handle:
+            continue
+        try:
+            if _is_screen(_edge_command_line(kernel, ntdll, handle), data_dir) and kernel.TerminateProcess(handle, 0):
+                kernel.WaitForSingleObject(handle, 2000)
+        finally:
+            kernel.CloseHandle(handle)
+    return bool(windows)
 
 
 class SplashWatch:
-    """Percebe que o usuário fechou a tela. O Edge pode continuar rodando sem janela: olhar só o processo não basta."""
+    """Percebe que o usuário fechou a tela."""
 
-    def __init__(self) -> None:
-        self.seen = False
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir, self.seen, self.started = data_dir, False, time.monotonic()
+
+    def start(self) -> None:
+        """Anota assim que a tela aparece: quem a fecha logo no começo, ainda na verificação, também é percebido."""
+        def wait() -> None:
+            while _splash is not None and not self.seen:
+                self.seen = self.visible() or self.seen
+                time.sleep(0.1)
+
+        threading.Thread(target=wait, name="both-tela", daemon=True).start()
+
+    def visible(self) -> bool:
+        try:
+            return _find_screens(self.data_dir)
+        except Exception as exc:  # noqa: BLE001 - na dúvida, a tela continua aberta: o app não abre por cima dela
+            logger.warning("Tela de atualização não consultada: %s.", type(exc).__name__)
+            return True
 
     def closed(self) -> bool:
         if _splash is None:
             return False
-        if _splash.poll() is not None:
-            return True
-        try:
-            visible = _has_window(_splash.pid)
-        except Exception:  # noqa: BLE001 - sem essa consulta, vale só o fim do processo
+        if self.visible():
+            self.seen = True
             return False
-        self.seen = self.seen or visible
-        return self.seen and not visible
+        if not self.seen:
+            return time.monotonic() - self.started > SCREEN_WAIT_SECONDS
+        time.sleep(0.5)  # confirma: a janela pode só estar trocando de processo
+        return not self.visible()
 
 
-def close_splash(pid: Any) -> None:
-    if not isinstance(pid, int) or pid <= 0 or sys.platform != "win32":
+def close_screens(data_dir: Path) -> None:
+    """Fecha qualquer tela de atualização, inclusive a que sobrou de outra abertura."""
+    if sys.platform != "win32":
         return
-    # Só fecha se o número ainda for de uma janela do Edge.
-    subprocess.run(["taskkill", "/F", "/T", "/FI", f"PID eq {pid}", "/FI", "IMAGENAME eq msedge.exe"], check=False,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        _find_screens(data_dir, close=True)
+    except Exception as exc:  # noqa: BLE001 - a tela é só visual
+        logger.warning("Tela de atualização não fechada: %s.", type(exc).__name__)
 
 
-def close_opening() -> bool:
+def close_opening(data_dir: Path) -> bool:
     """Fecha a tela aberta por este processo, se ainda houver. A tela de uma instalação em andamento não é fechada aqui."""
     global _splash
     if _splash is None:
         return False
-    close_splash(_splash.pid)
+    close_screens(data_dir)
     _splash = None
     return True
 
@@ -370,11 +444,12 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
     """Toda abertura: mostra a tela, procura, baixa e instala a versão nova. True = o app deve sair (o instalador o reabre).
 
     Com False, a tela continua até close_opening(), quando a janela do app aparece."""
-    started, watch, splash = time.monotonic(), SplashWatch(), 0
+    started, watch, splash = time.monotonic(), SplashWatch(data_dir), 0
     previous = read_state(data_dir)
     if "splash" not in previous:  # reaberto pelo instalador: a tela dele ainda está aberta
         write_progress(data_dir, fase="verificando")
         splash = _try_splash(page, data_dir)
+        watch.start()
     info, notice, postponed = None, "", False
     try:
         info = latest_release(current, data_dir, opener, OPEN_CHECK_TIMEOUT)
@@ -384,14 +459,14 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
         notice = "Não deu para verificar atualizações agora."
     if info and not installation_failed(data_dir, info["version"]) and ready_version(current, data_dir) != info["version"]:
         if not splash and "splash" in previous:
-            close_splash(previous["splash"])
             splash = _try_splash(page, data_dir)
+            watch.start()
         if splash:  # sem tela não se faz o usuário esperar o download
             postponed = not _download_on_open(info, data_dir, opener, watch)
             if postponed:
                 notice = "A versão " + info["version"] + " termina de baixar com o app aberto."
     if splash and watch.closed():  # com pressa: abre o app e deixa a instalação para depois
-        close_opening()
+        close_opening(data_dir)
         return False
     if not postponed and install_pending(current, data_dir, page, splash):
         return True
@@ -412,18 +487,15 @@ def _download_on_open(info: dict[str, Any], data_dir: Path, opener, watch: Splas
     version = info["version"]
     write_progress(data_dir, fase="baixando", versao=version, feito=0, total=info["size"])
     logger.info("Baixando a versão %s antes de abrir.", version)
-    started, first, shown = time.monotonic(), None, 0.0
+    shown = 0.0
 
     def progress(done: int, total: int) -> None:
-        nonlocal first, shown
+        nonlocal shown
         now = time.monotonic()
-        first = done if first is None else first
-        if watch.closed():
-            raise UpdatePostponed("tela fechada pelo usuário")
-        if now - started > SPEED_SAMPLE_SECONDS and (total - done) * (now - started) > max(done - first, 1) * MAX_WAIT_SECONDS:
-            raise UpdatePostponed("internet lenta")
         if now - shown > 0.4 or done == total:
             shown = now
+            if watch.closed():
+                raise UpdatePostponed("tela fechada pelo usuário")
             write_progress(data_dir, fase="baixando", versao=version, feito=done, total=total)
 
     try:
@@ -460,9 +532,8 @@ def install_pending(current: str, data_dir: Path, page: Path, splash: int = 0) -
     # A tentativa é gravada antes: se a instalação falhar, o app nunca fica preso tentando atualizar.
     state["attempts"] = attempts + 1
     write_state(data_dir, state)
-    close_splash(state.get("splash"))  # tela da tentativa anterior, se ficou aberta
     write_progress(data_dir, fase="instalando", versao=version)
-    if not splash:
+    if not splash:  # fecha a da tentativa anterior, se ficou aberta
         splash = _try_splash(page, data_dir, attempts + 1)
     state["splash"] = splash
     write_state(data_dir, state)
@@ -471,7 +542,7 @@ def install_pending(current: str, data_dir: Path, page: Path, splash: int = 0) -
         _spawn([str(installer), "/VERYSILENT" if splash else "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/AUTOUPDATE=1"])
     except Exception as exc:  # noqa: BLE001
         logger.error("Não foi possível iniciar a atualização: %s", type(exc).__name__)
-        close_splash(splash)
+        close_screens(data_dir)
         return False
     _splash = None  # a tela agora é da instalação: o app reaberto a fecha (finish_update)
     logger.info("Instalando a versão %s (tentativa %s).", version, attempts + 1)
@@ -493,7 +564,7 @@ def finish_update(current: str, data_dir: Path) -> bool:
     reopened = "splash" in state
     splash = state.pop("splash", 0)
     if splash:
-        close_splash(splash)
+        close_screens(data_dir)
     if reopened:
         write_state(data_dir, state)
     if not is_newer(state.get("version"), current):

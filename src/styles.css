@@ -526,8 +526,9 @@ html.theme-animating body *::after{
 :root[data-theme="dark"] .both-avatar .ba-badge circle{stroke:#242833}
 /* Painel: seis indicadores (total, aprovadas, com erro, pendentes, ignoradas, conclusão real) e aviso
    de qual auditoria está na tela (atual ou aberta do histórico). */
-.metrics{grid-template-columns:repeat(6,minmax(0,1fr))}
-@media(max-width:1280px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* 6 colunas só quando cabem (1080px); senão, 3. Pela largura real do painel: o zoom do app não muda o @media. */
+.metrics{grid-template-columns:repeat(auto-fit,minmax(max(min(100%/3 - 12px,(1080px - 100%)*999),100%/6 - 12px),1fr))}
+.metric-icon{flex:none}
 @media(max-width:650px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .icon-gray{background:#eef0f3;color:#59616e}
 .icon-navy{background:#e9ebf3;color:#242833}
@@ -559,3 +560,6 @@ html.theme-animating body *::after{
 .update-notice[hidden]{display:none}
 .update-notice>span{flex:1 1 220px}
 :root[data-theme="dark"] .update-notice{background:#242833;border-color:#5b4035;color:#f2f3f5}
+
+/* A moldura de foco só aparece para quem navega com o Tab: ao abrir ou voltar para o app, o Windows marca o logo sozinho. */
+:root:not(.keyboard) :is(a,button,summary,[tabindex]):focus-visible{outline:none}

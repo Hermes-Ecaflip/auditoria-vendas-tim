@@ -160,13 +160,22 @@ async def run() -> None:
                 assert await page.evaluate("() => localStorage.getItem('telecel-zoom')") == "100"
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
-                # Foco automático da janela (sem teclado nem mouse) não marca o logo; pelo teclado continua marcando.
+                # O foco que o Windows põe no logo, ao abrir ou ao voltar para o app, não desenha moldura; o Tab desenha.
                 other = await browser.new_page()
                 await other.goto(page.url, wait_until="load")
-                await other.evaluate("document.querySelector('a.brand').focus()")
-                assert await other.evaluate("document.activeElement === document.body")
+                outline = "() => { document.querySelector('a.brand').focus(); return getComputedStyle(document.activeElement).outlineStyle; }"
+                assert await other.evaluate(outline) == "none"
                 await other.keyboard.press("Tab")
-                assert await other.evaluate("document.activeElement !== document.body")
+                assert await other.evaluate("() => getComputedStyle(document.activeElement).outlineStyle") != "none"
+                await other.evaluate("() => window.dispatchEvent(new Event('blur'))")
+                assert await other.evaluate(outline) == "none"
+                # Cartões do topo: nunca espremidos, nem com o zoom do app.
+                for width, zoom in ((1330, 1), (1330, 1.3), (1920, 1), (1920, 1.5), (960, 1), (400, 1)):
+                    await other.set_viewport_size({"width": width, "height": 860})
+                    sizes = await other.evaluate("""zoom => { document.documentElement.style.zoom = zoom;
+                        return [...document.querySelectorAll('.metric')].map(card => [card.offsetWidth, card.querySelector('small').scrollWidth - card.querySelector('small').clientWidth, card.querySelector('.metric-icon').offsetWidth, card.offsetTop]); }""", zoom)
+                    rows = {size[3] for size in sizes}
+                    assert all(size[1] <= 0 and size[2] >= 26 for size in sizes) and len(rows) in (1, 2, 3), (width, zoom, sizes)
                 await other.close()
                 # Sem trabalho o Both dorme; ao terminar, o app pede o aviso do Windows uma vez, só com totais.
                 assert await page.locator("#cbc-bot [data-both-avatar]").get_attribute("data-state") == "sleeping"

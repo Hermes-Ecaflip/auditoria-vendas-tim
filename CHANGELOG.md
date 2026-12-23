@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 1.2.15 — 23/12/2026
+
+- **O app só abre depois de atualizar** (ou se você fechar a tela de atualização, ou se o download falhar). Em alguns computadores ele abria junto com a tela, que ficava parada em 0%: o Edge entregava a tela a outro processo dele e o app achava que ela tinha sido fechada.
+- Internet lenta não abre mais o app sozinha no meio do download: para não esperar, basta fechar a tela.
+- A tela de atualização que sobrou de uma abertura anterior é fechada.
+- A moldura preta em volta do logo não aparece mais nem ao voltar para o app depois de usar outra janela.
+- Os cartões do topo não ficam mais espremidos com o zoom do app ou em telas médias.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.2.14 — 23/12/2026
 
 - **O Both da tela da auditoria agora é o desenho oficial**, maior e animado: dorme quando não há trabalho, gira os anéis durante a auditoria, acorda e chama quando precisa do login, mostra o problema quando algo para e comemora quando termina.
