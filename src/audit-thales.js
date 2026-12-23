@@ -9,9 +9,19 @@
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase().replace(/[^a-z0-9]/g, "");
   const text = value => String(value ?? "").trim();
+  // Os cabeçalhos se repetem em todas as linhas da planilha: cada um é normalizado uma vez só.
+  const headerNames = new Map();
+  const headerName = header => {
+    let name = headerNames.get(header);
+    if (name === undefined) {
+      if (headerNames.size > 5000) headerNames.clear();
+      headerNames.set(header, name = normalize(header));
+    }
+    return name;
+  };
   const valueByHeader = (row, name) => {
-    const wanted = normalize(name);
-    const key = Object.keys(row?.raw || {}).find(header => normalize(header) === wanted);
+    const wanted = headerName(name);
+    const key = Object.keys(row?.raw || {}).find(header => headerName(header) === wanted);
     return key ? text(row.raw[key]) : "";
   };
   const packageKey = row => text(row?.saleId || valueByHeader(row, "ID do pacote")).toUpperCase();
@@ -28,7 +38,7 @@
   // AAAAMMDDHHMMSS. Vazio quando não há data/hora reconhecível.
   function timestampOf(row) {
     for (const header of ["Data da Transação", "Data de Criação"]) {
-      const value = row?.raw ? Object.entries(row.raw).find(([key]) => normalize(key) === normalize(header))?.[1] : undefined;
+      const value = row?.raw ? row.raw[Object.keys(row.raw).find(key => headerName(key) === headerName(header))] : undefined;
       if (value === undefined || value === null || value === "") continue;
       if (value instanceof Date && !Number.isNaN(value.getTime())) {
         const pad = number => String(number).padStart(2, "0");

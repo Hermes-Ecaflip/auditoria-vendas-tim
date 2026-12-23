@@ -1155,13 +1155,25 @@
   // informados, mesmo IMEI e mesmo serial (IMEI ou serial igual dispensa comparar o plano). A liberação pode acontecer dias depois, sem limite. Green de outra linha, de
   // outro plano ou de outro tipo é outro pacote: não aprova a venda.
   function resolveResubmittedPackages(results, thallesContracts, allThallesRows) {
-    const dayOf = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN; };
+    const days = new Map();
+    const dayOf = iso => {
+      if (!days.has(iso)) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+        days.set(iso, m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / 86400000 : NaN);
+      }
+      return days.get(iso);
+    };
     const packageIdOf = item => clean(Thales().valueByHeader(item, "ID DO PACOTE")) || ("linha " + (item.sheetRow || item.sourceRow || "?"));
     const describe = item => packageIdOf(item) + " (" + (clean(item.status) || "sem status") + ")";
     const valuesOf = (rows, key) => new Set(rows.map(item => item[key]).filter(Boolean));
     // Compara um campo identificador: true = igual, false = diferente, null = falta em uma das fontes.
     const compare = (rows, item, key) => { const values = valuesOf(rows, key); return !values.size || !item[key] ? null : values.has(item[key]); };
-    const stampOf = item => String(packageRecency(item) || item.createdDateISO || item.saleDateISO || "").replace(/\D/g, "").padEnd(14, "0");
+    // Cada pacote é comparado com muitas vendas: a data/hora é lida uma vez só.
+    const stamps = new Map();
+    const stampOf = item => {
+      if (!stamps.has(item)) stamps.set(item, String(packageRecency(item) || item.createdDateISO || item.saleDateISO || "").replace(/\D/g, "").padEnd(14, "0"));
+      return stamps.get(item);
+    };
     const saleDistance = (row, item) => {
       const distance = Math.abs(dayOf(item.saleDateISO || item.createdDateISO) - dayOf(row.saleDate));
       return Number.isNaN(distance) ? Infinity : distance;
@@ -1274,13 +1286,26 @@
       if (!["plano", "fibra"].includes(kind)) return compare(rows, item, "imeiKey") === true || compare(rows, item, "accessorySerialKey") === true;
       return !isGreen(item) || kind === "fibra" || samePlanOperation(sale.__dsRows, [item]) || samePlanOperation(sale.__thRows, [item]);
     };
+    // Só vendas com a mesma linha ou o mesmo CPF/CNPJ podem cobrir o pacote: índice em vez de comparar todas com todas.
+    const indexSales = sales => {
+      const byKey = new Map();
+      sales.forEach((sale, order) => new Set(sale.__dsRows.concat(sale.__thRows).flatMap(item => [item.gsmKey && "g" + item.gsmKey, item.cpfCnpjKey && "c" + item.cpfCnpjKey]))
+        .forEach(key => { if (key) byKey.set(key, (byKey.get(key) || []).concat({ sale, order })); }));
+      return row => {
+        const found = new Map();
+        row.__thRows.forEach(item => ["g" + item.gsmKey, "c" + item.cpfCnpjKey].forEach(key => (byKey.get(key) || []).forEach(entry => found.set(entry.order, entry.sale))));
+        return [...found].sort((a, b) => a[0] - b[0]).map(entry => entry[1]);
+      };
+    };
+    const approvedNear = indexSales(approved);
+    const freeNear = indexSales(resolved.filter(sale => sale.transactionMatched !== true && sale.__dsRows.length));
     resolved.forEach(row => {
       if (row.transactionMatched === true || row.__dsRows.length || !row.__thRows.length) return;
       // Venda livre da mesma linha e tipo no Datasys: o pacote pode ser dela.
-      const free = resolved.some(sale => sale.transactionMatched !== true && sale.__dsRows.length && sale.eligibleKind === row.eligibleKind &&
+      const free = freeNear(row).some(sale => sale.eligibleKind === row.eligibleKind &&
         row.__thRows.some(item => sameLine(sale.__dsRows, item, row.eligibleKind === "fibra") && saleDistance(sale, item) <= REPEAT_WINDOW_DAYS - 1));
       if (free) return;
-      const sale = approved.find(item => row.__thRows.every(entry => coveredBy(item, entry, row)));
+      const sale = approvedNear(row).find(item => row.__thRows.every(entry => coveredBy(item, entry, row)));
       if (!sale) return;
       row.supersededByApproved = row.__thRows.some(isGreen) ? "pacote_refeito" : "pacote_substituido";
       sale.matchType += "; outro pacote da mesma linha, não contado: " + row.__thRows.map(item => describe(item) + (clean(item.plan) ? ", plano " + clean(item.plan) : "")).join("; ");

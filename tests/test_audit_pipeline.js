@@ -49,6 +49,8 @@ function run(sales, options = {}) {
   const thallesSheets = [{ sheetName: "Original", matrix: thallesOriginal }];
   const copies = sales.filter(item => item.sheet === "copy" || item.sheet === "both");
   if (copies.length) thallesSheets.push({ sheetName: "Cópia", matrix: [TH_HEADERS, ...copies.flatMap(item => item.th)] });
+  if (options.extraColumns) [datasys, ...thallesSheets.map(sheet => sheet.matrix)].forEach(matrix =>
+    matrix.forEach((line, index) => { matrix[index] = line.concat(options.extraColumns.map(name => index ? "texto" : name)); }));
   const audit = Engine.runAudit({ datasysSheet: { sheetName: "RELTOTALATIVACOESExport", matrix: datasys }, thallesSheets });
   if (options.cbcf) applyCbcf(audit.results, options.cbcf);
   return audit;
@@ -816,6 +818,17 @@ test("V1", "20.000 vendas (≈40.000 linhas) processadas em tempo aceitável e s
   assert.equal(summary.released + summary.error + summary.pending, 15000);
   assert.ok(seconds < 30, "auditoria lenta demais: " + seconds.toFixed(1) + "s");
   console.log("  volume: 20.000 vendas em " + seconds.toFixed(2) + "s");
+});
+test("V3", "Muitos pacotes sem venda e planilha com muitas colunas não deixam a auditoria lenta", () => {
+  const items = [];
+  for (let index = 0; index < 3000; index++) items.push(sale({ cpf: "111" + String(index).padStart(8, "0"), datasys: index % 2 ? [] : [ATIV], thalles: [TH_ATIV] }));
+  const extraColumns = Array.from({ length: 60 }, (_, index) => "Coluna de observação nº " + index);
+  const started = process.hrtime.bigint();
+  const audit = run(items, { extraColumns });
+  const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+  assert.equal(audit.results.length, 3000);
+  assert.ok(seconds < 12, "auditoria lenta demais: " + seconds.toFixed(1) + "s");
+  console.log("  pacotes sem venda: 3.000 em " + seconds.toFixed(2) + "s");
 });
 test("V2", "Auditorias simultâneas não compartilham estado", async () => {
   const a = [sale({ datasys: [DEVICE], thalles: [TH_DEVICE] })];
