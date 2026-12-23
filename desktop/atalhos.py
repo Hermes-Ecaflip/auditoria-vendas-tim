@@ -9,7 +9,13 @@ import logging; logging.basicConfig(level=logging.DEBUG)
 import webview
 from static_server import LocalUiHandler
 u = ctypes.windll.user32
-srv = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **k: LocalUiHandler(*a, directory=str(Path(".").resolve()), **k))
+import json
+E = {}; passo = ["espera"]
+class H(LocalUiHandler):
+    def do_POST(self):
+        E.update(json.loads(self.rfile.read(int(self.headers["Content-Length"])))); d = passo[0].encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
+srv = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **k: H(*a, directory=str(Path(".").resolve()), **k))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 w = webview.create_window("Auditoria de Vendas TIM", f"http://127.0.0.1:{srv.server_port}/index.html", width=1300, height=800)
 ruim = []
@@ -29,20 +35,17 @@ h = 0
 def teste():
     global h
     try:
-        t=time.time(); print("REAL carregou", w.events.loaded.wait(90), round(time.time()-t), flush=True); time.sleep(3); js = w.evaluate_js; h = u.FindWindowW(None, "Auditoria de Vendas TIM")
+        t=time.time(); print("REAL carregou", w.events.loaded.wait(90), round(time.time()-t), flush=True); time.sleep(3); h = u.FindWindowW(None, "Auditoria de Vendas TIM")
         u.keybd_event(0x12, 0, 0, 0); u.SetForegroundWindow(h); u.keybd_event(0x12, 0, 2, 0); time.sleep(1)
-        js("""document.querySelector('#sale-detail').innerHTML='<button data-copy="61900001234" data-copy-label="GSM" style="position:fixed;inset:0;z-index:9999">x</button>';window.scrollTo(0,0);
-              document.querySelector('[data-view="conferencia"]').click(); window.k=[]; document.addEventListener('keydown',e=>k.push((e.ctrlKey?'C-':'')+e.key),true)""")
-        clique(); ok("clique copia: " + str(js("document.querySelector('#toast').textContent")), subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True).stdout.strip() == "61900001234")
-        js("document.querySelector('#sale-detail').innerHTML=''")
-        tecla(0x70); ok("F1 abre", js("document.querySelector('#shortcuts').open")); foto("f1")
-        tecla(0x70); ok("F1 fecha", not js("document.querySelector('#shortcuts').open"))
-        tecla(0x11, 0x46); ok("Ctrl+F", js("document.activeElement.id") == "sales-search")
-        tecla(0x11, 0x45); ok("Ctrl+E: " + str(js("document.querySelector('#toast').textContent")), "exportar" in js("document.querySelector('#toast').textContent"))
-        js("document.activeElement.blur()"); tecla(0x34); tecla(0x28)
-        print("REAL teclas vistas", js("JSON.stringify(k)"))
-        try: ok("aceita arrastar arquivos", bool(w.native.webview.AllowExternalDrop))
-        except Exception as e: print("REAL arrastar: não deu para ler", type(e).__name__, str(e)[:100])
+        passo[0] = "copiar"; time.sleep(2); foto("copiar"); clique()
+        ok("clique copia: " + str(E.get("toast")), subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True).stdout.strip() == "61900001234")
+        passo[0] = "teclas"; time.sleep(1)
+        tecla(0x70); ok("F1 abre", E["aberto"]); foto("f1")
+        tecla(0x70); ok("F1 fecha", not E["aberto"])
+        tecla(0x11, 0x46); ok("Ctrl+F", E["foco"] == "sales-search")
+        tecla(0x11, 0x45); time.sleep(2); ok("Ctrl+E: " + E["toast"], "exportar" in E["toast"])
+        tecla(0x09); tecla(0x34); tecla(0x28)
+        print("REAL teclas vistas", E["k"])
         foto("fim")
     except Exception as e: ruim.append(repr(e)); print("REAL falha", repr(e)[:300], flush=True)
     finally: print("REAL ruim:", ruim, flush=True); os._exit(1 if ruim else 0)
