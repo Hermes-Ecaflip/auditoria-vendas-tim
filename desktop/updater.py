@@ -290,6 +290,12 @@ def show_splash(page: Path, data_dir: Path, attempt: int = 0) -> int:
     return _splash.pid
 
 
+def _is_screen(command_line: str, data_dir: Path) -> bool:
+    """O Edge usa a pasta da tela? Ao reabrir a si mesmo, ele muda as aspas de lugar: --user-data-dir="C:\\..."."""
+    plain = lambda text: text.replace('"', "").replace("/", "\\").lower()  # noqa: E731
+    return plain("--user-data-dir=" + str(updates_dir(data_dir) / "tela-")) in plain(command_line)
+
+
 def _edge_command_line(kernel, ntdll, handle: int) -> str:
     """Linha de comando do processo, se ele for do Edge; senão, vazio."""
     import ctypes
@@ -347,7 +353,6 @@ def _find_screens(data_dir: Path, close: bool = False) -> bool:
     for window in windows:
         user32.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE
     # Encerra também o Edge que ficou sem janela, só o que usa a pasta desta tela.
-    marker = ("--user-data-dir=" + str(updates_dir(data_dir) / "tela-")).lower()
     pids, used = (wintypes.DWORD * 8192)(), wintypes.DWORD()
     kernel.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(used))
     for pid in pids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
@@ -355,7 +360,7 @@ def _find_screens(data_dir: Path, close: bool = False) -> bool:
         if not handle:
             continue
         try:
-            if marker in _edge_command_line(kernel, ntdll, handle).lower() and kernel.TerminateProcess(handle, 0):
+            if _is_screen(_edge_command_line(kernel, ntdll, handle), data_dir) and kernel.TerminateProcess(handle, 0):
                 kernel.WaitForSingleObject(handle, 2000)
         finally:
             kernel.CloseHandle(handle)

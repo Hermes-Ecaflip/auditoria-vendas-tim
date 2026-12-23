@@ -290,6 +290,14 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse(leaving)
         spawn.assert_not_called()
 
+    def test_leftover_screen_is_recognized_and_other_edges_are_not(self):
+        folder = Path("C:/Users/Loja Teste/AppData/Local/Telecel/Both")
+        for line in (r'msedge.exe "--user-data-dir=C:\Users\Loja Teste\AppData\Local\Telecel\Both\updates\tela-0" --no-first-run',
+                     r'"C:\Edge\msedge.exe" --user-data-dir="C:\Users\Loja Teste\AppData\Local\Telecel\Both\updates\tela-1"'):
+            self.assertTrue(updater._is_screen(line, folder), line)
+        for line in ("", r'"C:\Edge\msedge.exe" --profile-directory=Default', r'msedge.exe "--user-data-dir=C:\Users\Loja Teste\AppData\Local\Microsoft\Edge\User Data"'):
+            self.assertFalse(updater._is_screen(line, folder), line)
+
     def test_screen_title_matches_the_page(self):
         # A tela é reconhecida pelo título: mudar um sem o outro faria o app abrir por cima dela.
         page = (ROOT / "desktop" / "atualizando.html").read_text(encoding="utf-8")
