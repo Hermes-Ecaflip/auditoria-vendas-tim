@@ -1427,6 +1427,13 @@
     }, 10000);
   }, 1800);
 
+  // Ao abrir, a janela do Windows marca sozinha o primeiro link (moldura em volta do logo). Só o teclado ou o mouse marcam.
+  let userActed = false;
+  ["keydown", "pointerdown"].forEach(name => document.addEventListener(name, () => { userActed = true; }, { capture: true, once: true }));
+  const dropAutomaticFocus = () => { if (!userActed && document.activeElement !== document.body) document.activeElement?.blur(); };
+  document.addEventListener("focusin", dropAutomaticFocus);
+  dropAutomaticFocus();
+
   // Versão instalada (rodapé) e aviso de versão nova baixada com o app aberto. Só o aplicativo Windows tem a ponte.
   if (appVersion) $("#app-version").textContent = " · Versão " + appVersion;
   let postponedVersion = "";

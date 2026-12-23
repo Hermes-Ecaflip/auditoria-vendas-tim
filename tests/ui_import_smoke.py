@@ -160,6 +160,14 @@ async def run() -> None:
                 assert await page.evaluate("() => localStorage.getItem('telecel-zoom')") == "100"
                 await page.locator("#datasys-file").set_input_files(str(test_data / "datasys.xlsx"))
                 await page.locator("#thalles-file").set_input_files(str(test_data / "thalles.csv"))
+                # Foco automático da janela (sem teclado nem mouse) não marca o logo; pelo teclado continua marcando.
+                other = await browser.new_page()
+                await other.goto(page.url, wait_until="load")
+                await other.evaluate("document.querySelector('a.brand').focus()")
+                assert await other.evaluate("document.activeElement === document.body")
+                await other.keyboard.press("Tab")
+                assert await other.evaluate("document.activeElement !== document.body")
+                await other.close()
                 # Sem trabalho o Both dorme; ao terminar, o app pede o aviso do Windows uma vez, só com totais.
                 assert await page.locator("#cbc-bot [data-both-avatar]").get_attribute("data-state") == "sleeping"
                 await page.evaluate("""() => { window.notices = []; window.pywebview = { api: { notify: async (...args) => { window.notices.push(args); return true; } } }; }""")
