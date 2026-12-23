@@ -211,6 +211,21 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("Range", github.calls[-1][1])
         self.assertEqual(updater.ready_version("1.2.9", self.data), "1.3.0")
 
+    def test_edge_running_without_its_window_counts_as_closed(self):
+        # Janela ainda não apareceu, apareceu e foi fechada, com o processo do Edge ainda vivo.
+        with mock.patch.object(updater, "CHUNK", 1000), mock.patch.object(updater, "_has_window", side_effect=[False, True] + [False] * 999):
+            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()))
+        self.assertEqual((leaving, closed), (False, [77]))
+        spawn.assert_not_called()
+
+    def test_screen_closed_at_the_end_never_installs_invisibly(self):
+        # A janela some depois do último bloco: a versão fica pronta, mas o app abre.
+        with mock.patch.object(updater, "_has_window", side_effect=[True, False]):
+            leaving, _, _, spawn = self.open_app(FakeGitHub(release()))
+        self.assertFalse(leaving)
+        spawn.assert_not_called()
+        self.assertEqual(updater.ready_version("1.2.9", self.data), "1.3.0")
+
     def test_opening_without_screen_does_not_make_the_user_wait(self):
         github = FakeGitHub(release())
         self.assertFalse(self.open_app(github, splash=0)[0])

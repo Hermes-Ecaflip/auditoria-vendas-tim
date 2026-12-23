@@ -287,6 +287,45 @@ def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> i
     return _splash.pid
 
 
+def _has_window(pid: int) -> bool:
+    """O processo tem alguma janela visível (minimizada também conta)?"""
+    import ctypes
+    from ctypes import wintypes
+    user32, found = ctypes.WinDLL("user32"), []
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(window, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(window):
+            found.append(window)
+        return not found
+
+    user32.EnumWindows(visit, 0)
+    return bool(found)
+
+
+class SplashWatch:
+    """Percebe que o usuário fechou a tela. O Edge pode continuar rodando sem janela: olhar só o processo não basta."""
+
+    def __init__(self) -> None:
+        self.seen = False
+
+    def closed(self) -> bool:
+        if _splash is None:
+            return False
+        if _splash.poll() is not None:
+            return True
+        try:
+            visible = _has_window(_splash.pid)
+        except Exception:  # noqa: BLE001 - sem essa consulta, vale só o fim do processo
+            return False
+        self.seen = self.seen or visible
+        return self.seen and not visible
+
+
 def close_splash(pid: Any) -> None:
     if not isinstance(pid, int) or pid <= 0 or sys.platform != "win32":
         return
@@ -329,13 +368,13 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
     if not splash:
         return install_pending(current, data_dir, page)  # sem tela não se faz o usuário esperar o download
     logger.info("Baixando a versão %s antes de abrir.", info["version"])
-    started, first, shown = time.monotonic(), None, 0.0
+    started, first, shown, watch = time.monotonic(), None, 0.0, SplashWatch()
 
     def progress(done: int, total: int) -> None:
         nonlocal first, shown
         now = time.monotonic()
         first = done if first is None else first
-        if _splash is not None and _splash.poll() is not None:
+        if watch.closed():
             raise UpdatePostponed("tela fechada pelo usuário")
         if now - started > SPEED_SAMPLE_SECONDS and (total - done) * (now - started) > max(done - first, 1) * MAX_WAIT_SECONDS:
             raise UpdatePostponed("internet lenta")
@@ -345,6 +384,8 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
 
     try:
         _download_new(info, data_dir, lambda url, headers=None: opener(url, headers, 15), progress)
+        if watch.closed():  # fechada no fim do download: nunca instala sem a tela, o app pareceria não abrir
+            raise UpdatePostponed("tela fechada pelo usuário")
     except Exception as exc:  # noqa: BLE001 - qualquer falha abre o app; o segundo plano continua o download
         logger.warning("Atualização adiada: %s.", exc if isinstance(exc, UpdatePostponed) else type(exc).__name__)
         close_splash(splash)
