@@ -25,6 +25,7 @@ try {
   Espera "Baixando a versão 1.2.11 antes de abrir" 60
   $lim = (Get-Date).AddSeconds(20); while ((Tela).Count -eq 0 -and (Get-Date) -lt $lim) { Start-Sleep -Milliseconds 100 }
   $p = Get-Process -Id (Tela)[0].ProcessId; while ($p.MainWindowHandle -eq 0 -and (Get-Date) -lt $lim) { Start-Sleep -Milliseconds 100; $p.Refresh() }
+  Start-Sleep 4
   Write-Host "REAL fechou a janela: $($p.CloseMainWindow())"
   Espera "Atualização adiada: tela fechada" 30
   Espera "DOM inicial carregado" 60
