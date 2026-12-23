@@ -4,6 +4,7 @@ from ctypes import wintypes
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, "desktop")
+import faulthandler; faulthandler.dump_traceback_later(75, exit=True)
 import logging; logging.basicConfig(level=logging.DEBUG)
 import webview
 from static_server import LocalUiHandler
