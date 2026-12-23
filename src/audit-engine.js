@@ -1875,6 +1875,42 @@
     return scope;
   }
 
+  // Vendedor provável das vendas sem vendedor (ex.: "Não lançada no Datasys"): o Thalles informa a matrícula de quem
+  // criou o pacote. A matrícula só vira nome quando pelo menos 3 vendas identificadas da mesma auditoria a ligam a um
+  // vendedor em 90% dos casos. É uma sugestão para a cobrança: não muda o vendedor da venda nem o resultado.
+  const SELLER_MIN_SALES = 3, SELLER_MIN_SHARE = 0.9, UNKNOWN_SELLER = "Não identificado";
+  const hasSeller = row => Boolean(clean(row.seller)) && row.seller !== UNKNOWN_SELLER;
+  function suggestSellers(results, thallesBySource) {
+    const creatorOf = row => {
+      const rows = [...(row.sourceRows?.thalles || []), ...(row.sourceRows?.thallesSuperseded || [])];
+      const creators = uniqueValues(rows.map(id => thallesBySource.get(Number(id))).filter(Boolean),
+        item => clean(Thales().valueByHeader(item, "Usuário criador do pacote")).toLowerCase());
+      return creators.length === 1 ? creators[0] : "";
+    };
+    const salesByCreator = new Map();
+    const unknown = [];
+    results.forEach(row => {
+      const creator = creatorOf(row);
+      if (!creator) return;
+      if (!hasSeller(row)) { unknown.push([row, creator]); return; }
+      if (!salesByCreator.has(creator)) salesByCreator.set(creator, new Map());
+      const sellers = salesByCreator.get(creator);
+      sellers.set(row.seller, (sellers.get(row.seller) || 0) + 1);
+    });
+    unknown.forEach(([row, creator]) => {
+      row.packageCreator = creator;
+      const sellers = [...(salesByCreator.get(creator) || new Map()).entries()].sort((a, b) => b[1] - a[1]);
+      const total = sellers.reduce((sum, entry) => sum + entry[1], 0);
+      if (total >= SELLER_MIN_SALES && sellers[0][1] / total >= SELLER_MIN_SHARE) row.sellerSuggestion = sellers[0][0];
+    });
+  }
+  // Texto do vendedor na tela: o nome dos relatórios, o provável (sempre identificado como tal) ou a matrícula.
+  function sellerLabel(row) {
+    if (hasSeller(row)) return row.seller;
+    if (row.sellerSuggestion) return row.sellerSuggestion + " (provável)";
+    return row.packageCreator ? "Matrícula " + row.packageCreator + " (Thalles)" : row.seller || UNKNOWN_SELLER;
+  }
+
   function runAudit({ datasysSheet, thallesSheets, policy }) {
     const documentationPolicy = DOCUMENTATION_POLICIES.includes(policy?.documentation) ? policy.documentation : DEFAULT_DOCUMENTATION_POLICY;
     const M = Match();
@@ -1939,6 +1975,7 @@
       if (associated && row.sourceRows.datasys.length) row.sourceRows.datasysAssociated = associated;
     });
     markPossibleDuplicates(results);
+    suggestSellers(results, thallesBySource);
     results.forEach(row => { row.documentationPolicy = documentationPolicy; });
     annotateCbcfEligibility(results);
     const ignoredList = [
@@ -2107,6 +2144,35 @@
     }
     if (!selected.length) throw new Error("Não encontrei uma aba de dados compatível em " + fileName + ".");
     return { sheets: selected, ignoredSheets: sheets.filter(sheet => !selected.includes(sheet)).map(sheet => sheet.sheetName) };
+  }
+
+  // Reconhece de qual sistema é um relatório pelo cabeçalho (arquivos arrastados para a janela). Lê só o começo do
+  // arquivo. Devolve "Datasys", "Thalles" ou "" (não reconhecido, ex.: o próprio Excel exportado pela auditoria).
+  const SOURCE_MARKERS = {
+    Thalles: ["iddopacote", "idpacote", "msisdn", "statusdetalhado", "statustimcapture", "historicodealteracoes", "usuariocriadordopacote"],
+    Datasys: ["pedido", "numeropv", "datapedido", "filial", "fonecliente", "grupoestoque", "modalidadevenda", "modalidadedevenda", "planohabilitacao", "planooperadora"]
+  };
+  function detectReportSource(XLSX, bytes, fileName) {
+    const extension = validateUploadFile({ name: fileName, size: bytes.byteLength ?? bytes.length });
+    let matrices;
+    const fromWorkbook = workbook => (workbook.SheetNames || []).map(name =>
+      XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: "", raw: false, blankrows: false }));
+    if (sniffSpreadsheet(bytes, extension) === "text") {
+      const text = decodeText(bytes);
+      matrices = /^\s*<(html|table|!doctype)/i.test(text) ? fromWorkbook(XLSX.read(text, { type: "string", raw: true, sheetRows: 15 }))
+        : [splitCsv(text.split(/\r?\n/, 15).join("\n"))];
+    } else matrices = fromWorkbook(XLSX.read(bytes, { type: "array", sheetRows: 15 }));
+    const scores = { Datasys: 0, Thalles: 0 };
+    for (const matrix of matrices) {
+      const { rows, headerIndex } = findHeaderRow(matrix);
+      const headers = (rows[headerIndex] || []).map(normalize);
+      if (headers.includes("idauditoria")) return "";
+      Object.entries(SOURCE_MARKERS).forEach(([source, markers]) => {
+        scores[source] = Math.max(scores[source], markers.filter(marker => headers.includes(marker)).length);
+      });
+    }
+    if (scores.Datasys === scores.Thalles) return "";
+    return scores.Datasys > scores.Thalles ? "Datasys" : "Thalles";
   }
 
   // Atualiza auditorias salvas por versões anteriores para o esquema atual.
@@ -2283,6 +2349,6 @@
     CBCF_ERROR_LABELS, CBCF_BLOCKED_LABELS, freezeResultStates, applyCbcfBatchResponse, cbcfEvidenceFromItem, markPossibleDuplicates, buildDatasysOnlyResults,
     DOCUMENTATION_POLICIES, DEFAULT_DOCUMENTATION_POLICY, setDocumentationPolicy, annotateCbcfEligibility, REPEAT_WINDOW_DAYS,
     thallesDocumentationEvidence, documentationEvidenceOf, thallesStatusClass, selectEffectivePackages, concludeUnmatched,
-    validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, MAX_UPLOAD_BYTES
+    validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, detectReportSource, sellerLabel, MAX_UPLOAD_BYTES
   };
 });

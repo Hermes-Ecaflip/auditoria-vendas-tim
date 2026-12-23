@@ -689,7 +689,7 @@ test("X1", "Excel completo: Resumo + 8 abas (inclui Ignorados) + Instruções, c
   const buffer = XLSX.write(workbook, { bookType: "xlsx", type: "buffer" });
   const read = XLSX.read(buffer, { type: "buffer" });
   assert.deepEqual(read.SheetNames, ["Resumo", "Vendas conferidas", "Divergências", "Pendências", "Registros exclusivos Datasys",
-    "Registros exclusivos Thales", "Duplicidades", "Ignorados", "Instruções"]);
+    "Registros exclusivos Thalles", "Duplicidades", "Ignorados", "Instruções"]);
   const headers = XLSX.utils.sheet_to_json(read.Sheets["Vendas conferidas"], { header: 1 })[0];
   for (const column of ["Cliente", "Linha do cliente (GSM)", "CPF/CNPJ do cliente", "Contrato do cliente", "Loja", "Vendedor", "Operação",
     "Plano", "Protocolo / ordem Siebel", "ID do pacote Thalles", "IMEI do aparelho", "Serial do acessório", "Situação", "Motivo / evidência", "Ação recomendada",

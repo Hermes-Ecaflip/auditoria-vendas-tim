@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.15";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.3.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -91,7 +91,7 @@
     else if (key === "-" || key === "_" || event.code === "NumpadSubtract") { event.preventDefault(); applyZoom(zoomLevel - ZOOM_STEP, true); }
     else if (key === "0" || event.code === "Numpad0") { event.preventDefault(); applyZoom(100, true); }
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", status: "", gsm: "", customer: "", protocol: "", operation: "", origin: "" }, auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "" }, auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
   // ============================================================
   // 2. CONEXÃO COM A API CENTRAL E AUTENTICAÇÃO
   // ============================================================
@@ -227,7 +227,7 @@
         protocol: row.transactionId || row.saleId || "", operation: row.operation || row.modality || "",
         status: row.status || "" };
     });
-    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: [state.datasysFile?.name, state.thallesFile?.name].filter(Boolean), schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates, ignoredList: state.ignoredList || [] };
+    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: state.fileNames || [], schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates, ignoredList: state.ignoredList || [] };
   }
   // Salva o estado atual da auditoria no armazenamento local.
   async function persistAudit() {
@@ -351,8 +351,19 @@
       return [];
     }
   }
+  // Situação da auditoria ao lado do histórico (muda junto com o botão de retomada).
+  function renderAuditState() {
+    const stateLabel = $("#table-state");
+    if (stateLabel) {
+      const auditLabels = { running: "AUDITORIA EM ANDAMENTO", paused: "AUDITORIA PAUSADA", review: "REVISÃO NECESSÁRIA", complete: "AUDITORIA CONCLUÍDA" };
+      stateLabel.textContent = !state.analyzed ? "AGUARDANDO ARQUIVOS"
+        : state.readOnlyHistory ? "HISTÓRICO · REGRAS ANTERIORES (SOMENTE LEITURA)"
+        : (auditLabels[state.auditStatus] || "DADOS IMPORTADOS");
+    }
+  }
   // Atualiza a disponibilidade do botão de retomada.
   function updateResumeButton() {
+    renderAuditState();
     const button = $("#resume-audit");
     if (!button) return;
     const remaining = hasResumableAuditRows();
@@ -451,6 +462,7 @@
       }
       if (!audit) return;
       audit = Engine.migrateAuditRecord(audit);
+      state.fileNames = Array.isArray(audit.files) ? audit.files : []; state.importOpen = false; resetFilters();
       state.restoredFromHistory = true; state.auditUpdatedAt = audit.updatedAt || null;
       state.auditId = audit.id; state.auditCreatedAt = audit.createdAt; state.auditStatus = audit.status === "running" ? "paused" : (audit.status || "paused");
       state.auditRevision = Number(audit.revision || 1);
@@ -495,13 +507,12 @@
     const buffer = new Uint8Array(await file.arrayBuffer());
     return Engine.readWorkbook(XLSX, buffer, file.name, source);
   }
-  // Atualiza o nome e o estado visual do arquivo selecionado.
-  function updateFileLabel(input, labelId, card) {
-    const file = input.files && input.files[0];
-    $(labelId).textContent = file ? file.name : "Selecionar arquivo";
-    $(card).classList.toggle("is-ready", Boolean(file));
-    if (input.id === "datasys-file") state.datasysFile = file;
-    if (input.id === "thalles-file") state.thallesFile = file;
+  // Guarda o relatório escolhido (botão ou arrastado) e atualiza o cartão dele.
+  function setReportFile(source, file) {
+    const id = source === "Datasys" ? "datasys-file" : "thalles-file";
+    $("#" + id + "-name").textContent = file ? file.name : "Selecionar arquivo";
+    $('label[for="' + id + '"]').classList.toggle("is-ready", Boolean(file));
+    state[source === "Datasys" ? "datasysFile" : "thallesFile"] = file;
     $("#analyze-files").disabled = !(state.datasysFile && state.thallesFile);
     state.analyzed = false;
     state.pendingRows = [];
@@ -516,11 +527,68 @@
     state.auditCreatedAt = null; state.restoredFromHistory = false; state.auditUpdatedAt = null;
     const historySelect = $("#audit-history"); if (historySelect) historySelect.value = "";
     updateDashboard();
-    $("#import-status").textContent = state.datasysFile && state.thallesFile ? "Os relatórios Datasys e Thales foram selecionados. Pronto para conferir." : "Selecione os relatórios Datasys e Thales para iniciar a conferência.";
+    $("#import-status").textContent = state.datasysFile && state.thallesFile
+      ? "Os dois relatórios foram selecionados. Clique em Conferir vendas."
+      : "Falta o relatório " + (state.datasysFile ? "Thalles" : state.thallesFile ? "Datasys" : "Datasys e o Thalles") + " para iniciar a conferência.";
   }
-  $("#datasys-file")?.addEventListener("change", event => updateFileLabel(event.target, "#datasys-file-name", 'label[for="datasys-file"]'));
-  $("#thalles-file")?.addEventListener("change", event => updateFileLabel(event.target, "#thalles-file-name", 'label[for="thalles-file"]'));
+  $("#datasys-file")?.addEventListener("change", event => setReportFile("Datasys", event.target.files?.[0] || null));
+  $("#thalles-file")?.addEventListener("change", event => setReportFile("Thalles", event.target.files?.[0] || null));
+  $("#import-toggle")?.addEventListener("click", () => { state.importOpen = !state.importOpen; renderImportPanel(); });
+  // Com resultado na tela, a área de importação vira uma faixa com os nomes dos arquivos.
+  function renderImportPanel() {
+    const compact = state.analyzed && !state.importOpen;
+    $("#vendas").classList.toggle("has-results", state.analyzed);
+    $("#vendas").classList.toggle("import-collapsed", compact);
+    $("#import-compact").hidden = !state.analyzed;
+    $("#import-files").textContent = (state.fileNames || []).join(" + ") || "Nomes não registrados no histórico";
+    $("#import-toggle").textContent = compact ? "↑ Importar outros relatórios" : "Fechar";
+    $("#import-toggle").setAttribute("aria-expanded", String(!compact));
+    const loaded = state.analyzed ? "Lido nesta auditoria" : "Aguardando relatório";
+    $("#datasys-source-state").textContent = state.datasysFile && !state.analyzed ? "Selecionado" : loaded;
+    $("#thalles-source-state").textContent = state.thallesFile && !state.analyzed ? "Selecionado" : loaded;
+  }
 
+  // Arquivos arrastados para qualquer lugar da janela: cada um é reconhecido pelo cabeçalho.
+  const dropOverlay = $("#drop-overlay");
+  const draggingFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+  window.addEventListener("dragover", event => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    dropOverlay.hidden = false;
+  });
+  window.addEventListener("dragleave", event => { if (!event.relatedTarget) dropOverlay.hidden = true; });
+  window.addEventListener("drop", event => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault(); // sem isto a janela do app abriria o arquivo no lugar da auditoria
+    dropOverlay.hidden = true;
+    receiveDroppedFiles([...event.dataTransfer.files]).catch(error => showToast(error.message));
+  });
+  async function receiveDroppedFiles(files) {
+    if (!files.length) return;
+    if (state.auditStatus === "running" || state.cbcfRun?.running) { showToast("Espere a auditoria em andamento terminar para trocar os relatórios."); return; }
+    if (files.length > 2) { showToast("Solte só os dois relatórios: Datasys e Thalles."); return; }
+    showToast("Reconhecendo os relatórios...");
+    await ensureXlsx();
+    const found = {}, problems = [];
+    for (const file of files) {
+      let source = "";
+      try {
+        Engine.validateUploadFile(file);
+        source = Engine.detectReportSource(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
+        if (!source) problems.push("Não reconheci " + file.name + ". Use os botões para escolher o relatório.");
+      } catch (error) { problems.push(error.message); }
+      if (source && found[source]) problems.push("Os dois arquivos parecem ser do " + source + ".");
+      else if (source) found[source] = file;
+    }
+    if (problems.length) { showToast(problems.join(" ")); return; }
+    Object.entries(found).forEach(([source, file]) => {
+      $(source === "Datasys" ? "#datasys-file" : "#thalles-file").value = "";
+      setReportFile(source, file);
+    });
+    showToast(Object.keys(found).join(" e ") + (files.length > 1 ? " reconhecidos." : " reconhecido."));
+    if (!$("#analyze-files").disabled) $("#analyze-files").focus({ preventScroll: true });
+    $(".import-workspace").scrollIntoView({ block: "center" });
+  }
 
   // ============================================================
   // 6. PAINEL, FILTROS E APRESENTAÇÃO DOS RESULTADOS
@@ -568,21 +636,53 @@
     const noteNode = $(id + "-note");
     if (noteNode && note) noteNode.textContent = note;
   }
-  // Renderiza avisos e problemas que precisam de atenção.
+  // Motivos de uma venda com erro ou pendente, pelo título (o texto antes dos dois-pontos), sem repetir.
+  // Os detalhes de cada venda (números, datas) ficam no painel da venda.
+  function rowReasons(row) {
+    const category = categoryOf(row);
+    if (category === "released") return [];
+    const texts = category === "error" && row.errors?.length ? row.errors : [resultState(row).label];
+    return [...new Set(texts.map(text => {
+      const [title, detail] = String(text).split(/:\s*/, 2);
+      return detail && /^status /i.test(detail) ? title + ": " + detail : title;
+    }))];
+  }
+  const matchesReason = (row, reason) => categoryOf(row) === reason.category && rowReasons(row).includes(reason.text);
+  // Listas de motivos (erros, pendentes e os principais na visão geral). Clicar abre as vendas do motivo.
   function renderIssues() {
-    const counts = new Map();
+    const counts = { error: new Map(), pending: new Map() }, sales = { error: 0, pending: 0 };
     state.results.forEach(row => {
-      if (categoryOf(row) !== "error") return;
-      const reasons = row.errors?.length ? row.errors : [row.cbcfSaleCheck?.label || resultState(row).label];
-      reasons.forEach(error => counts.set(error, (counts.get(error) || 0) + 1));
+      const category = categoryOf(row);
+      if (!counts[category]) return;
+      sales[category] += 1;
+      rowReasons(row).forEach(text => counts[category].set(text, (counts[category].get(text) || 0) + 1));
     });
-    const container = $("#issue-list");
-    const entries = [...counts.entries()].sort((a,b) => b[1]-a[1]);
-    $("#issue-count").textContent = state.results.reduce((sum,row)=>sum+row.errors.length,0) + " ocorrências";
-    container.innerHTML = entries.length ? entries.map(([name,count]) => {
-      const isError = !name.toLowerCase().includes("sem baixa");
-      return '<div class="issue-dynamic"><span class="issue-symbol '+(isError?'red':'amber')+'">'+(isError?'!':'＋')+'</span><span><b>'+escapeHtml(name)+'</b><small>Encontrado no cruzamento dos relatórios</small></span><strong>'+count+'</strong></div>';
-    }).join("") : '<div class="empty-state">Nenhuma divergência encontrada nos campos identificados.</div>';
+    const entriesOf = category => [...counts[category].entries()].map(([text, count]) => ({ category, text, count })).sort((a, b) => b.count - a.count);
+    const plural = count => count + (count === 1 ? " venda" : " vendas");
+    const html = (entries, empty) => entries.length ? entries.map(item =>
+      '<button type="button" class="issue-dynamic" data-reason-category="' + item.category + '" data-reason="' + escapeHtml(item.text) + '"><span class="issue-symbol ' +
+      (item.category === "error" ? 'red">!' : 'amber">◷') + '</span><span><b>' + escapeHtml(item.text) + '</b><small>' +
+      (item.category === "error" ? "Com erro" : "Pendente") + '</small></span><strong>' + plural(item.count) + ' ›</strong></button>').join("")
+      : '<div class="empty-state">' + (state.analyzed ? empty : "Importe os relatórios para ver os motivos.") + '</div>';
+    const errors = entriesOf("error"), pending = entriesOf("pending");
+    $("#issue-count").textContent = plural(sales.error);
+    $("#pending-reason-count").textContent = plural(sales.pending);
+    $("#issue-list").innerHTML = html(errors, "Nenhuma venda com erro.");
+    $("#pending-list").innerHTML = html(pending, "Nenhuma venda pendente.");
+    $("#top-issues").innerHTML = html([...errors, ...pending].sort((a, b) => b.count - a.count).slice(0, 5), "Nenhuma venda com erro ou pendente.");
+  }
+  // Abre a lista já filtrada por situação e, se houver, por motivo.
+  function openSales(category, reason = null) {
+    if (!state.results.length) return;
+    resetFilters();
+    state.filters.reason = reason;
+    state.category = category;
+    state.search = ""; $("#sales-search").value = "";
+    state.visibleLimit = 100; state.selectedSale = null;
+    activateView("conferencia");
+    renderRows();
+    $("#sales-rows").scrollTop = 0;
+    $("#filter-panel").scrollIntoView({ block: "start" });
   }
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[char]));
@@ -596,12 +696,14 @@
   function filteredResults() {
     return state.results.filter(row =>
       (!state.filters.store || row.store === state.filters.store) &&
-      (!state.filters.seller || row.seller === state.filters.seller) &&
-      (!state.filters.status || categoryOf(row) === state.filters.status) &&
+      (!state.filters.seller || (row.sellerSuggestion || row.seller) === state.filters.seller) &&
       (!state.filters.gsm || normalize(row.gsm).includes(normalize(state.filters.gsm))) &&
       (!state.filters.customer || customerMatches(row, state.filters.customer)) &&
-      (!state.filters.protocol || row.protocol === state.filters.protocol) &&
+      (!state.filters.protocol || normalize(row.protocol + " " + Report.salesOrdersOf(row)).includes(normalize(state.filters.protocol))) &&
       (!state.filters.operation || row.operation === state.filters.operation) &&
+      (!state.filters.from || (row.saleDate && row.saleDate >= state.filters.from)) &&
+      (!state.filters.to || (row.saleDate && row.saleDate <= state.filters.to)) &&
+      (!state.filters.reason || matchesReason(row, state.filters.reason)) &&
       (!state.filters.origin || row.source === state.filters.origin));
   }
   // Cliente: parte do nome (sem acento/caixa) ou, com 3+ dígitos, parte do CPF/CNPJ.
@@ -613,26 +715,44 @@
   // Preenche os filtros da interface com as categorias disponíveis.
   function populateFilters() {
     [["#filter-store","store","Todas as lojas"],["#filter-seller","seller","Todos os vendedores"],
-      ["#filter-protocol","protocol","Todos os protocolos"],["#filter-operation","operation","Todas as operações"],
+      ["#filter-operation","operation","Todas as operações"],
       ["#filter-origin","source","Todas as origens"]].forEach(([selector,key,placeholder]) => {
+      const filterKey = key === "source" ? "origin" : key;
       const select=$(selector); if(!select) return;
-      const values=[...new Set(state.results.map(row=>row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
-      const previous=state.filters[key];
+      const values=[...new Set(state.results.map(row=>key==="seller" ? row.sellerSuggestion || row.seller : row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+      const previous=state.filters[filterKey];
       select.innerHTML='<option value="">'+placeholder+'</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'">'+escapeHtml(value)+'</option>').join("");
-      select.value=values.includes(previous)?previous:""; state.filters[key]=select.value;
+      select.value=values.includes(previous)?previous:""; state.filters[filterKey]=select.value;
     });
   }
+  const FILTER_FIELDS = { store: "Loja", seller: "Vendedor", operation: "Operação", from: "A partir de", to: "Até", origin: "Origem", customer: "Cliente", gsm: "GSM", protocol: "Protocolo" };
+  function resetFilters() {
+    Object.keys(FILTER_FIELDS).forEach(key => { state.filters[key] = ""; $("#filter-" + key).value = ""; });
+    state.filters.reason = null;
+  }
+  // Mostra os filtros ligados acima da lista; clicar em um deles o remove.
+  function renderFilterChips(count) {
+    const active = Object.entries(FILTER_FIELDS).filter(([key]) => state.filters[key])
+      .map(([key, label]) => [key, label + ": " + (key === "from" || key === "to" ? brDate(state.filters[key]) : state.filters[key])]);
+    if (state.filters.reason) active.unshift(["reason", "Motivo: " + state.filters.reason.text]);
+    $("#filter-count").textContent = "Mostrando " + count + " de " + state.results.length + " vendas";
+    $("#filter-active").hidden = !active.length;
+    $("#filter-active").textContent = String(active.length);
+    $("#filter-chips").hidden = !active.length;
+    $("#filter-chips").innerHTML = active.map(([key, text]) => '<button type="button" data-clear-filter="' + key + '" title="Remover este filtro">' + escapeHtml(text) + ' <span aria-hidden="true">✕</span></button>').join("") +
+      '<button type="button" class="text-button" id="clear-filters">Limpar filtros</button>';
+  }
+  const brDate = iso => /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) ? iso.split("-").reverse().join("/") : String(iso || "");
   // Atualiza o gráfico do painel com os registros filtrados.
   function updateChart(rows) {
     const total=rows.length, released=rows.filter(row=>categoryOf(row)==="released").length, errors=rows.filter(row=>categoryOf(row)==="error").length, pending=total-released-errors;
-    const pct=value=>total?Math.round(value/total*100):0, a=pct(released), b=pct(errors);
+    const pct=value=>Engine.safePercent(value,total), a=total?released/total*100:0, b=total?errors/total*100:0;
     const donut=$("#audit-donut");
     if(donut) donut.style.background=total?'conic-gradient(#168454 0% '+a+'%, #c83f42 '+a+'% '+(a+b)+'%, #d99b2b '+(a+b)+'% 100%)':'conic-gradient(#eceef1 0% 100%)';
     $("#chart-center-total").textContent=total; $("#chart-total").textContent=total+" vendas";
-    $("#chart-released").textContent=released+" · "+pct(released)+"%";
-    $("#chart-errors").textContent=errors+" · "+pct(errors)+"%";
-    $("#chart-pending").textContent=pending+" · "+pct(pending)+"%";
-    $("#filter-count").textContent="Mostrando "+total+" de "+state.results.length+" vendas";
+    $("#chart-released").textContent=released+" · "+pct(released);
+    $("#chart-errors").textContent=errors+" · "+pct(errors);
+    $("#chart-pending").textContent=pending+" · "+pct(pending);
   }
   function resultState(row) {
     return Engine.resultState(row, state.cbcfByGsm);
@@ -680,25 +800,27 @@
   function visibleRows() {
     const query = normalize(state.search);
     return filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) &&
-      (!query || normalize([row.id,row.customer,row.gsm,row.cpfCnpj,row.contract,row.store,row.seller,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
+      (!query || normalize([row.id,row.customer,row.gsm,row.cpfCnpj,row.contract,row.store,row.seller,row.sellerSuggestion,row.packageCreator,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
   }
   const serialLabel = row => row.serialType === "imei" ? "IMEI" : row.serialType === "accessory_serial" ? "Serial do acessório" : row.serialType === "iccid" ? "ICCID" : "Identificador";
   // Renderiza a lista. A seleção de uma venda NÃO recria a lista (preserva a rolagem).
   function renderRows() {
     const list = $("#sales-rows");
-    const all = state.results;
-    const counts = {all: all.length, pending: 0, released: 0, error: 0};
-    all.forEach(row => counts[categoryOf(row)]++);
+    const all = state.results, filtered = filteredResults();
+    renderFilterChips(filtered.length);
+    // Os números das categorias acompanham os filtros (ex.: uma loja ou um vendedor).
+    const counts = {all: filtered.length, pending: 0, released: 0, error: 0};
+    filtered.forEach(row => counts[categoryOf(row)]++);
     Object.entries(counts).forEach(([key, value]) => { const node = $("#category-"+key+"-count"); if (node) node.textContent = value; });
     document.querySelectorAll(".sales-category").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
     const rows = visibleRows();
     $("#sales-visible-count").textContent = rows.length + (rows.length === 1 ? " venda" : " vendas");
     const scrollTop = list.scrollTop;
     if (!all.length) list.innerHTML = '<div class="sales-empty">Importe os relatórios para visualizar as vendas.</div>';
-    else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda nesta categoria corresponde à pesquisa.</div>';
+    else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda aqui com estes filtros e esta pesquisa.</div>';
     else list.innerHTML = rows.slice(0,state.visibleLimit).map(row => {
       const status = resultState(row), id = String(row.id);
-      const line1 = row.gsm + ' · ' + row.store, line2 = row.seller + ' · ' + (row.primaryOperation || row.operation || "Operação não informada");
+      const line1 = row.gsm + ' · ' + row.store, line2 = Engine.sellerLabel(row) + ' · ' + (row.primaryOperation || row.operation || "Operação não informada");
       return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small></span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
     }).join("")+(rows.length>state.visibleLimit?'<button type="button" class="sales-load-more" id="sales-load-more">Carregar mais ('+(rows.length-state.visibleLimit)+')</button>':'');
     list.scrollTop = scrollTop;
@@ -728,37 +850,47 @@
     }
     const status = resultState(selected), batch = selected.cbcfBatch || state.cbcfByGsm[digits(selected.gsm)];
     const diagnostic = window.TelecelAuditMatch.describeAuditResult(selected);
-    const errors = selected.errors || [];
+    // Divergências que o motivo já conta não se repetem.
+    const errors = (selected.errors || []).filter(text => !diagnostic.reason.includes(text));
     const cbcfText = !selected.cbcfRequired ? "Não exigido para esta venda" : batch ? (batch.status === "no_contract_found" ? "Nenhum contrato localizado" : "Consulta concluída · "+Number(batch.contractsAvailable || 0)+" contrato(s), "+Number(batch.fidelityRows || 0)+" fidelização(ões)") : "Aguardando consulta do CBCF";
     const evidence = selected.sourceEvidence || {};
-    const sourceDetails = [["Datasys", evidence.datasys], ["Thales", evidence.thalles]]
+    const sourceDetails = [["Datasys", evidence.datasys], ["Thalles", evidence.thalles]]
       .filter(([,items]) => Array.isArray(items) && items.length)
       .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,6).map(item =>
-        '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+ (label === "Thales" ? ' · ID do pacote '+escapeHtml(item.packageId || item.order || "não informado")+' · Protocolo '+escapeHtml(item.protocol || "não informado")
+        '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+ (label === "Thalles" ? ' · ID do pacote '+escapeHtml(item.packageId || item.order || "não informado")+' · Protocolo '+escapeHtml(item.protocol || "não informado")
           : ' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado"))+
         ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Operação '+escapeHtml(item.operation || "—")+' · Plano '+escapeHtml(item.plan || "não informado")+
         ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
         ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+(item.status ? ' · Status '+escapeHtml(item.status) : '')+'</small>').join("")+
         (items.length > 6 ? '<small>… e mais '+(items.length - 6)+' linha(s); veja o Excel.</small>' : '')+'</div>').join("");
-    const field = (label, value, extraClass) => '<div'+(extraClass ? ' class="'+extraClass+'"' : '')+'><small>'+label+'</small><b>'+escapeHtml(value)+'</b></div>';
-    detail.innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5><p>'+escapeHtml(selected.gsm)+'</p></div><div class="detail-fields">'+
-      field("MOTIVO / EVIDÊNCIA", diagnostic.reason)+field("AÇÃO RECOMENDADA", diagnostic.action)+
-      field("LOJA", selected.store)+field("VENDEDOR", selected.seller)+
-      field("CPF/CNPJ", selected.cpfCnpj || (selected.cpfCnpjAmbiguous ? "Ambíguo" : "Não informado"))+
-      field("CONTRATO", selected.contract || (selected.contractAmbiguous ? "Ambíguo" : "Não informado"))+
-      field("ID DO PACOTE THALES", window.TelecelAuditReport.packageIdsOf(selected) || "Sem pacote vinculado")+
-      field("DATA DA VENDA", selected.saleDate || (selected.saleDateAmbiguous ? "Ambígua" : "Não identificada"))+
-      field("PROTOCOLO / PACOTE", selected.protocol || selected.groupTransaction || "Não identificado")+
-      field("TIPO DE OPERAÇÃO", (selected.primaryOperation ? selected.primaryOperation + " · " : "") + (selected.operation || "Não informado"))+
-      field("CRUZAMENTO", selected.matchType || "Sem cruzamento")+
-      field("PLANO", selected.plan || "Não informado")+
-      field(serialLabel(selected).toUpperCase(), selected.imei || "Não informado")+
-      field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText)+
-      (selected.cbcfRequired && Report.cbcfDecisionEvidence(selected) ? field("EVIDÊNCIA CBCF", Report.cbcfDecisionEvidence(selected)) : '')+
-      (selected.cbcfRequired && batch ? field("BUSCAS CBCF REALIZADAS", Report.cbcfSearchesSummary(batch)) : '')+
-      ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · ")) : '')+
-      (errors.length ? field("DIVERGÊNCIAS IDENTIFICADAS", errors.join(" · "), "detail-errors") : '')+
-      '</div>'+sourceDetails+renderContractDetails(batch,selected);
+    const field = (label, value, extraClass = "") => '<div class="'+extraClass+'"><small>'+label+'</small><b>'+escapeHtml(value)+'</b></div>';
+    // Campo com número: clicar copia. Vários números do mesmo campo viram botões separados.
+    const copyField = (label, value, missing) => value
+      ? '<div><small>'+label+'</small><b class="copy-values">'+String(value).split(/\s*[|,]\s*/).map(part => '<button type="button" class="copy-value" data-copy="'+escapeHtml(part)+'" data-copy-label="'+label+'" title="Clique para copiar">'+escapeHtml(part)+'</button>').join("")+'</b></div>'
+      : field(label, missing);
+    const gsm = digits(selected.gsm);
+    detail.innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5></div><div class="detail-fields">'+
+      field("MOTIVO / EVIDÊNCIA", diagnostic.reason, "wide")+field("AÇÃO RECOMENDADA", diagnostic.action, "wide detail-action")+
+      (errors.length ? field("DIVERGÊNCIAS IDENTIFICADAS", errors.join(" · "), "wide detail-errors") : '')+
+      copyField("GSM", gsm, "Não informado")+
+      copyField("CPF/CNPJ", selected.cpfCnpj, selected.cpfCnpjAmbiguous ? "Ambíguo" : "Não informado")+
+      field("LOJA", selected.store)+field("VENDEDOR", Engine.sellerLabel(selected))+
+      field("DATA DA VENDA", brDate(selected.saleDate) || (selected.saleDateAmbiguous ? "Ambígua" : "Não identificada"))+
+      copyField("CONTRATO", selected.contract, selected.contractAmbiguous ? "Ambíguo" : "Não informado")+
+      copyField("PEDIDO DATASYS", Report.salesOrdersOf(selected), "Sem pedido no Datasys")+
+      copyField("ID DO PACOTE THALLES", Report.packageIdsOf(selected), "Sem pacote vinculado")+
+      copyField("PROTOCOLO", selected.protocol || selected.groupTransaction, "Não identificado")+
+      copyField(serialLabel(selected).toUpperCase(), selected.imei, "Não informado")+
+      field("PLANO", selected.plan || "Não informado", "wide")+
+      field("TIPO DE OPERAÇÃO", (selected.primaryOperation && selected.primaryOperation !== selected.operation ? selected.primaryOperation + " · " : "") + (selected.operation || "Não informado"), "wide")+
+      ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · "), "wide") : '')+
+      field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText, "wide")+
+      (selected.cbcfRequired && Report.cbcfDecisionEvidence(selected) ? field("EVIDÊNCIA CBCF", Report.cbcfDecisionEvidence(selected), "wide") : '')+
+      '</div>'+renderContractDetails(batch,selected)+
+      '<details class="detail-more"'+(state.showEvidence ? " open" : "")+'><summary>Como as duas fontes foram cruzadas</summary><div class="detail-fields">'+field("CRUZAMENTO", selected.matchType || "Sem cruzamento", "wide")+
+      (selected.cbcfRequired && batch ? field("BUSCAS CBCF REALIZADAS", Report.cbcfSearchesSummary(batch), "wide") : '')+'</div>'+sourceDetails+'</details>';
+    detail.querySelector(".detail-more").addEventListener("toggle", event => { state.showEvidence = event.target.open; });
+    detail.scrollTop = 0;
   }
   // Atualiza indicadores, gráficos e contadores do painel.
   function updateDashboard() {
@@ -766,47 +898,23 @@
     const errors = state.results.filter(row => categoryOf(row) === "error").length;
     const released = state.results.filter(row => resultState(row).released).length;
     const pending = total - errors - released;
-    const percent = value => total ? Math.floor(value / total * 100) : 0;
     const share = value => Engine.safePercent(value, total);
     const ignoredCount = (state.ignoredList || []).length ||
       Object.values(state.sourceSummary?.ignoredReasons || {}).reduce((sum, value) => sum + Number(value || 0), 0);
-    setMetric("#metric-total", String(total), state.analyzed ? "Vendas auditadas (ignoradas ficam fora dos totais)" : "Aguardando relatórios");
-    setMetric("#metric-release", String(released), share(released) + " das vendas · todas as evidências exigidas");
-    setMetric("#metric-errors", String(errors), share(errors) + " das vendas · erro comprovado nas fontes");
-    setMetric("#metric-pending", String(pending), share(pending) + " · faltam dados, liberação Thalles ou consulta CBCF (não é reprovação)");
-    setMetric("#metric-ignored", String(ignoredCount), state.analyzed ? "Fora dos totais: devoluções e trocas de chip/titularidade isoladas (aba Ignorados)" : "Aguardando relatórios");
+    setMetric("#metric-total", String(total), state.analyzed ? "Vendas auditadas" : "Aguardando relatórios");
+    setMetric("#metric-release", String(released), share(released) + " das vendas");
+    setMetric("#metric-errors", String(errors), share(errors) + " das vendas");
+    setMetric("#metric-pending", String(pending), share(pending) + " das vendas · não é reprovação");
+    setMetric("#metric-ignored", String(ignoredCount), state.analyzed ? "Fora dos totais (aba Ignorados do Excel)" : "Aguardando relatórios");
     setMetric("#metric-progress", share(released + errors), total
       ? (released + errors) + " de " + total + " vendas com decisão final" + (pending ? "; " + pending + " pendente(s) impedem 100%" : "")
       : "Aguardando relatórios");
-    const heroRate = $("#hero-release-rate");
-    if (heroRate) heroRate.innerHTML = percent(released) + "<small>%</small>";
-    const heroBar = $("#hero-release-bar");
-    if (heroBar) heroBar.style.width = percent(released) + "%";
-    if ($("#hero-total")) $("#hero-total").textContent = String(total);
-    if ($("#hero-errors")) $("#hero-errors").textContent = percent(errors) + "%";
-    const kpis = $(".dash-kpis");
-    if (kpis) {
-      const cards = kpis.querySelectorAll("article");
-      const values = [total, released, errors, pending];
-      const captions = ["vendas auditadas", "aprovadas na auditoria", "com erro comprovado", "pendentes (não é reprovação)"];
-      cards.forEach((card,index) => {
-        const value = card.querySelector("b");
-        const note = card.querySelector("span");
-        if (value) value.textContent = (index === 0 || index === 3) ? String(values[index]) : percent(values[index]) + "%";
-        if (note) note.textContent = values[index] + " " + captions[index];
-      });
-    }
     populateFilters();
     renderRows();
     renderIssues();
-    updateChart(filteredResults());
-    const stateLabel = $("#table-state");
-    if (stateLabel) {
-      const auditLabels = { running: "AUDITORIA EM ANDAMENTO", paused: "AUDITORIA PAUSADA", review: "REVISÃO NECESSÁRIA", complete: "AUDITORIA CONCLUÍDA" };
-      stateLabel.textContent = !state.analyzed ? "AGUARDANDO ARQUIVOS"
-        : state.readOnlyHistory ? "HISTÓRICO · REGRAS ANTERIORES (SOMENTE LEITURA)"
-        : (auditLabels[state.auditStatus] || "DADOS IMPORTADOS");
-    }
+    updateChart(state.results);
+    renderImportPanel();
+    renderAuditState();
     const count = $("#sidebar-error-count");
     if (count) count.textContent = String(errors);
     renderAuditContext();
@@ -864,22 +972,26 @@
       state.analyzed = true;
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running"; state.auditRevision = 1;
       state.restoredFromHistory = false; state.auditUpdatedAt = null;
+      state.fileNames = [state.datasysFile.name, state.thallesFile.name]; state.importOpen = false;
+      state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null; $("#sales-search").value = "";
+      resetFilters();
       const labels = { ...window.TelecelAuditMatch.SCOPE_REASON_LABELS, loja_nao_identificada: "sem nome de loja" };
       const ignoredText = Object.entries(summary.ignoredReasons || {})
         .map(([reason, count]) => count + " " + (labels[reason] || reason).toLowerCase()).join(" · ");
-      $("#import-status").textContent = "Leitura local concluída: Datasys " + summary.datasys + " de " + summary.datasysRead +
-        " linhas auditáveis · Thales " + summary.thallesEligible + " registros elegíveis em " + thallesFile.sheets.length + " aba(s) · " +
-        state.results.length + " vendas auditadas · " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão · " +
-        state.ignoredList.length + " linha(s) ignorada(s), listadas na aba Ignorados do Excel" +
-        (ignoredText ? ". Fora da auditoria (não contam): " + ignoredText : "") + ".";
-      $("#mapping-hint").textContent = (ignoredText ? "Fora da auditoria nesta importação (não contam nos totais): " + ignoredText + ". " : "") +
-        "Regras oficiais da gerência (PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md). Ficam fora da auditoria e aparecem só na aba Ignorados do Excel: devoluções, trocas de chip e de titularidade isoladas, eSIM, pré-pago puro, acessórios de terceiros, garantia/seguro, alterações cadastrais e tentativas do Thales que não viraram pacote. " +
-        "Planos Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thales e sem CBCF. Dependentes são conferidos no Datasys e no Thales, sem CBCF; nome de plano diferente fica pendente para conferência. " +
-        "O pacote do Thales só comprova a venda quando está aprovado (green); pacote reprovado ou com documentação não enviada registrada é erro; pacote não aprovado fica pendente. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thales), exceto venda em data que o Thales importado não cobre. " +
+      $("#import-status").textContent = state.results.length + " vendas auditadas." +
+        (state.ignoredList.length ? " " + state.ignoredList.length + " linha(s) fora da auditoria, listadas na aba Ignorados do Excel." : "");
+      $("#mapping-hint").textContent = "Lidas " + summary.datasys + " de " + summary.datasysRead + " linhas do Datasys e " + summary.thallesEligible +
+        " registros do Thalles em " + thallesFile.sheets.length + " aba(s); " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão. " +
+        (ignoredText ? "Fora da auditoria nesta importação (não contam nos totais): " + ignoredText + ". " : "") +
+        "Regras oficiais da gerência (PRINCIPIOS/REGRAS_AUDITORIA_GERENCIA.md). Ficam fora da auditoria e aparecem só na aba Ignorados do Excel: devoluções, trocas de chip e de titularidade isoladas, eSIM, pré-pago puro, acessórios de terceiros, garantia/seguro, alterações cadastrais e tentativas do Thalles que não viraram pacote. " +
+        "Planos Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thalles e sem CBCF. Dependentes são conferidos no Datasys e no Thalles, sem CBCF; nome de plano diferente fica pendente para conferência. " +
+        "O pacote do Thalles só comprova a venda quando está aprovado (green); pacote reprovado ou com documentação não enviada registrada é erro; pacote não aprovado fica pendente. Registro sem nenhum par do mesmo GSM ou CPF/CNPJ na outra fonte vira erro (Não lançada no Datasys / Sem pacote no Thalles), exceto venda em data que o Thalles importado não cobre. " +
         "Ativação, portabilidade, migração e troca de plano (com ou sem aparelho), acessório TIM e Fibra exigem no CBCF fidelização com motivo compatível iniciada em até 15 dias corridos (o dia da venda é o dia 1). Sem contrato só vira erro depois da busca completa por GSM e CPF; falha técnica fica pendente. " +
-        "Venda repetida (mesmo cliente, operação, plano e aparelho em até 15 dias, protocolo diferente): uma ocorrência é auditada e as outras ficam como \"Venda duplicada\". Fibra sem pacote no Thales é decidida pelo CBCF (consulta pelo CPF). " +
+        "Venda repetida (mesmo cliente, operação, plano e aparelho em até 15 dias, protocolo diferente): uma ocorrência é auditada e as outras ficam como \"Venda duplicada\". Fibra sem pacote no Thalles é decidida pelo CBCF (consulta pelo CPF). " +
         "Produto vendido na base sem pacote, aparelho + acessório no mesmo pedido e vendas para CNPJ ficam pendentes até a definição da gerência. Chaves insuficientes ou ambíguas ficam pendentes. A leitura permanece local.";
       updateDashboard();
+      activateView("conferencia");
+      $(".dashboard").scrollIntoView({ block: "start" });
       await persistAudit();
       await startAuditBot();
     } catch (error) {
@@ -916,9 +1028,10 @@
 
 
   // Gera e baixa a planilha Excel.
-  // A mensagem da exportação aparece junto dos botões de exportar (e no status da importação).
+  // A mensagem da exportação aparece junto dos botões de exportar e no aviso rápido (Ctrl + E funciona em qualquer tela).
   function exportStatus(message) {
-    [$("#export-status"), $("#import-status")].forEach(node => { if (node) node.textContent = message; });
+    $("#export-status").textContent = message;
+    showToast(message);
   }
   async function saveWorkbook(workbook, filename) {
     exportStatus("Gerando o relatório Excel...");
@@ -1002,7 +1115,7 @@
     try { await ensureXlsx(); }
     catch (error) { exportStatus("Não foi possível preparar o Excel: " + error.message); return; }
     if (!state.analyzed || !state.results.length) {
-      exportStatus("Conclua a conferência dos relatórios Datasys e Thales antes de exportar.");
+      exportStatus("Conclua a conferência dos relatórios Datasys e Thalles antes de exportar.");
       return;
     }
     const report = Report.buildTwoSourceReport({ results: state.results, duplicateRecords: state.duplicateRecords,
@@ -1022,13 +1135,32 @@
   $("#export-full")?.addEventListener("click",()=>exportExcel("full"));
   $("#export-errors")?.addEventListener("click",()=>exportExcel("errors"));
   $("#export-released")?.addEventListener("click",()=>exportExcel("released"));
-  ["store","seller","status","protocol","operation","origin"].forEach(key=>$("#filter-"+key)?.addEventListener("change",event=>{state.filters[key]=event.target.value;renderRows();updateChart(filteredResults());}));
-  $("#filter-gsm")?.addEventListener("input", event => { state.filters.gsm = event.target.value; renderRows(); updateChart(filteredResults()); });
-  $("#filter-customer")?.addEventListener("input", event => { state.filters.customer = event.target.value; renderRows(); updateChart(filteredResults()); });
+  Object.keys(FILTER_FIELDS).forEach(key => {
+    const node = $("#filter-" + key);
+    node.addEventListener(node.tagName === "SELECT" ? "change" : "input", event => { state.filters[key] = event.target.value.trim(); state.visibleLimit = 100; renderRows(); });
+  });
+  $("#filter-chips").addEventListener("click", event => {
+    const key = event.target.closest("[data-clear-filter]")?.dataset.clearFilter;
+    if (key === "reason") state.filters.reason = null;
+    else if (key) { state.filters[key] = ""; $("#filter-" + key).value = ""; }
+    else if (event.target.closest("#clear-filters")) resetFilters();
+    else return;
+    renderRows();
+  });
+  // Cartões, legenda do gráfico e motivos abrem a lista já filtrada.
+  document.addEventListener("click", event => {
+    const reason = event.target.closest("[data-reason]");
+    if (reason) { openSales(reason.dataset.reasonCategory, { category: reason.dataset.reasonCategory, text: reason.dataset.reason }); return; }
+    const category = event.target.closest("[data-open-category]");
+    if (category) openSales(category.dataset.openCategory);
+  });
+  $("#sale-detail").addEventListener("click", event => {
+    const button = event.target.closest("[data-copy]");
+    if (button) copyText(button.dataset.copy, button.dataset.copyLabel);
+  });
   document.querySelectorAll(".sales-category").forEach(button => button.addEventListener("click", () => { state.category=button.dataset.category; state.visibleLimit=100; renderRows(); }));
   $("#sales-search")?.addEventListener("input", event => { state.search=event.target.value; state.visibleLimit=100; renderRows(); });
   $("#sales-rows")?.addEventListener("click", event => { if(event.target.closest("#sales-load-more")){state.visibleLimit+=100;renderRows();return;} const item=event.target.closest("[data-sale-id]"); if(item) selectSale(item.dataset.saleId); });
-  $("#clear-filters")?.addEventListener("click",()=>{state.filters={store:"",seller:"",status:"",gsm:"",customer:"",protocol:"",operation:"",origin:""};if($("#filter-customer"))$("#filter-customer").value="";["store","seller","status","protocol","operation","origin"].forEach(key=>{const select=$("#filter-"+key);if(select)select.value="";});$("#filter-gsm").value="";renderRows();updateChart(filteredResults());});
 
 
   // Integração explícita com o agente local Both. O navegador é iniciado no PC do operador.
@@ -1061,6 +1193,9 @@
       status.textContent = authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO");
       status.classList.toggle("connected", authenticated);
     }
+    const source = $("#cbcf-source-state");
+    source.textContent = authenticated ? "Conectado" : running ? "Aguardando login" : "Não conectado";
+    source.classList.toggle("pending", !authenticated);
     bothAuthenticated = authenticated;
     const progress = data && data.progress;
     if (progress && state.results.length) renderProgress(progress);
@@ -1282,9 +1417,8 @@
       const required = state.results.filter(row => row.cbcfRequired);
       const approvedInWindow = required.filter(row => M.isCbcfApprovalStatus(row.cbcfSaleCheck?.status)).length;
       const provenMissing = required.filter(row => M.isFidelityNotCreatedStatus(row.cbcfSaleCheck?.status)).length;
-      const pendingSaleChecks = required.filter(row => !M.isCbcfFinalStatus(row.cbcfSaleCheck?.status)).length;
       const counts = auditProgressCounts();
-      if (bothBatchResult) bothBatchResult.textContent = "Consultas CBCF encerradas: " + totals.requested + " GSMs" + (totals.documents ? " e " + totals.documents + " Fibra(s) pelo CPF" : "") + " · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado por venda: " + approvedInWindow + " com fidelização compatível iniciada em até 15 dias · " + provenMissing + " sem fidelização comprovada (consulta completa) · " + pendingSaleChecks + " pendentes ou inconclusivas. No total, " + counts.pending + " registros continuam pendentes para revisão. Nenhuma venda é aprovada sem evidência.";
+      if (bothBatchResult) bothBatchResult.textContent = "Consultas CBCF encerradas: " + totals.requested + " GSMs" + (totals.documents ? " e " + totals.documents + " Fibra(s) pelo CPF" : "") + " · " + totals.contractsRead + " contratos consultados · " + totals.fidelityRows + " registros de fidelização lidos · " + totals.noContracts + " GSMs sem contrato localizado · " + totals.errors + " falhas. Resultado por venda: " + approvedInWindow + " com fidelização compatível iniciada em até 15 dias · " + provenMissing + " sem fidelização comprovada (consulta completa) · " + counts.cbcfPending + " ainda sem decisão do CBCF. No total, " + counts.pending + " registros continuam pendentes para revisão. Nenhuma venda é aprovada sem evidência.";
       $("#import-status").textContent = counts.pending
         ? "Consultas CBCF encerradas; " + counts.pending + " registros continuam pendentes para revisão."
         : "Análise concluída. CBCF consultado para " + totals.requested + " GSMs únicos; " + totals.errors + " falha(s) técnica(s).";
@@ -1385,7 +1519,7 @@
       panel.hidden = !active;
       panel.classList.toggle("active", active);
     });
-    document.querySelectorAll("button[data-view]").forEach(button => {
+    document.querySelectorAll(".side-link[data-view],.mobile-view-nav [data-view]").forEach(button => {
       const active = button.getAttribute("data-view") === view;
       button.classList.toggle("selected", active);
       if (active) button.setAttribute("aria-current", "page");
@@ -1426,6 +1560,74 @@
       refreshBothStatus().catch(error => console.warn("Falha ao atualizar o estado do CBCF.", error));
     }, 10000);
   }, 1800);
+
+  // ============================================================
+  // 11. ATALHOS DO TECLADO, COPIAR E AVISOS RÁPIDOS
+  // ============================================================
+  let toastTimer = 0;
+  function showToast(message) {
+    const node = $("#toast");
+    node.textContent = message;
+    node.hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { node.hidden = true; }, Math.min(9000, 2200 + message.length * 35));
+  }
+  async function copyText(text, label) {
+    let copied = false;
+    try { await navigator.clipboard.writeText(text); copied = true; }
+    catch (_) {
+      // Sem permissão da área de transferência: cópia pela seleção de um campo temporário.
+      const field = document.createElement("textarea");
+      field.value = text; field.style.position = "fixed"; field.style.opacity = "0";
+      document.body.appendChild(field); field.select();
+      try { copied = document.execCommand("copy"); } catch (_) {}
+      field.remove();
+    }
+    showToast(copied ? label + " copiado: " + text : "Não foi possível copiar. Selecione o número e use Ctrl + C.");
+  }
+  const shortcuts = $("#shortcuts");
+  const toggleShortcuts = () => shortcuts.open ? shortcuts.close() : shortcuts.showModal();
+  $("#shortcuts-open").addEventListener("click", toggleShortcuts);
+  shortcuts.addEventListener("click", event => { if (event.target === shortcuts) shortcuts.close(); });
+  // Passa para a venda anterior ou seguinte da lista visível, carregando mais quando chega ao fim.
+  function moveSelection(step) {
+    const rows = visibleRows();
+    if (!rows.length) return;
+    const current = rows.findIndex(row => String(row.id) === state.selectedSale);
+    const next = Math.min(rows.length - 1, Math.max(0, current + step));
+    if (next >= state.visibleLimit) { state.visibleLimit += 100; renderRows(); }
+    selectSale(rows[next].id);
+    $("#sales-rows .sale-item.selected")?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+  document.addEventListener("keydown", event => {
+    const key = event.key;
+    if (key === "F1") { event.preventDefault(); toggleShortcuts(); return; }
+    if ((key === "Enter" || key === " ") && event.target.matches?.("[data-open-category]")) { event.preventDefault(); event.target.click(); return; }
+    if (shortcuts.open || event.altKey || event.metaKey || event.shiftKey) return;
+    if (event.ctrlKey) {
+      if (key.toLowerCase() === "f") {
+        event.preventDefault();
+        activateView("conferencia");
+        $("#sales-search").focus(); $("#sales-search").select();
+      } else if (key.toLowerCase() === "e") {
+        event.preventDefault();
+        if (!event.repeat) exportExcel("full");
+      }
+      return;
+    }
+    const typing = event.target.closest?.("input:not([type=checkbox]),select,textarea");
+    const onList = !document.querySelector('[data-view-panel="conferencia"]').hidden && state.results.length > 0;
+    if ((key === "ArrowDown" || key === "ArrowUp") && onList && (!typing || typing.id === "sales-search")) {
+      event.preventDefault();
+      moveSelection(key === "ArrowDown" ? 1 : -1);
+    } else if (!typing && /^[1-4]$/.test(key) && state.results.length) {
+      state.category = ["all", "pending", "released", "error"][key - 1];
+      state.visibleLimit = 100; state.selectedSale = null;
+      activateView("conferencia");
+      renderRows();
+      $("#sales-rows").scrollTop = 0;
+    }
+  });
 
   // A moldura de foco (styles.css) só aparece depois do Tab e some com o mouse ou ao trocar de janela.
   const keyboardMode = on => document.documentElement.classList.toggle("keyboard", on);
