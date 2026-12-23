@@ -87,7 +87,7 @@ async def run() -> None:
                     await page.locator("#datasys-file").set_input_files(files[0])
                     await page.locator("#thalles-file").set_input_files(files[1])
                     await page.locator("#analyze-files").click()
-                    await page.wait_for_function("() => document.querySelector('#cbc-bot [data-both-avatar]').dataset.state === 'done'", timeout=15000)
+                    await page.wait_for_function("() => document.querySelector('#cbc-bot [data-both-avatar]').dataset.state === 'done' && !document.querySelector('#analyze-files').disabled", timeout=15000)
 
                 await page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
                 await audit(reports[0], 12)
@@ -177,9 +177,19 @@ async def run() -> None:
                 await page.locator(".agenda-item", has_text="Cliente Vencido").click()
                 await page.wait_for_function("() => document.querySelector('#sale-detail h5')?.textContent === 'Cliente Vencido'")
                 assert (await text("#audit-context")).startswith("Histórico")
+                # Digitar e clicar em seguida: nem o texto nem a situação se perdem ao fechar o app logo depois.
+                await page.locator('[data-followup-field="note"]').fill("Aguardar CBCF")
+                await page.locator("[data-followup=corrigido]").click()
+                await page.wait_for_timeout(700)
+                stored = await page.evaluate("async () => (await window.TelecelAuditStore.listFollowups()).filter(item => item.note === 'Aguardar CBCF').map(item => item.status)")
+                assert stored == ["corrigido"], stored
+                await page.locator('[data-followup-field="note"]').fill("Texto final")
+                await page.locator('[data-followup-field="note"]').blur()
                 # Reabrir o app: as marcações continuam.
                 await page.reload(wait_until="domcontentloaded")
                 await page.wait_for_function("() => document.querySelector('#followup-summary')?.textContent.includes('Cobrado')", timeout=15000)
+                stored = await page.evaluate("async () => (await window.TelecelAuditStore.listFollowups()).map(item => item.note)")
+                assert "Texto final" in stored, stored
                 assert not errors, errors
                 print("OK: comparação entre duas auditorias, correção com responsável e observação, marcação em lista, aprovação do CBCF reaproveitada, agenda e Excel.")
                 await browser.close()

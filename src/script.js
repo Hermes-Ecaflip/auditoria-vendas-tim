@@ -1677,16 +1677,24 @@
     refreshSaleTags(row); renderFollowup(); renderDetail(row);
     $('#sale-detail [data-followup="' + choice + '"]')?.focus({ preventScroll: true });
   });
-  // O texto entra na venda a cada tecla (nada se perde se a tela for redesenhada) e é gravado ao parar de digitar.
+  // O texto entra na venda a cada tecla (nada se perde se a tela for redesenhada) e é gravado ao parar de digitar ou
+  // ao sair do campo. Grava sempre o estado atual da venda, nunca uma cópia antiga.
   const followupTyping = new Map();
+  function flushTyping(row) {
+    if (!followupTyping.has(row)) return;
+    window.clearTimeout(followupTyping.get(row));
+    followupTyping.delete(row);
+    storeFollowups([Followup.updateFollowup(row, {}, new Date().toISOString())]);
+    refreshSaleTags(row); renderFollowup();
+  }
   $("#sale-detail").addEventListener("input", event => {
     const field = event.target.dataset.followupField, row = field && selectedRow();
     if (!row) return;
-    const record = Followup.updateFollowup(row, { [field]: event.target.value }, new Date().toISOString());
-    if (!record) return;
-    window.clearTimeout(followupTyping.get(record.id));
-    followupTyping.set(record.id, window.setTimeout(() => { followupTyping.delete(record.id); storeFollowups([record]); refreshSaleTags(row); renderFollowup(); }, 500));
+    Followup.updateFollowup(row, { [field]: event.target.value }, new Date().toISOString());
+    window.clearTimeout(followupTyping.get(row));
+    followupTyping.set(row, window.setTimeout(() => flushTyping(row), 500));
   });
+  $("#sale-detail").addEventListener("change", () => { const row = selectedRow(); if (row) flushTyping(row); });
   $("#bulk-followup").addEventListener("change", event => {
     const status = event.target.value;
     event.target.value = "";
