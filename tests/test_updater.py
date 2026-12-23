@@ -8,6 +8,7 @@ import json
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -175,7 +176,7 @@ class UpdaterTests(unittest.TestCase):
         """`visible`: o que o Windows responde a cada consulta da tela (padrão: sempre aberta)."""
         with mock.patch.object(updater, "show_splash", return_value=splash) as show, mock.patch.object(updater, "_splash", mock.Mock(pid=77)), \
                 mock.patch.object(updater, "_find_screens", side_effect=visible or itertools.repeat(True)), mock.patch.object(updater.time, "sleep"), \
-                mock.patch.object(updater, "close_screens") as close, mock.patch.object(updater, "_spawn") as spawn:
+                mock.patch.object(updater.SplashWatch, "start"), mock.patch.object(updater, "close_screens") as close, mock.patch.object(updater, "_spawn") as spawn:
             leaving = updater.update_on_open(current, self.data, self.page, github)
         return leaving, show.call_count, close.call_count, spawn
 
@@ -250,6 +251,27 @@ class UpdaterTests(unittest.TestCase):
         updater.check_and_download("1.2.9", self.data, github)
         self.assertIn("Range", github.calls[-1][1])
         self.assertEqual(updater.ready_version("1.2.9", self.data), "1.3.0")
+
+    def test_screen_closed_during_the_check_is_noticed(self):
+        # A tela apareceu e foi fechada antes de o download começar: o app abre e nada é instalado escondido.
+        screen, seen, github = {"open": True}, threading.Event(), FakeGitHub(release())
+
+        def find(*_):
+            if screen["open"]:
+                seen.set()
+            return screen["open"]
+
+        def check(*args, **kwargs):
+            self.assertTrue(seen.wait(5))
+            threading.Event().wait(0.2)
+            screen["open"] = False
+            return github(*args, **kwargs)
+
+        with mock.patch.object(updater, "show_splash", return_value=77), mock.patch.object(updater, "_splash", mock.Mock(pid=77)), \
+                mock.patch.object(updater, "_find_screens", side_effect=find), mock.patch.object(updater, "close_screens"), \
+                mock.patch.object(updater, "_spawn") as spawn:
+            self.assertFalse(updater.update_on_open("1.2.9", self.data, self.page, check))
+        spawn.assert_not_called()
 
     def test_screen_that_never_appears_does_not_hold_the_app(self):
         with mock.patch.object(updater, "CHUNK", 1000), self.slow_clock():

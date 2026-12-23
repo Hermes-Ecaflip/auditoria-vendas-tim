@@ -368,6 +368,15 @@ class SplashWatch:
     def __init__(self, data_dir: Path) -> None:
         self.data_dir, self.seen, self.started = data_dir, False, time.monotonic()
 
+    def start(self) -> None:
+        """Anota assim que a tela aparece: quem a fecha logo no começo, ainda na verificação, também é percebido."""
+        def wait() -> None:
+            while _splash is not None and not self.seen:
+                self.seen = self.visible() or self.seen
+                time.sleep(0.1)
+
+        threading.Thread(target=wait, name="both-tela", daemon=True).start()
+
     def visible(self) -> bool:
         try:
             return _find_screens(self.data_dir)
@@ -435,6 +444,7 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
     if "splash" not in previous:  # reaberto pelo instalador: a tela dele ainda está aberta
         write_progress(data_dir, fase="verificando")
         splash = _try_splash(page, data_dir)
+        watch.start()
     info, notice, postponed = None, "", False
     try:
         info = latest_release(current, data_dir, opener, OPEN_CHECK_TIMEOUT)
@@ -445,6 +455,7 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
     if info and not installation_failed(data_dir, info["version"]) and ready_version(current, data_dir) != info["version"]:
         if not splash and "splash" in previous:
             splash = _try_splash(page, data_dir)
+            watch.start()
         if splash:  # sem tela não se faz o usuário esperar o download
             postponed = not _download_on_open(info, data_dir, opener, watch)
             if postponed:
