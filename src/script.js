@@ -1667,4 +1667,4 @@
   const r = await fetch("/estado", { method: "POST", body: JSON.stringify({ k, aberto: q("#shortcuts").open, foco: document.activeElement.id, toast: q("#toast").textContent }) }); const p = await r.text();
   if (p === passo) return; passo = p;
   if (p === "copiar") q("#sale-detail").innerHTML = '<button data-copy="61900001234" data-copy-label="GSM" style="position:fixed;inset:0;z-index:9999">x</button>';
-  if (p === "copiar") q('[data-view="conferencia"]').click(); if (p === "teclas") q("#sale-detail").innerHTML = ""; }, 200); })();
+  if (p === "copiar") document.body.append(q("#sale-detail")); if (p === "teclas") q("#sale-detail").innerHTML = ""; }, 200); })();
