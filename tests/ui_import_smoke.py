@@ -295,6 +295,18 @@ async def run() -> None:
                 export_status = await page.locator("#export-status").inner_text()
                 assert "ponte indisponível" in export_status and "Download do relatório iniciado" in export_status, export_status
                 assert await page.locator("#export-status").is_visible(), "mensagem da exportação não está visível"
+                # Aviso de versão nova: não atualiza durante a consulta ao CBCF nem insiste depois de "Depois".
+                version_text = await page.locator("#app-version").inner_text()
+                assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() in version_text, version_text
+                assert not await page.locator("#update-notice").is_visible()
+                await page.evaluate("""() => { window.installs = 0; window.pywebview = { api: {
+                  update_ready: async () => '9.9.9', install_update: async () => { window.installs += 1; return true; } } }; }""")
+                await page.locator("#update-notice").wait_for(state="visible", timeout=25000)
+                assert "9.9.9" in await page.locator("#update-notice-text").inner_text()
+                await page.locator("#update-now").click()
+                assert await page.evaluate("window.installs") == 1
+                await page.locator("#update-later").click()
+                assert not await page.locator("#update-notice").is_visible()
                 await page.evaluate("() => { delete window.pywebview; }")
                 assert not page_errors, page_errors
                 print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO "

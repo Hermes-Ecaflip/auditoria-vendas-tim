@@ -45,8 +45,26 @@ class DesktopApi:
         # inclusive objetos aninhados. Expor a própria janela pode travar a ponte e o save_file.
         self._window = None
 
+        self._update_ready = None
+        self._install_update = None
+
     def set_window(self, window) -> None:
         self._window = window
+
+    # Liga a atualização automática à interface (só no aplicativo instalado).
+    def set_updater(self, ready, install) -> None:
+        self._update_ready, self._install_update = ready, install
+
+    # Versão nova já baixada, para o aviso na interface; vazio quando não há.
+    def update_ready(self) -> str:
+        return str(self._update_ready() or "") if self._update_ready else ""
+
+    # Botão "Atualizar agora": inicia a instalação e fecha o app, que o instalador reabre.
+    def install_update(self) -> bool:
+        started = bool(self._install_update and self._install_update())
+        if started and self._window is not None:
+            threading.Timer(0.5, self._window.destroy).start()
+        return started
 
     # Recebe um arquivo gerado pela interface e grava-o no computador.
     def save_file(self, filename: str, base64_content: str) -> dict[str, object]:
@@ -119,14 +137,20 @@ def main() -> int:
         webview_log.setFormatter(handler.formatter)
         logging.getLogger("pywebview").addHandler(webview_log)
     logger.info("Iniciando aplicativo Telecel Both.")
-    # Versão nova já baixada: instala antes de abrir. O instalador reabre o app. Falha aqui nunca impede a abertura.
+    # Versão nova: baixa e instala antes de abrir. O instalador reabre o app. Falha aqui nunca impede a abertura.
     auto_update, app_version = False, ""
     try:
         app_version = (bundle / "VERSION").read_text(encoding="utf-8").strip()
         auto_update = updater.enabled()
         logger.info("Versão instalada: %s.", app_version)
-        if auto_update and updater.install_pending(app_version, data_dir, bundle / "desktop" / "atualizando.html"):
-            return 0
+        if auto_update:
+            release_opening = updater.claim_opening()
+            if release_opening is None:
+                logger.info("Outra abertura já está atualizando o app.")
+                return 0
+            if updater.update_on_open(app_version, data_dir, bundle / "desktop" / "atualizando.html"):
+                return 0
+            release_opening()
     except Exception:
         logger.exception("Falha na atualização automática; o app abre na versão atual.")
     if "--hardware-renderer" not in sys.argv:
@@ -216,6 +240,11 @@ def main() -> int:
             js_api=desktop_api,
         )
         desktop_api.set_window(app_window)
+        if auto_update:
+            desktop_api.set_updater(
+                lambda: updater.ready_version(app_version, data_dir),
+                lambda: updater.install_pending(app_version, data_dir, bundle / "desktop" / "atualizando.html"),
+            )
         shown_once = threading.Event()
         fallback_timer = None
 

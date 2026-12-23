@@ -1,8 +1,10 @@
 """Atualização automática do aplicativo Windows pelas Releases públicas do GitHub.
 
-1. Com o app aberto, baixa em segundo plano o instalador da versão mais nova e confere o SHA-256.
-2. Na próxima abertura, antes de mostrar o app, roda o instalador em silêncio com a tela "Atualizando o app".
-3. O instalador reabre o app, que fecha a tela.
+1. Ao abrir, procura a versão mais nova. Se houver, mostra a tela "Atualizando o app", baixa, confere o SHA-256 e
+   instala em silêncio; o instalador reabre o app, que fecha a tela. Fechar a tela (ou internet lenta) abre o app na
+   versão atual, e o download continua em segundo plano, de onde parou.
+2. Com o app aberto, procura de novo a cada 30 minutos, baixa em segundo plano e avisa na interface. A instalação só
+   acontece se o usuário tocar em "Atualizar agora" ou na próxima abertura.
 
 Nenhum dado de auditoria, cliente ou usuário é enviado: são só downloads HTTPS do repositório do projeto.
 Qualquer falha (sem internet, disco cheio, arquivo corrompido) mantém a versão instalada e o app abre normalmente.
@@ -26,16 +28,21 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPOSITORY = "Hermes-Ecaflip/auditoria-vendas-tim"
+LATEST_PAGE = f"https://github.com/{REPOSITORY}/releases/latest"
 LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPOSITORY}/releases/download/"
 INSTALLER_NAME = "TelecelBothSetup.exe"
 STATE_NAME = "estado.json"
 SPLASH_NAME = "atualizando.html"
+PROGRESS_NAME = "progresso.js"
 MAX_ATTEMPTS = 2  # instalação que falha duas vezes não é repetida: o app abre na versão atual
 MAX_INSTALLER_BYTES = 2 * 1024 ** 3
 FIRST_CHECK_SECONDS = 20
-CHECK_INTERVAL_SECONDS = 6 * 60 * 60
-CHUNK = 1024 * 1024
+CHECK_INTERVAL_SECONDS = 30 * 60
+OPEN_CHECK_TIMEOUT = 6  # sem resposta do GitHub nesse tempo, o app abre sem esperar
+SPEED_SAMPLE_SECONDS = 20
+MAX_WAIT_SECONDS = 6 * 60  # download que levaria mais que isso não segura a abertura do app
+CHUNK = 256 * 1024
 
 logger = logging.getLogger("telecel-both")
 
@@ -124,7 +131,35 @@ def select_release(release: dict[str, Any], current: str) -> dict[str, Any] | No
     return None
 
 
-def download(info: dict[str, Any], data_dir: Path, opener=_open) -> Path:
+def latest_release(current: str, data_dir: Path, opener=_open, timeout: int = 30) -> dict[str, Any] | None:
+    """Versão mais nova para instalar, ou None. A página /releases/latest só redireciona para a versão e não tem limite
+    de consultas; a API do GitHub (60 por hora para a internet inteira da loja) só é usada quando há versão nova."""
+    with opener(LATEST_PAGE, timeout=timeout) as response:
+        tag = urlsplit(response.geturl()).path.rsplit("/", 1)[-1]
+    if not is_newer(tag, current):
+        return None
+    state = read_state(data_dir)
+    if parse_version(state.get("version")) == parse_version(tag) and (
+            installation_failed(data_dir, state["version"]) or installer_path(data_dir, state["version"]).is_file()):
+        return {"version": state["version"], "sha256": state.get("sha256")}
+    with opener(LATEST_URL, {"Accept": "application/vnd.github+json"}, timeout) as response:
+        return select_release(json.loads(response.read(4 * 1024 * 1024)), current)
+
+
+class UpdatePostponed(Exception):
+    """O app deve abrir agora, na versão atual; o download continua depois, de onde parou."""
+
+
+# Só um download por vez: ao abrir e em segundo plano usam o mesmo arquivo parcial.
+_download_lock = threading.Lock()
+
+
+def download(info: dict[str, Any], data_dir: Path, opener=_open, progress=None) -> Path:
+    with _download_lock:
+        return _download(info, data_dir, opener, progress)
+
+
+def _download(info: dict[str, Any], data_dir: Path, opener, progress) -> Path:
     """Baixa o instalador, continuando de onde parou, e só o entrega com tamanho e SHA-256 corretos."""
     target = installer_path(data_dir, info["version"])
     partial = target.with_name(target.name + ".part")
@@ -146,6 +181,8 @@ def download(info: dict[str, Any], data_dir: Path, opener=_open) -> Path:
                     if written > info["size"]:
                         raise ValueError("Download maior que o informado.")
                     stream.write(block)
+                    if progress:
+                        progress(written, info["size"])
     if partial.stat().st_size != info["size"]:
         raise OSError("Download incompleto; continua na próxima vez.")
     if file_sha256(partial) != info["sha256"]:
@@ -155,23 +192,35 @@ def download(info: dict[str, Any], data_dir: Path, opener=_open) -> Path:
     return target
 
 
+def installation_failed(data_dir: Path, version: str) -> bool:
+    state = read_state(data_dir)
+    return state.get("version") == version and int(state.get("attempts") or 0) >= MAX_ATTEMPTS
+
+
+def _download_new(info: dict[str, Any], data_dir: Path, opener, progress=None) -> None:
+    remove_installers(data_dir, keep=info["version"])
+    download(info, data_dir, opener, progress)
+    write_state(data_dir, {"version": info["version"], "sha256": info["sha256"], "attempts": 0})
+
+
 def check_and_download(current: str, data_dir: Path, opener=_open) -> str:
-    """Procura versão nova e deixa o instalador pronto para a próxima abertura. Devolve o que aconteceu (para o log)."""
-    with opener(LATEST_URL, {"Accept": "application/vnd.github+json"}) as response:
-        release = json.loads(response.read(CHUNK * 4))
-    info = select_release(release, current)
+    """Procura versão nova e deixa o instalador pronto. Devolve o que aconteceu (para o log)."""
+    info = latest_release(current, data_dir, opener)
     if not info:
         return "sem versão nova"
-    state = read_state(data_dir)
-    if state.get("version") == info["version"] and state.get("sha256") == info["sha256"]:
-        if int(state.get("attempts") or 0) >= MAX_ATTEMPTS:
-            return "versão nova já falhou na instalação; aguardando a próxima"
-        if installer_path(data_dir, info["version"]).exists():
-            return "versão nova já baixada"
-    remove_installers(data_dir, keep=info["version"])
-    download(info, data_dir, opener)
-    write_state(data_dir, {"version": info["version"], "sha256": info["sha256"], "attempts": 0})
+    if installation_failed(data_dir, info["version"]):
+        return "versão nova já falhou na instalação; aguardando a próxima"
+    if ready_version(current, data_dir) == info["version"]:
+        return "versão nova já baixada"
+    _download_new(info, data_dir, opener)
     return "versão " + info["version"] + " baixada; será instalada na próxima abertura"
+
+
+def ready_version(current: str, data_dir: Path) -> str:
+    """Versão nova já baixada e pronta para instalar, ou vazio."""
+    version = str(read_state(data_dir).get("version") or "")
+    ready = is_newer(version, current) and not installation_failed(data_dir, version) and installer_path(data_dir, version).is_file()
+    return version if ready else ""
 
 
 def _clean_environment() -> dict[str, str]:
@@ -181,11 +230,11 @@ def _clean_environment() -> dict[str, str]:
     return environment
 
 
-def _spawn(arguments: list[str]) -> int:
+def _spawn(arguments: list[str]) -> subprocess.Popen:
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     return subprocess.Popen(arguments, env=_clean_environment(), cwd=str(Path(arguments[0]).parent), close_fds=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            creationflags=flags).pid
+                            creationflags=flags)
 
 
 def _find_edge() -> str:
@@ -197,14 +246,31 @@ def _find_edge() -> str:
     return ""
 
 
+# Janela da tela de atualização aberta por este processo (para saber se o usuário a fechou).
+_splash: subprocess.Popen | None = None
+
+
+def write_progress(data_dir: Path, **values: Any) -> None:
+    """A tela lê este arquivo; sem ele, mostra só a animação da instalação."""
+    folder = updates_dir(data_dir)
+    try:
+        temporary = folder / (PROGRESS_NAME + ".tmp")
+        temporary.write_text("window.progresso(" + json.dumps(values) + ");", encoding="utf-8")
+        os.replace(temporary, folder / PROGRESS_NAME)
+    except OSError:  # a tela pode estar lendo o arquivo neste instante; o próximo aviso corrige
+        pass
+
+
 def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> int:
     """Abre a tela animada numa janela própria do Edge. A página é copiada: a pasta do app será substituída.
 
     Cada tentativa usa um perfil próprio: com o mesmo perfil, o Edge entrega a janela ao processo anterior e o número
     guardado para fechar a tela deixa de valer."""
+    global _splash
     edge = _find_edge()
     if not edge or not page.is_file():
         return 0
+    updates_dir(data_dir).mkdir(parents=True, exist_ok=True)
     local_page = updates_dir(data_dir) / SPLASH_NAME
     shutil.copyfile(page, local_page)
     width, height, position = 520, 600, []
@@ -214,10 +280,50 @@ def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> i
         position = [f"--window-position={max(0, (metrics(0) - width) // 2)},{max(0, (metrics(1) - height) // 2)}"]
     except Exception:  # noqa: BLE001 - sem a medida da tela, o Edge escolhe a posição
         pass
-    return _spawn([edge, f"--app={local_page.as_uri()}#v{version}", f"--window-size={width},{height}", *position,
+    _splash = _spawn([edge, f"--app={local_page.as_uri()}#v{version}", f"--window-size={width},{height}", *position,
                    f"--user-data-dir={updates_dir(data_dir) / f'tela-{attempt}'}", "--no-first-run", "--no-default-browser-check",
-                   "--disable-extensions", "--disable-sync",
+                   "--disable-extensions", "--disable-sync", "--disable-background-mode",
                    "--lang=pt-BR", "--disable-features=Translate,msEdgeTranslate"])  # sem o aviso "Traduzir página?"
+    return _splash.pid
+
+
+def _has_window(pid: int) -> bool:
+    """O processo tem alguma janela visível (minimizada também conta)?"""
+    import ctypes
+    from ctypes import wintypes
+    user32, found = ctypes.WinDLL("user32"), []
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(window, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(window):
+            found.append(window)
+        return not found
+
+    user32.EnumWindows(visit, 0)
+    return bool(found)
+
+
+class SplashWatch:
+    """Percebe que o usuário fechou a tela. O Edge pode continuar rodando sem janela: olhar só o processo não basta."""
+
+    def __init__(self) -> None:
+        self.seen = False
+
+    def closed(self) -> bool:
+        if _splash is None:
+            return False
+        if _splash.poll() is not None:
+            return True
+        try:
+            visible = _has_window(_splash.pid)
+        except Exception:  # noqa: BLE001 - sem essa consulta, vale só o fim do processo
+            return False
+        self.seen = self.seen or visible
+        return self.seen and not visible
 
 
 def close_splash(pid: Any) -> None:
@@ -229,8 +335,72 @@ def close_splash(pid: Any) -> None:
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def install_pending(current: str, data_dir: Path, page: Path) -> bool:
-    """Inicia a instalação já baixada. True = o app deve sair agora (o instalador o reabre)."""
+def claim_opening() -> Any:
+    """Evita duas aberturas ao mesmo tempo (ícone clicado de novo durante o download). None = já há uma atualizando.
+
+    O Windows libera a trava sozinho quando o processo termina."""
+    try:
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel.CreateMutexW(None, False, "Local\\TelecelBothAtualizacao")
+        exists = ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+        release = lambda: kernel.CloseHandle(ctypes.c_void_p(handle))  # noqa: E731
+        if exists:
+            release()
+            return None
+        return release
+    except Exception:  # noqa: BLE001 - sem a trava, segue como antes
+        return lambda: None
+
+
+def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bool:
+    """Antes de abrir o app: procura, baixa e instala a versão nova. True = o app deve sair (o instalador o reabre)."""
+    info = None
+    try:
+        info = latest_release(current, data_dir, opener, OPEN_CHECK_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - sem internet: ainda pode haver uma versão já baixada
+        logger.warning("Versão nova não verificada ao abrir: %s.", type(exc).__name__)
+    if not info or installation_failed(data_dir, info["version"]) or ready_version(current, data_dir) == info["version"]:
+        return install_pending(current, data_dir, page)
+    write_progress(data_dir, fase="baixando", feito=0, total=info["size"])
+    splash = show_splash(info["version"], page, data_dir)
+    if not splash:
+        return install_pending(current, data_dir, page)  # sem tela não se faz o usuário esperar o download
+    logger.info("Baixando a versão %s antes de abrir.", info["version"])
+    started, first, shown, watch = time.monotonic(), None, 0.0, SplashWatch()
+
+    def progress(done: int, total: int) -> None:
+        nonlocal first, shown
+        now = time.monotonic()
+        first = done if first is None else first
+        if watch.closed():
+            raise UpdatePostponed("tela fechada pelo usuário")
+        if now - started > SPEED_SAMPLE_SECONDS and (total - done) * (now - started) > max(done - first, 1) * MAX_WAIT_SECONDS:
+            raise UpdatePostponed("internet lenta")
+        if now - shown > 0.4 or done == total:
+            shown = now
+            write_progress(data_dir, fase="baixando", feito=done, total=total)
+
+    try:
+        _download_new(info, data_dir, lambda url, headers=None: opener(url, headers, 15), progress)
+        if watch.closed():  # fechada no fim do download: nunca instala sem a tela, o app pareceria não abrir
+            raise UpdatePostponed("tela fechada pelo usuário")
+    except Exception as exc:  # noqa: BLE001 - qualquer falha abre o app; o segundo plano continua o download
+        logger.warning("Atualização adiada: %s.", exc if isinstance(exc, UpdatePostponed) else type(exc).__name__)
+        close_splash(splash)
+        return False
+    write_progress(data_dir, fase="instalando")
+    if install_pending(current, data_dir, page, splash):
+        return True
+    close_splash(splash)
+    return False
+
+
+def install_pending(current: str, data_dir: Path, page: Path, splash: int = 0) -> bool:
+    """Inicia a instalação já baixada. True = o app deve sair agora (o instalador o reabre).
+
+    `splash` é a tela já aberta durante o download, se houver."""
     state = read_state(data_dir)
     version = str(state.get("version") or "")
     if not is_newer(version, current):
@@ -251,11 +421,12 @@ def install_pending(current: str, data_dir: Path, page: Path) -> bool:
     state["attempts"] = attempts + 1
     write_state(data_dir, state)
     close_splash(state.get("splash"))  # tela da tentativa anterior, se ficou aberta
-    splash = 0
-    try:
-        splash = show_splash(version, page, data_dir, attempts + 1)
-    except Exception as exc:  # noqa: BLE001 - a tela é só visual
-        logger.warning("Tela de atualização indisponível: %s", type(exc).__name__)
+    if not splash:
+        write_progress(data_dir, fase="instalando")
+        try:
+            splash = show_splash(version, page, data_dir, attempts + 1)
+        except Exception as exc:  # noqa: BLE001 - a tela é só visual
+            logger.warning("Tela de atualização indisponível: %s", type(exc).__name__)
     state["splash"] = splash
     write_state(data_dir, state)
     try:

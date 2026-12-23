@@ -1,6 +1,7 @@
 // CONTROLADOR DA INTERFACE: arquivos, painel, filtros, detalhes, lote CBCF, histórico e sincronização.
 // As regras ficam em audit-match.js / audit-engine.js e o Excel em audit-report.js.
 (() => {
+  const appVersion = (/[?&]v=([\d.]+)/.exec(document.currentScript?.src || "") || [])[1] || "";
   // ============================================================
   // 1. UTILITÁRIOS, BIBLIOTECA EXCEL E PREFERÊNCIAS VISUAIS
   // ============================================================
@@ -12,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.11";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.12";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -1405,4 +1406,31 @@
       refreshBothStatus().catch(error => console.warn("Falha ao atualizar o estado do CBCF.", error));
     }, 10000);
   }, 1800);
+
+  // Versão instalada (rodapé) e aviso de versão nova baixada com o app aberto. Só o aplicativo Windows tem a ponte.
+  if (appVersion) $("#app-version").textContent = " · Versão " + appVersion;
+  let postponedVersion = "";
+  async function checkAppUpdate() {
+    const api = window.pywebview?.api;
+    if (typeof api?.update_ready !== "function") return;
+    const version = String(await api.update_ready() || "");
+    const notice = $("#update-notice");
+    notice.hidden = !version || version === postponedVersion;
+    if (notice.hidden) return;
+    const busy = Boolean(state.cbcfRun?.running);
+    $("#update-notice-text").textContent = "A versão " + version + " está pronta. " +
+      (busy ? "Atualize quando a consulta ao CBCF terminar." : "O app fecha, atualiza e abre sozinho.");
+    $("#update-now").disabled = busy;
+    $("#update-later").onclick = () => { postponedVersion = version; notice.hidden = true; };
+  }
+  $("#update-now").addEventListener("click", async () => {
+    if (state.cbcfRun?.running) return checkAppUpdate();
+    $("#update-now").disabled = true;
+    const started = await Promise.resolve(window.pywebview?.api?.install_update()).catch(() => false);
+    if (started) return;
+    $("#update-notice-text").textContent = "Não foi possível atualizar agora. O app tenta de novo na próxima abertura.";
+  });
+  const pollAppUpdate = () => checkAppUpdate().catch(error => console.warn("Aviso de atualização indisponível.", error));
+  window.setInterval(pollAppUpdate, 20000);
+  window.setTimeout(pollAppUpdate, 3000);
 })();

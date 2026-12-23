@@ -30,6 +30,7 @@
   .bar i { display: block; width: 40%; height: 100%; border-radius: 8px; background: linear-gradient(90deg, #ff8a5c, var(--orange-dark)); animation: slide 1.7s ease-in-out infinite; }
   .note { font-size: 12.5px; }
   .late .bar { visibility: hidden; }
+  .loading .bar i { width: 0; animation: none; transition: width .5s linear; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes bob { 50% { transform: translateY(-10px); } }
   @keyframes shadow { 50% { transform: scale(.8); opacity: .06; } }
@@ -57,7 +58,7 @@
   <div class="shadow"></div>
   <h1 id="title">Atualizando o app</h1>
   <p id="step" role="status">O Both está preparando a versão nova</p>
-  <div class="bar"><i></i></div>
+  <div class="bar"><i id="fill"></i></div>
   <p class="note" id="note">O app abre sozinho quando terminar.<br>Suas auditorias continuam salvas.</p>
 </main>
 <script>
@@ -65,21 +66,51 @@
   const byId = id => document.getElementById(id);
   const version = (/^#v(\d+\.\d+\.\d+)$/.exec(location.hash) || [])[1];
   if (version) byId("title").textContent = "Atualizando para a versão " + version;
+  const INSTALL_NOTE = byId("note").innerHTML;
   const steps = ["O Both está preparando a versão nova", "Guardando tudo no lugar", "Trocando as peças antigas", "Ajustando os últimos detalhes", "Quase lá"];
-  let index = 0;
-  const timer = setInterval(() => {
-    if (index >= steps.length - 1) return clearInterval(timer);
+  let phase = "", index = 0, received = "", changedAt = Date.now();
+
+  // Chamado pelo arquivo progresso.js, que o app atualiza ao lado desta página durante o download.
+  window.progresso = info => {
+    const text = JSON.stringify(info);
+    if (text === received) return;
+    received = text; changedAt = Date.now();
+    if (info.fase === "baixando") {
+      const percent = Math.min(100, Math.floor(100 * info.feito / Math.max(1, info.total))), mb = value => Math.round(value / 1048576);
+      if (phase !== "baixando") byId("note").innerHTML = "Com pressa? Feche esta janela: o app abre agora<br>e a atualização fica para a próxima vez.";
+      phase = "baixando";
+      document.body.className = "loading";
+      byId("fill").style.width = percent + "%";
+      byId("step").textContent = "Baixando a versão nova: " + percent + "% (" + mb(info.feito) + " de " + mb(info.total) + " MB)";
+    } else if (phase !== "instalando") install();
+  };
+  function install() {
+    phase = "instalando"; changedAt = Date.now();
+    document.body.className = "";
+    byId("fill").style.width = "";
+    byId("step").textContent = steps[0];
+    byId("note").innerHTML = INSTALL_NOTE;
+  }
+  setInterval(() => {
+    const script = document.createElement("script");
+    script.src = "progresso.js?" + Date.now();
+    script.onload = script.onerror = () => script.remove();
+    document.head.appendChild(script);
+  }, 500);
+  setTimeout(() => { if (!phase) install(); }, 1500);
+  setInterval(() => {
+    if (phase !== "instalando" || document.body.className === "late" || index >= steps.length - 1) return;
     byId("step").style.opacity = 0;
     setTimeout(() => { byId("step").textContent = steps[++index]; byId("step").style.opacity = 1; }, 350);
   }, 9000);
-  // A janela é fechada pelo app novo. Se isso não acontecer, orienta em vez de girar para sempre.
-  setTimeout(() => {
-    clearInterval(timer);
-    document.body.classList.add("late");
+  // A janela é fechada pelo app. Se isso não acontecer, orienta em vez de girar para sempre.
+  setInterval(() => {
+    if (Date.now() - changedAt < (phase === "baixando" ? 2 : 10) * 60 * 1000 || document.body.className === "late") return;
+    document.body.className = "late";
     byId("title").textContent = "Está demorando mais que o normal";
     byId("step").textContent = "Feche esta janela e abra o app de novo.";
     byId("note").textContent = "Suas auditorias continuam salvas.";
-  }, 10 * 60 * 1000);
+  }, 5000);
 </script>
 </body>
 </html>

@@ -10,10 +10,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.2.11">
+  <link rel="stylesheet" href="src/styles.css?v=1.2.12">
 </head>
 <body>
-  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <div class="update-notice" id="update-notice" role="status" hidden>
+    <span id="update-notice-text"></span>
+    <button class="button button-primary" id="update-now" type="button">Atualizar agora</button>
+    <button class="theme-toggle" id="update-later" type="button">Depois</button>
+  </div>
   <header class="topbar">
     <a class="brand" href="#" aria-label="Grupo Telecel — início">
       <img class="brand-logo" src="./assets/telecel-logo.png?v=transparent-20261209" alt="Grupo Telecel" width="180" height="90">
@@ -144,15 +148,15 @@
 
   <footer class="footer">
     <a class="brand footer-brand" href="#"><img class="brand-logo" src="./assets/telecel-logo.png?v=transparent-20261209" alt="Grupo Telecel" width="180" height="90"></a>
-    <span>Auditoria de Vendas TIM · Grupo Telecel</span>
+    <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-store.js?v=1.2.11"></script>
-  <script src="src/audit-products.js?v=1.2.11"></script>
-  <script src="src/audit-match.js?v=1.2.11"></script>
-  <script src="src/audit-thales.js?v=1.2.11"></script>
-  <script src="src/audit-engine.js?v=1.2.11"></script>
-  <script src="src/audit-report.js?v=1.2.11"></script>
-  <script src="src/script.js?v=1.2.11"></script>
+  <script src="src/audit-store.js?v=1.2.12"></script>
+  <script src="src/audit-products.js?v=1.2.12"></script>
+  <script src="src/audit-match.js?v=1.2.12"></script>
+  <script src="src/audit-thales.js?v=1.2.12"></script>
+  <script src="src/audit-engine.js?v=1.2.12"></script>
+  <script src="src/audit-report.js?v=1.2.12"></script>
+  <script src="src/script.js?v=1.2.12"></script>
 </body>
 </html>
