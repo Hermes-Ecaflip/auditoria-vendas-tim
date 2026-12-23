@@ -74,6 +74,13 @@ try {
   # A segunda, com --no-update, serve só para comparar o tempo.
   foreach ($round in 1..3) {
     $options = @{ FilePath = $app }; if ($round -eq 2) { $options.ArgumentList = "--no-update" }
+    if ($round -eq 3) {
+      # Edge que sobrou de uma tela anterior: a tela nova não pode ser entregue a ele nem ficar para trás.
+      $edge = @("${env:ProgramFiles(x86)}", "$env:ProgramFiles") | ForEach-Object { "$_/Microsoft/Edge/Application/msedge.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+      Start-Process $edge -ArgumentList "--app=$(([uri](Join-Path $updates 'atualizando.html')).AbsoluteUri)", "--user-data-dir=`"$(Join-Path $updates 'tela-0')`"", "--no-first-run"
+      Start-Sleep -Seconds 5
+      if ((Get-Splash).Count -eq 0) { throw "O Edge de teste não abriu." }
+    }
     $loads = Get-Loads; $start = Get-Date; $seen = $null
     Start-Process @options
     while ((Get-Loads) -le $loads -and ((Get-Date) - $start).TotalSeconds -lt 60) {

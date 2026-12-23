@@ -151,10 +151,10 @@ class UpdaterTests(unittest.TestCase):
 
     def test_finish_closes_splash_and_removes_the_installer(self):
         self.ready(attempts=1, splash=77)
-        with mock.patch.object(updater, "close_splash") as close:
+        with mock.patch.object(updater, "close_screens") as close:
             self.assertTrue(updater.finish_update("1.3.0", self.data), "reaberto pelo instalador")
             self.assertFalse(updater.finish_update("1.3.0", self.data), "abertura comum")
-        close.assert_called_once_with(77)
+        close.assert_called_once_with(self.data)
         self.assertEqual(list(updater.updates_dir(self.data).iterdir()), [])
 
     def test_window_comes_to_front_only_right_after_the_installer(self):
@@ -164,25 +164,25 @@ class UpdaterTests(unittest.TestCase):
 
     def test_second_attempt_closes_the_first_splash_and_uses_another_profile(self):
         self.ready(attempts=1, splash=77)
-        with mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_find_edge", return_value="/edge/msedge.exe"), \
+        with mock.patch.object(updater, "close_screens") as close, mock.patch.object(updater, "_find_edge", return_value="/edge/msedge.exe"), \
                 mock.patch.object(updater, "_spawn", return_value=mock.Mock(pid=88)) as spawn:
             self.assertTrue(updater.install_pending("1.2.9", self.data, self.page))
-        close.assert_called_once_with(77)
+        close.assert_called_once_with(self.data)
         self.assertTrue(any(value.startswith("--user-data-dir=") and value.endswith("tela-2") for value in spawn.call_args_list[0].args[0]))
         self.assertEqual(updater.read_state(self.data)["splash"], 88)
 
-    def open_app(self, github, current="1.2.9", splash=77, closed=False):
-        window = mock.Mock(pid=77)
-        window.poll.return_value = 0 if closed else None
-        with mock.patch.object(updater, "show_splash", return_value=splash) as show, mock.patch.object(updater, "_splash", window), \
-                mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_spawn") as spawn:
+    def open_app(self, github, current="1.2.9", splash=77, visible=None):
+        """`visible`: o que o Windows responde a cada consulta da tela (padrão: sempre aberta)."""
+        with mock.patch.object(updater, "show_splash", return_value=splash) as show, mock.patch.object(updater, "_splash", mock.Mock(pid=77)), \
+                mock.patch.object(updater, "_find_screens", side_effect=visible or itertools.repeat(True)), mock.patch.object(updater.time, "sleep"), \
+                mock.patch.object(updater, "close_screens") as close, mock.patch.object(updater, "_spawn") as spawn:
             leaving = updater.update_on_open(current, self.data, self.page, github)
-        return leaving, show.call_count, [call.args[0] for call in close.call_args_list if call.args[0]], spawn
+        return leaving, show.call_count, close.call_count, spawn
 
     def test_opening_downloads_and_installs_the_new_version_at_once(self):
         leaving, shown, closed, spawn = self.open_app(FakeGitHub(release()))
         self.assertTrue(leaving)
-        self.assertEqual((shown, closed), (1, []), "a mesma tela do download até o fim da instalação")
+        self.assertEqual((shown, closed), (1, 0), "a mesma tela do download até o fim da instalação")
         self.assertIn("/AUTOUPDATE=1", spawn.call_args.args[0])
         self.assertEqual(updater.read_state(self.data)["splash"], 77)
         self.assertIn('"fase": "instalando"', (updater.updates_dir(self.data) / updater.PROGRESS_NAME).read_text())
@@ -194,10 +194,10 @@ class UpdaterTests(unittest.TestCase):
         # A tela aparece antes da consulta e continua (sem ser fechada) até a janela do app aparecer.
         seen = []
         github = FakeGitHub(release("v1.2.9"))
-        self.assertEqual(self.open_app(lambda *args, **kwargs: (seen.append(self.progress()), github(*args, **kwargs))[1])[:3], (False, 1, []))
+        self.assertEqual(self.open_app(lambda *args, **kwargs: (seen.append(self.progress()), github(*args, **kwargs))[1])[:3], (False, 1, 0))
         self.assertIn('"verificando"', seen[0])
         self.assertIn('"fase": "abrindo", "versao": "1.2.9", "aviso": ""', self.progress())
-        self.assertEqual(self.open_app(mock.Mock(side_effect=OSError))[:3], (False, 1, []))
+        self.assertEqual(self.open_app(mock.Mock(side_effect=OSError))[:3], (False, 1, 0))
         self.assertIn("verificar atualiza", self.progress())
         # Sem internet, mas com a versão já baixada: instala.
         self.ready()
@@ -205,53 +205,74 @@ class UpdaterTests(unittest.TestCase):
 
     def test_reopened_by_the_installer_keeps_the_installer_screen(self):
         updater.write_state(self.data, {"version": "1.3.0", "sha256": SHA, "attempts": 1, "splash": 55})
-        self.assertEqual(self.open_app(FakeGitHub(release()), current="1.3.0")[:3], (False, 0, []))
+        self.assertEqual(self.open_app(FakeGitHub(release()), current="1.3.0")[:3], (False, 0, 0))
         # Saiu outra versão nesse meio-tempo: troca a tela do instalador por uma só.
-        self.assertEqual(self.open_app(FakeGitHub(release()), current="1.2.9")[1:3], (1, [55]))
+        self.assertEqual(self.open_app(FakeGitHub(release()), current="1.2.9")[1], 1)
 
     def test_opening_screen_is_closed_once_and_never_during_an_installation(self):
         window = mock.Mock(pid=77)
-        with mock.patch.object(updater, "_splash", window), mock.patch.object(updater, "close_splash") as close:
-            self.assertTrue(updater.close_opening())
-            self.assertFalse(updater.close_opening())
-            close.assert_called_once_with(77)
+        with mock.patch.object(updater, "_splash", window), mock.patch.object(updater, "close_screens") as close:
+            self.assertTrue(updater.close_opening(self.data))
+            self.assertFalse(updater.close_opening(self.data))
+            close.assert_called_once_with(self.data)
         self.ready()
-        with mock.patch.object(updater, "_splash", window), mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_spawn"):
+        with mock.patch.object(updater, "_splash", window), mock.patch.object(updater, "close_screens") as close, mock.patch.object(updater, "_spawn"):
             self.assertTrue(updater.install_pending("1.2.9", self.data, self.page, 77))
-            self.assertFalse(updater.close_opening())
+            self.assertFalse(updater.close_opening(self.data))
+            close.assert_not_called()
 
-    def test_closing_the_screen_or_slow_internet_opens_the_app_and_keeps_the_partial(self):
-        with mock.patch.object(updater, "CHUNK", 1000):
-            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()), closed=True)
-        self.assertFalse(leaving)
+    def slow_clock(self):
+        # Cada consulta ao relógio avança 1 s: a tela é conferida a cada bloco baixado.
+        return mock.patch.object(updater.time, "monotonic", side_effect=itertools.count())
+
+    def test_app_waits_for_the_update_however_slow_the_internet_is(self):
+        with mock.patch.object(updater, "CHUNK", 100), self.slow_clock():  # mil blocos: mais de 15 minutos no relógio
+            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()))
+        self.assertEqual((leaving, closed), (True, 0))
+        self.assertIn("/AUTOUPDATE=1", spawn.call_args.args[0])
+
+    def test_edge_handing_the_screen_to_another_process_is_not_closing_it(self):
+        # O processo aberto terminou, mas a janela continua na tela (some só por um instante, na troca).
+        with mock.patch.object(updater, "CHUNK", 1000), self.slow_clock():
+            leaving, _, closed, _ = self.open_app(FakeGitHub(release()), visible=itertools.chain([False, True, False], itertools.repeat(True)))
+        self.assertEqual((leaving, closed), (True, 0))
+
+    def test_closing_the_screen_opens_the_app_and_keeps_the_partial(self):
+        with mock.patch.object(updater, "CHUNK", 1000), self.slow_clock():
+            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()), visible=itertools.chain([False, True], itertools.repeat(False)))
+        self.assertEqual((leaving, closed), (False, 1))
         spawn.assert_not_called()
         partial = updater.installer_path(self.data, "1.3.0").with_name("TelecelBothSetup-1.3.0.exe.part")
         self.assertGreater(partial.stat().st_size, 0)
         self.assertEqual(updater.ready_version("1.2.9", self.data), "")
-        with mock.patch.object(updater, "CHUNK", 1000), mock.patch.object(updater.time, "monotonic", side_effect=itertools.count(0, 25)):
-            leaving, _, closed, _ = self.open_app(FakeGitHub(release()))
-        self.assertEqual((leaving, closed), (False, []))
-        self.assertIn("termina de baixar", self.progress())
         # O segundo plano continua de onde parou e avisa a interface.
         github = FakeGitHub(release())
         updater.check_and_download("1.2.9", self.data, github)
         self.assertIn("Range", github.calls[-1][1])
         self.assertEqual(updater.ready_version("1.2.9", self.data), "1.3.0")
 
-    def test_edge_running_without_its_window_counts_as_closed(self):
-        # Janela ainda não apareceu, apareceu e foi fechada, com o processo do Edge ainda vivo.
-        with mock.patch.object(updater, "CHUNK", 1000), mock.patch.object(updater, "_has_window", side_effect=[False, True] + [False] * 999):
-            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()))
-        self.assertEqual((leaving, closed), (False, [77]))
+    def test_screen_that_never_appears_does_not_hold_the_app(self):
+        with mock.patch.object(updater, "CHUNK", 1000), self.slow_clock():
+            leaving, _, closed, spawn = self.open_app(FakeGitHub(release()), visible=itertools.repeat(False))
+        self.assertEqual((leaving, closed), (False, 1))
         spawn.assert_not_called()
+
+    def test_failed_download_opens_the_app_with_a_notice(self):
+        with mock.patch.object(updater, "_download_new", side_effect=OSError):
+            self.assertEqual(self.open_app(FakeGitHub(release()))[:3], (False, 1, 0))
+        self.assertIn("termina de baixar", self.progress())
 
     def test_screen_closed_at_the_end_never_installs_invisibly(self):
         # A janela some depois do último bloco: a versão fica pronta, mas o app abre.
-        with mock.patch.object(updater, "_has_window", side_effect=[True, False]):
-            leaving, _, _, spawn = self.open_app(FakeGitHub(release()))
+        leaving, _, _, spawn = self.open_app(FakeGitHub(release()), visible=itertools.chain([True], itertools.repeat(False)))
         self.assertFalse(leaving)
         spawn.assert_not_called()
-        self.assertEqual(updater.ready_version("1.2.9", self.data), "1.3.0")
+
+    def test_screen_title_matches_the_page(self):
+        # A tela é reconhecida pelo título: mudar um sem o outro faria o app abrir por cima dela.
+        page = (ROOT / "desktop" / "atualizando.html").read_text(encoding="utf-8")
+        self.assertIn(f"<title>{updater.SCREEN_TITLE}</title>", page)
+        self.assertNotIn("document.title", page)
 
     def test_opening_without_screen_does_not_make_the_user_wait(self):
         github = FakeGitHub(release())

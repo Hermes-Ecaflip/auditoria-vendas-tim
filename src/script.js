@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.14";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.2.15";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -1427,12 +1427,11 @@
     }, 10000);
   }, 1800);
 
-  // Ao abrir, a janela do Windows marca sozinha o primeiro link (moldura em volta do logo). Só o teclado ou o mouse marcam.
-  let userActed = false;
-  ["keydown", "pointerdown"].forEach(name => document.addEventListener(name, () => { userActed = true; }, { capture: true, once: true }));
-  const dropAutomaticFocus = () => { if (!userActed && document.activeElement !== document.body) document.activeElement?.blur(); };
-  document.addEventListener("focusin", dropAutomaticFocus);
-  dropAutomaticFocus();
+  // A moldura de foco (styles.css) só aparece depois do Tab e some com o mouse ou ao trocar de janela.
+  const keyboardMode = on => document.documentElement.classList.toggle("keyboard", on);
+  document.addEventListener("keydown", event => { if (event.key === "Tab") keyboardMode(true); }, true);
+  document.addEventListener("pointerdown", () => keyboardMode(false), true);
+  window.addEventListener("blur", () => keyboardMode(false));
 
   // Versão instalada (rodapé) e aviso de versão nova baixada com o app aberto. Só o aplicativo Windows tem a ponte.
   if (appVersion) $("#app-version").textContent = " · Versão " + appVersion;
