@@ -12,6 +12,12 @@ Regras `2026.12.22-r23`.
 - Nenhum dado de auditoria é enviado. `TelecelBoth.exe --no-update` desliga a atualização.
 - **Esta versão ainda precisa ser instalada à mão.** O instalador entra por cima da anterior, sem desinstalar.
 
+### Janela em branco ao abrir o app
+
+- O instalador trazia o WebView2 de 32 bits. Em computadores com uma versão mais antiga do WebView2, ele substituía o de 64 bits, e o app abria com a janela em branco. Agora instala o que corresponde ao Windows e conserta quem ficou com o de 32 bits: basta instalar a 1.2.9.
+- Falhas do WebView2 ficam registradas em `launcher.log`.
+- O instalador ficou menor, mas precisa de internet para instalar o WebView2 em um computador que não o tenha.
+
 ### Pacote certo e pacote errado na mesma venda
 
 - **Decisão do responsável (22/12/2026):** vale o pacote liberado que bate com a venda do Datasys, com o errado antes ou depois. A venda conta uma vez, com o ID do pacote certo.

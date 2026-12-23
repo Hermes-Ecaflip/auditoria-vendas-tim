@@ -19,10 +19,6 @@ function Save-Screen([string]$name) {
     $bitmap = New-Object System.Drawing.Bitmap $area.Width, $area.Height
     [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
     $bitmap.Save((Join-Path $evidence "$name.png"))
-    $jpg = Join-Path $evidence "$name.jpg"
-    (New-Object System.Drawing.Bitmap $bitmap, ([int]($area.Width*0.8)), ([int]($area.Height*0.8))).Save($jpg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-    $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
-    for ($i=0; $i -lt $text.Length; $i+=4000) { Write-Host ("IMG:${name}:" + $text.Substring($i, [Math]::Min(4000, $text.Length-$i))) }
   } catch { Write-Warning "Captura de tela indisponível: $_" }
 }
 function Get-Log { if (Test-Path $log) { Get-Content $log -Raw -Encoding UTF8 } else { "" } }
@@ -51,10 +47,10 @@ try {
   $install = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
   if ($install.ExitCode -ne 0 -or -not (Test-Path $app)) { throw "Instalação inicial falhou: $($install.ExitCode)" }
 
-  # O Windows Server do GitHub tem o WebView2, mas não o localiza sozinho ("Couldn't find a compatible Webview2 Runtime").
-  # O caminho é informado só aqui; o app reaberto pelo instalador herda a variável.
-  $runtime = Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application/*/msedgewebview2.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
-  if ($runtime) { $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $runtime.DirectoryName; Write-Host "WebView2: $($runtime.DirectoryName)" }
+  # O instalador precisa deixar o WebView2 de 64 bits: o de 32 bits abre o app com a janela em branco.
+  if (-not (Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application/*/EBWebView/x64/EmbeddedBrowserWebView.dll" -ErrorAction SilentlyContinue)) {
+    throw "O WebView2 de 64 bits não está instalado depois do instalador."
+  }
 
   # Comparação: a mesma abertura sem nenhuma atualização pendente.
   Start-Process $app
