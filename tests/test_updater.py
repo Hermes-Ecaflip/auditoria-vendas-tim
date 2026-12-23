@@ -187,12 +187,38 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(updater.read_state(self.data)["splash"], 77)
         self.assertIn('"fase": "instalando"', (updater.updates_dir(self.data) / updater.PROGRESS_NAME).read_text())
 
-    def test_opening_without_news_or_internet_is_immediate(self):
-        self.assertEqual(self.open_app(FakeGitHub(release("v1.2.9")))[:2], (False, 0))
-        self.assertEqual(self.open_app(mock.Mock(side_effect=OSError))[:2], (False, 0))
+    def progress(self):
+        return (updater.updates_dir(self.data) / updater.PROGRESS_NAME).read_text()
+
+    def test_every_opening_shows_the_check_and_then_opens(self):
+        # A tela aparece antes da consulta e continua (sem ser fechada) até a janela do app aparecer.
+        seen = []
+        github = FakeGitHub(release("v1.2.9"))
+        self.assertEqual(self.open_app(lambda *args, **kwargs: (seen.append(self.progress()), github(*args, **kwargs))[1])[:3], (False, 1, []))
+        self.assertIn('"verificando"', seen[0])
+        self.assertIn('"fase": "abrindo", "versao": "1.2.9", "aviso": ""', self.progress())
+        self.assertEqual(self.open_app(mock.Mock(side_effect=OSError))[:3], (False, 1, []))
+        self.assertIn("verificar atualiza", self.progress())
         # Sem internet, mas com a versão já baixada: instala.
         self.ready()
         self.assertTrue(self.open_app(mock.Mock(side_effect=OSError))[0])
+
+    def test_reopened_by_the_installer_keeps_the_installer_screen(self):
+        updater.write_state(self.data, {"version": "1.3.0", "sha256": SHA, "attempts": 1, "splash": 55})
+        self.assertEqual(self.open_app(FakeGitHub(release()), current="1.3.0")[:3], (False, 0, []))
+        # Saiu outra versão nesse meio-tempo: troca a tela do instalador por uma só.
+        self.assertEqual(self.open_app(FakeGitHub(release()), current="1.2.9")[1:3], (1, [55]))
+
+    def test_opening_screen_is_closed_once_and_never_during_an_installation(self):
+        window = mock.Mock(pid=77)
+        with mock.patch.object(updater, "_splash", window), mock.patch.object(updater, "close_splash") as close:
+            self.assertTrue(updater.close_opening())
+            self.assertFalse(updater.close_opening())
+            close.assert_called_once_with(77)
+        self.ready()
+        with mock.patch.object(updater, "_splash", window), mock.patch.object(updater, "close_splash") as close, mock.patch.object(updater, "_spawn"):
+            self.assertTrue(updater.install_pending("1.2.9", self.data, self.page, 77))
+            self.assertFalse(updater.close_opening())
 
     def test_closing_the_screen_or_slow_internet_opens_the_app_and_keeps_the_partial(self):
         with mock.patch.object(updater, "CHUNK", 1000):
@@ -204,7 +230,8 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(updater.ready_version("1.2.9", self.data), "")
         with mock.patch.object(updater, "CHUNK", 1000), mock.patch.object(updater.time, "monotonic", side_effect=itertools.count(0, 25)):
             leaving, _, closed, _ = self.open_app(FakeGitHub(release()))
-        self.assertEqual((leaving, closed), (False, [77]))
+        self.assertEqual((leaving, closed), (False, []))
+        self.assertIn("termina de baixar", self.progress())
         # O segundo plano continua de onde parou e avisa a interface.
         github = FakeGitHub(release())
         updater.check_and_download("1.2.9", self.data, github)

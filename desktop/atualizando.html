@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Atualizando o app · Telecel</title>
-<!-- Tela mostrada enquanto o instalador da versão nova trabalha (desktop/updater.py). Não usa internet nem dados. -->
+<title>Auditoria Telecel</title>
+<!-- Tela de abertura: verifica, baixa e instala a versão nova (desktop/updater.py). Não usa internet nem dados. -->
 <style>
   :root { --orange: #ff5a1f; --orange-dark: #e94b14; --ink: #20232b; --muted: #6b7380; }
   * { box-sizing: border-box; }
@@ -28,7 +28,8 @@
   #step { min-height: 23px; transition: opacity .35s; }
   .bar { width: 270px; height: 8px; margin: 24px auto 18px; border-radius: 8px; background: #f1e4de; overflow: hidden; }
   .bar i { display: block; width: 40%; height: 100%; border-radius: 8px; background: linear-gradient(90deg, #ff8a5c, var(--orange-dark)); animation: slide 1.7s ease-in-out infinite; }
-  .note { font-size: 12.5px; }
+  .note { min-height: 40px; font-size: 12.5px; }
+  .ready .bar i { width: 100%; animation: none; transition: width .4s ease-out; }
   .late .bar { visibility: hidden; }
   .loading .bar i { width: 0; animation: none; transition: width .5s linear; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -56,17 +57,15 @@
     </svg>
   </div>
   <div class="shadow"></div>
-  <h1 id="title">Atualizando o app</h1>
-  <p id="step" role="status">O Both está preparando a versão nova</p>
+  <h1 id="title">Verificando atualizações</h1>
+  <p id="step" role="status">É rapidinho, o app já vai abrir</p>
   <div class="bar"><i id="fill"></i></div>
-  <p class="note" id="note">O app abre sozinho quando terminar.<br>Suas auditorias continuam salvas.</p>
+  <p class="note" id="note"></p>
 </main>
 <script>
   "use strict";
   const byId = id => document.getElementById(id);
-  const version = (/^#v(\d+\.\d+\.\d+)$/.exec(location.hash) || [])[1];
-  if (version) byId("title").textContent = "Atualizando para a versão " + version;
-  const INSTALL_NOTE = byId("note").innerHTML;
+  const INSTALL_NOTE = "O app abre sozinho quando terminar.<br>Suas auditorias continuam salvas.";
   const steps = ["O Both está preparando a versão nova", "Guardando tudo no lugar", "Trocando as peças antigas", "Ajustando os últimos detalhes", "Quase lá"];
   let phase = "", index = 0, received = "", changedAt = Date.now();
 
@@ -75,6 +74,17 @@
     const text = JSON.stringify(info);
     if (text === received) return;
     received = text; changedAt = Date.now();
+    if (info.fase === "verificando") { phase = "verificando"; return; }
+    if (info.fase === "abrindo") {
+      phase = "abrindo";
+      document.body.className = "ready";
+      byId("fill").style.width = "";
+      byId("title").textContent = info.aviso ? "Abrindo o app" : "Tudo atualizado";
+      byId("step").textContent = info.aviso || "Versão " + info.versao + " · Abrindo o app";
+      byId("note").textContent = "";
+      return;
+    }
+    byId("title").textContent = "Atualizando para a versão " + info.versao;
     if (info.fase === "baixando") {
       const percent = Math.min(100, Math.floor(100 * info.feito / Math.max(1, info.total))), mb = value => Math.round(value / 1048576);
       if (phase !== "baixando") byId("note").innerHTML = "Com pressa? Feche esta janela: o app abre agora<br>e a atualização fica para a próxima vez.";
@@ -82,22 +92,22 @@
       document.body.className = "loading";
       byId("fill").style.width = percent + "%";
       byId("step").textContent = "Baixando a versão nova: " + percent + "% (" + mb(info.feito) + " de " + mb(info.total) + " MB)";
-    } else if (phase !== "instalando") install();
+    } else if (phase !== "instalando") {
+      phase = "instalando";
+      document.body.className = "";
+      byId("fill").style.width = "";
+      byId("step").textContent = steps[0];
+      byId("note").innerHTML = INSTALL_NOTE;
+    }
   };
-  function install() {
-    phase = "instalando"; changedAt = Date.now();
-    document.body.className = "";
-    byId("fill").style.width = "";
-    byId("step").textContent = steps[0];
-    byId("note").innerHTML = INSTALL_NOTE;
-  }
-  setInterval(() => {
+  function poll() {
     const script = document.createElement("script");
     script.src = "progresso.js?" + Date.now();
     script.onload = script.onerror = () => script.remove();
     document.head.appendChild(script);
-  }, 500);
-  setTimeout(() => { if (!phase) install(); }, 1500);
+  }
+  poll();
+  setInterval(poll, 300);
   setInterval(() => {
     if (phase !== "instalando" || document.body.className === "late" || index >= steps.length - 1) return;
     byId("step").style.opacity = 0;
@@ -105,7 +115,7 @@
   }, 9000);
   // A janela é fechada pelo app. Se isso não acontecer, orienta em vez de girar para sempre.
   setInterval(() => {
-    if (Date.now() - changedAt < (phase === "baixando" ? 2 : 10) * 60 * 1000 || document.body.className === "late") return;
+    if (Date.now() - changedAt < (phase === "instalando" ? 10 : 2) * 60 * 1000 || document.body.className === "late") return;
     document.body.className = "late";
     byId("title").textContent = "Está demorando mais que o normal";
     byId("step").textContent = "Feche esta janela e abra o app de novo.";

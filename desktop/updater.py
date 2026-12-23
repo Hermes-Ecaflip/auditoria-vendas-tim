@@ -1,8 +1,9 @@
 """Atualização automática do aplicativo Windows pelas Releases públicas do GitHub.
 
-1. Ao abrir, procura a versão mais nova. Se houver, mostra a tela "Atualizando o app", baixa, confere o SHA-256 e
-   instala em silêncio; o instalador reabre o app, que fecha a tela. Fechar a tela (ou internet lenta) abre o app na
-   versão atual, e o download continua em segundo plano, de onde parou.
+1. Toda abertura mostra a tela do Both "Verificando atualizações". Se houver versão nova, a mesma tela mostra o
+   download, confere o SHA-256 e instala em silêncio; o instalador reabre o app. Se não houver, a tela fica até a janela
+   do app aparecer. Fechar a tela (ou internet lenta) abre o app na versão atual, e o download continua em segundo
+   plano, de onde parou.
 2. Com o app aberto, procura de novo a cada 30 minutos, baixa em segundo plano e avisa na interface. A instalação só
    acontece se o usuário tocar em "Atualizar agora" ou na próxima abertura.
 
@@ -254,6 +255,7 @@ def write_progress(data_dir: Path, **values: Any) -> None:
     """A tela lê este arquivo; sem ele, mostra só a animação da instalação."""
     folder = updates_dir(data_dir)
     try:
+        folder.mkdir(parents=True, exist_ok=True)
         temporary = folder / (PROGRESS_NAME + ".tmp")
         temporary.write_text("window.progresso(" + json.dumps(values) + ");", encoding="utf-8")
         os.replace(temporary, folder / PROGRESS_NAME)
@@ -261,10 +263,10 @@ def write_progress(data_dir: Path, **values: Any) -> None:
         pass
 
 
-def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> int:
+def show_splash(page: Path, data_dir: Path, attempt: int = 0) -> int:
     """Abre a tela animada numa janela própria do Edge. A página é copiada: a pasta do app será substituída.
 
-    Cada tentativa usa um perfil próprio: com o mesmo perfil, o Edge entrega a janela ao processo anterior e o número
+    O perfil 0 é o da abertura (guardado, para a tela aparecer mais rápido). Cada tentativa de instalar usa outro: com o mesmo perfil, o Edge entrega a janela ao processo anterior e o número
     guardado para fechar a tela deixa de valer."""
     global _splash
     edge = _find_edge()
@@ -280,7 +282,7 @@ def show_splash(version: str, page: Path, data_dir: Path, attempt: int = 1) -> i
         position = [f"--window-position={max(0, (metrics(0) - width) // 2)},{max(0, (metrics(1) - height) // 2)}"]
     except Exception:  # noqa: BLE001 - sem a medida da tela, o Edge escolhe a posição
         pass
-    _splash = _spawn([edge, f"--app={local_page.as_uri()}#v{version}", f"--window-size={width},{height}", *position,
+    _splash = _spawn([edge, f"--app={local_page.as_uri()}", f"--window-size={width},{height}", *position,
                    f"--user-data-dir={updates_dir(data_dir) / f'tela-{attempt}'}", "--no-first-run", "--no-default-browser-check",
                    "--disable-extensions", "--disable-sync", "--disable-background-mode",
                    "--lang=pt-BR", "--disable-features=Translate,msEdgeTranslate"])  # sem o aviso "Traduzir página?"
@@ -335,6 +337,16 @@ def close_splash(pid: Any) -> None:
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def close_opening() -> bool:
+    """Fecha a tela aberta por este processo, se ainda houver. A tela de uma instalação em andamento não é fechada aqui."""
+    global _splash
+    if _splash is None:
+        return False
+    close_splash(_splash.pid)
+    _splash = None
+    return True
+
+
 def claim_opening() -> Any:
     """Evita duas aberturas ao mesmo tempo (ícone clicado de novo durante o download). None = já há uma atualizando.
 
@@ -355,20 +367,52 @@ def claim_opening() -> Any:
 
 
 def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bool:
-    """Antes de abrir o app: procura, baixa e instala a versão nova. True = o app deve sair (o instalador o reabre)."""
-    info = None
+    """Toda abertura: mostra a tela, procura, baixa e instala a versão nova. True = o app deve sair (o instalador o reabre).
+
+    Com False, a tela continua até close_opening(), quando a janela do app aparece."""
+    started, watch, splash = time.monotonic(), SplashWatch(), 0
+    previous = read_state(data_dir)
+    if "splash" not in previous:  # reaberto pelo instalador: a tela dele ainda está aberta
+        write_progress(data_dir, fase="verificando")
+        splash = _try_splash(page, data_dir)
+    info, notice, postponed = None, "", False
     try:
         info = latest_release(current, data_dir, opener, OPEN_CHECK_TIMEOUT)
+        logger.info("Atualização verificada ao abrir em %.1f s: %s.", time.monotonic() - started, info["version"] if info else "sem versão nova")
     except Exception as exc:  # noqa: BLE001 - sem internet: ainda pode haver uma versão já baixada
         logger.warning("Versão nova não verificada ao abrir: %s.", type(exc).__name__)
-    if not info or installation_failed(data_dir, info["version"]) or ready_version(current, data_dir) == info["version"]:
-        return install_pending(current, data_dir, page)
-    write_progress(data_dir, fase="baixando", feito=0, total=info["size"])
-    splash = show_splash(info["version"], page, data_dir)
-    if not splash:
-        return install_pending(current, data_dir, page)  # sem tela não se faz o usuário esperar o download
-    logger.info("Baixando a versão %s antes de abrir.", info["version"])
-    started, first, shown, watch = time.monotonic(), None, 0.0, SplashWatch()
+        notice = "Não deu para verificar atualizações agora."
+    if info and not installation_failed(data_dir, info["version"]) and ready_version(current, data_dir) != info["version"]:
+        if not splash and "splash" in previous:
+            close_splash(previous["splash"])
+            splash = _try_splash(page, data_dir)
+        if splash:  # sem tela não se faz o usuário esperar o download
+            postponed = not _download_on_open(info, data_dir, opener, watch)
+            if postponed:
+                notice = "A versão " + info["version"] + " termina de baixar com o app aberto."
+    if splash and watch.closed():  # com pressa: abre o app e deixa a instalação para depois
+        close_opening()
+        return False
+    if not postponed and install_pending(current, data_dir, page, splash):
+        return True
+    write_progress(data_dir, fase="abrindo", versao=current, aviso=notice)
+    return False
+
+
+def _try_splash(page: Path, data_dir: Path, attempt: int = 0) -> int:
+    try:
+        return show_splash(page, data_dir, attempt)
+    except Exception as exc:  # noqa: BLE001 - a tela é só visual
+        logger.warning("Tela de atualização indisponível: %s", type(exc).__name__)
+        return 0
+
+
+def _download_on_open(info: dict[str, Any], data_dir: Path, opener, watch: SplashWatch) -> bool:
+    """Baixa mostrando o progresso. False = o app deve abrir agora, sem instalar."""
+    version = info["version"]
+    write_progress(data_dir, fase="baixando", versao=version, feito=0, total=info["size"])
+    logger.info("Baixando a versão %s antes de abrir.", version)
+    started, first, shown = time.monotonic(), None, 0.0
 
     def progress(done: int, total: int) -> None:
         nonlocal first, shown
@@ -380,7 +424,7 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
             raise UpdatePostponed("internet lenta")
         if now - shown > 0.4 or done == total:
             shown = now
-            write_progress(data_dir, fase="baixando", feito=done, total=total)
+            write_progress(data_dir, fase="baixando", versao=version, feito=done, total=total)
 
     try:
         _download_new(info, data_dir, lambda url, headers=None: opener(url, headers, 15), progress)
@@ -388,19 +432,15 @@ def update_on_open(current: str, data_dir: Path, page: Path, opener=_open) -> bo
             raise UpdatePostponed("tela fechada pelo usuário")
     except Exception as exc:  # noqa: BLE001 - qualquer falha abre o app; o segundo plano continua o download
         logger.warning("Atualização adiada: %s.", exc if isinstance(exc, UpdatePostponed) else type(exc).__name__)
-        close_splash(splash)
         return False
-    write_progress(data_dir, fase="instalando")
-    if install_pending(current, data_dir, page, splash):
-        return True
-    close_splash(splash)
-    return False
+    return True
 
 
 def install_pending(current: str, data_dir: Path, page: Path, splash: int = 0) -> bool:
     """Inicia a instalação já baixada. True = o app deve sair agora (o instalador o reabre).
 
-    `splash` é a tela já aberta durante o download, se houver."""
+    `splash` é a tela já aberta por este processo, se houver."""
+    global _splash
     state = read_state(data_dir)
     version = str(state.get("version") or "")
     if not is_newer(version, current):
@@ -421,12 +461,9 @@ def install_pending(current: str, data_dir: Path, page: Path, splash: int = 0) -
     state["attempts"] = attempts + 1
     write_state(data_dir, state)
     close_splash(state.get("splash"))  # tela da tentativa anterior, se ficou aberta
+    write_progress(data_dir, fase="instalando", versao=version)
     if not splash:
-        write_progress(data_dir, fase="instalando")
-        try:
-            splash = show_splash(version, page, data_dir, attempts + 1)
-        except Exception as exc:  # noqa: BLE001 - a tela é só visual
-            logger.warning("Tela de atualização indisponível: %s", type(exc).__name__)
+        splash = _try_splash(page, data_dir, attempts + 1)
     state["splash"] = splash
     write_state(data_dir, state)
     try:
@@ -436,6 +473,7 @@ def install_pending(current: str, data_dir: Path, page: Path, splash: int = 0) -
         logger.error("Não foi possível iniciar a atualização: %s", type(exc).__name__)
         close_splash(splash)
         return False
+    _splash = None  # a tela agora é da instalação: o app reaberto a fecha (finish_update)
     logger.info("Instalando a versão %s (tentativa %s).", version, attempts + 1)
     return True
 
@@ -449,7 +487,7 @@ def finish_update(current: str, data_dir: Path) -> bool:
         # O instalador ainda podia estar em uso na abertura anterior; aqui já pode ser apagado (o .part continua).
         for leftover in updates_dir(data_dir).glob("TelecelBothSetup-*.exe"):
             leftover.unlink(missing_ok=True)
-        for profile in updates_dir(data_dir).glob("tela-*"):
+        for profile in updates_dir(data_dir).glob("tela-[1-9]*"):
             shutil.rmtree(profile, ignore_errors=True)
         return False
     reopened = "splash" in state

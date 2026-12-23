@@ -23,6 +23,7 @@ import updater
 
 # Exibe uma mensagem nativa quando a inicialização do aplicativo falha.
 def show_error(message: str) -> None:
+    updater.close_opening()
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(0, message, "Auditoria Telecel", 0x10)
@@ -138,7 +139,7 @@ def main() -> int:
         logging.getLogger("pywebview").addHandler(webview_log)
     logger.info("Iniciando aplicativo Telecel Both.")
     # Versão nova: baixa e instala antes de abrir. O instalador reabre o app. Falha aqui nunca impede a abertura.
-    auto_update, app_version = False, ""
+    auto_update, app_version, release_opening = False, "", lambda: None
     try:
         app_version = (bundle / "VERSION").read_text(encoding="utf-8").strip()
         auto_update = updater.enabled()
@@ -146,11 +147,10 @@ def main() -> int:
         if auto_update:
             release_opening = updater.claim_opening()
             if release_opening is None:
-                logger.info("Outra abertura já está atualizando o app.")
+                logger.info("Outra abertura do app já está em andamento.")
                 return 0
             if updater.update_on_open(app_version, data_dir, bundle / "desktop" / "atualizando.html"):
                 return 0
-            release_opening()
     except Exception:
         logger.exception("Falha na atualização automática; o app abre na versão atual.")
     if "--hardware-renderer" not in sys.argv:
@@ -260,8 +260,10 @@ def main() -> int:
                 logger.exception("Falha ao exibir a janela do aplicativo.")
             if auto_update:
                 try:
-                    if updater.finish_update(app_version, data_dir):
-                        # Reaberto pelo instalador, o Windows deixaria a janela atrás das outras.
+                    had_splash = updater.close_opening()
+                    release_opening()
+                    if updater.finish_update(app_version, data_dir) or had_splash:
+                        # Depois da tela do Both, o Windows poderia deixar a janela atrás das outras.
                         window.on_top = True
                         window.on_top = False
                     updater.start_background(app_version, data_dir)
@@ -314,4 +316,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        code = main()
+    finally:
+        updater.close_opening()  # se o app não chegou a abrir, a tela não fica para trás
+    raise SystemExit(code)

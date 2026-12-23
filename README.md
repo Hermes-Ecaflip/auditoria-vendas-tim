@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.2.12.**
+**Versão do instalador: 1.2.13.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -26,7 +26,7 @@ O instalador abre a interface e inicia o agente local automaticamente. No primei
 ### Instalar, atualizar e desinstalar
 
 - **Instalar:** execute `TelecelBothSetup.exe`. O assistente (em português) deixa escolher a pasta. O padrão é `%LOCALAPPDATA%\Programs\Telecel Both`, sem precisar de administrador. O componente Microsoft WebView2 é instalado se faltar. Atalhos: menu Iniciar e, opcionalmente, área de trabalho.
-- **Atualizar:** automático a partir da 1.2.9. Ao abrir, o app procura a versão nova, baixa e instala com a tela "Atualizando o app" e depois abre sozinho. Fechar essa tela abre o app na versão atual e deixa a atualização para depois. Se a versão sair com o app aberto, ele baixa em segundo plano e mostra o botão "Atualizar agora". Para atualizar à mão, execute o instalador da versão nova, sem desinstalar a anterior. Ele fecha o aplicativo aberto e instala por cima, na mesma pasta. O histórico de auditorias e o perfil do CBCF são mantidos. Auditorias feitas com regras anteriores abrem como **histórico, somente leitura**; para aplicar as regras novas, importe os relatórios de novo (a auditoria antiga continua no histórico).
+- **Atualizar:** automático a partir da 1.2.9. Toda vez que abre, o app mostra a tela "Verificando atualizações". Se houver versão nova, baixa, instala e abre sozinho; se não houver, abre direto. Fechar essa tela abre o app na versão atual e deixa a atualização para depois. Se a versão sair com o app aberto, ele baixa em segundo plano e mostra o botão "Atualizar agora". Para atualizar à mão, execute o instalador da versão nova, sem desinstalar a anterior. Ele fecha o aplicativo aberto e instala por cima, na mesma pasta. O histórico de auditorias e o perfil do CBCF são mantidos. Auditorias feitas com regras anteriores abrem como **histórico, somente leitura**; para aplicar as regras novas, importe os relatórios de novo (a auditoria antiga continua no histórico).
 - **Desinstalar:** Configurações do Windows → Aplicativos → **Auditoria de Vendas TIM - Telecel** → Desinstalar. No fim, o desinstalador pergunta se deve apagar também os **dados locais** em `%LOCALAPPDATA%\Telecel\Both`: o histórico de auditorias (com dados de clientes), o perfil do navegador do CBCF e o registro do aplicativo. O padrão é **manter**, útil para reinstalar. Escolha **Sim** se o computador for usado por outra pessoa.
 
 ### Compilar

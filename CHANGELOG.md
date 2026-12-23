@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 1.2.13 — 23/12/2026
+
+- **Tela "Verificando atualizações" em toda abertura.** Se houver versão nova, a mesma tela mostra o download e a instalação; se não houver, mostra "Tudo atualizado" e fica até a janela do app aparecer.
+- Sem internet, a tela avisa que não deu para verificar e o app abre normalmente.
+- Clicar no ícone de novo enquanto o app está abrindo não abre uma segunda cópia nem mostra erro.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.2.12 — 23/12/2026
 
 - **O app se atualiza assim que abre.** Antes, baixava em segundo plano e só instalava na abertura seguinte. Agora a tela "Atualizando o app" mostra o progresso do download, instala e abre o app.

@@ -70,11 +70,34 @@ try {
     throw "O WebView2 de 64 bits não está instalado depois do instalador."
   }
 
-  # Comparação: a mesma abertura sem nenhuma atualização pendente.
-  Start-Process $app
-  $plainLoaded = Wait-Load 0 60 "0-abertura-comum"
-  Get-Process TelecelBoth -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null }
-  Start-Sleep -Seconds 4
+  # Abertura comum, sem versão nova: a tela "Verificando atualizações" aparece, some, e o app fica na frente.
+  # A segunda, com --no-update, serve só para comparar o tempo.
+  foreach ($round in 1..3) {
+    $options = @{ FilePath = $app }; if ($round -eq 2) { $options.ArgumentList = "--no-update" }
+    $loads = Get-Loads; $start = Get-Date; $seen = $null
+    Start-Process @options
+    while ((Get-Loads) -le $loads -and ((Get-Date) - $start).TotalSeconds -lt 60) {
+      if (-not $seen -and (Get-Splash | Where-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle -gt 0 })) {
+        $seen = [math]::Round(((Get-Date) - $start).TotalSeconds, 1)
+        Start-Sleep -Milliseconds 500; Save-Screen "0-verificando-$round"
+      }
+      Start-Sleep -Milliseconds 100
+    }
+    $plainLoaded = (Get-Loads) -gt $loads
+    Write-Host "Abertura ${round}: carregou=$plainLoaded em $([math]::Round(((Get-Date) - $start).TotalSeconds, 1)) s; tela de verificação aos $seen s"
+    Start-Sleep -Seconds 4
+    Save-Screen "0-abertura-$round"
+    if (-not $plainLoaded) { throw "A página do app não carregou na abertura $round." }
+    if ($round -ne 2) {
+      if (-not $seen) { throw "A tela de verificação não apareceu." }
+      if ((Get-Splash).Count -gt 0) { throw "A tela de verificação não foi fechada." }
+      $front = (Get-Process -Id ([Windows]::FrontToBack()[0])).ProcessName
+      if ($front -ne "TelecelBoth") { throw "Depois da verificação, a janela da frente é $front." }
+    }
+    Get-Process TelecelBoth -ErrorAction SilentlyContinue | ForEach-Object { taskkill /F /T /PID $_.Id | Out-Null }
+    Start-Sleep -Seconds 4
+  }
+  Wait-Log "Atualização verificada ao abrir em" 5
   $loads = Get-Loads
 
   Copy-Item $setup (Join-Path $updates "TelecelBothSetup-99.0.0.exe")
