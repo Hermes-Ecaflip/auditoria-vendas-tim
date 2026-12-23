@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.3.0">
+  <link rel="stylesheet" href="src/styles.css?v=1.4.0">
 </head>
 <body>
   <!-- Desenho do Both (assets/both.svg), usado pelos avatares da tela com <use>. -->
@@ -75,6 +75,7 @@
           <button class="side-link selected" type="button" data-view="overview"><span>▦</span> Visão geral</button>
           <button class="side-link" type="button" data-view="conferencia"><span>✓</span> Conferência de Vendas</button>
           <button class="side-link" type="button" data-view="divergencias"><span>◈</span> Divergências <b id="sidebar-error-count">0</b></button>
+          <button class="side-link" type="button" data-view="agenda"><span>◷</span> Agenda dos 15 dias <b id="sidebar-agenda-count" title="Prazo terminado ou perto do fim" hidden>0</b></button>
           <button class="side-link" type="button" data-view="fontes"><span>⇄</span> Fontes de dados</button>
           <div class="side-bottom"><span class="avatar">TC</span><span><b>Auditoria diária</b><small>Grupo Telecel</small></span></div>
         </aside>
@@ -83,6 +84,7 @@
             <button type="button" class="selected" data-view="overview">Visão geral</button>
             <button type="button" data-view="conferencia">Conferência de Vendas</button>
             <button type="button" data-view="divergencias">Divergências</button>
+            <button type="button" data-view="agenda">Agenda</button>
             <button type="button" data-view="fontes">Fontes</button>
           </nav>
           <section class="view-panel active" data-view-panel="overview">
@@ -94,6 +96,13 @@
               <div role="button" tabindex="0" data-open-category="error"><i class="legend-dot errors"></i><span>Com erro / divergência</span><b id="chart-errors">0 · 0%</b></div>
               <div role="button" tabindex="0" data-open-category="pending"><i class="legend-dot pending"></i><span>Pendentes / aguardando</span><b id="chart-pending">0 · 0%</b></div>
             </div></div>
+          </section>
+          <section class="inner-panel" id="followup-panel" hidden>
+            <div class="inner-heading"><div><h4>Acompanhamento</h4><p>Clique em um item para ver as vendas</p></div></div>
+            <div class="followup-groups">
+              <div><h5>Correção dos erros</h5><div class="followup-chips" id="followup-summary"></div></div>
+              <div id="comparison-block"><h5>Desde a auditoria anterior</h5><div class="followup-chips" id="comparison-summary"></div><p class="followup-note" id="comparison-note" hidden></p></div>
+            </div>
           </section>
           <section class="inner-panel">
             <div class="inner-heading"><div><h4>O que mais aparece</h4><p>Clique em um motivo para ver as vendas</p></div><button type="button" class="text-button" data-view="divergencias">Ver todos</button></div>
@@ -110,6 +119,12 @@
               <div id="pending-list"><div class="empty-state">Importe os relatórios para visualizar as pendências.</div></div>
           </section>
           </section>
+          <section class="view-panel" data-view-panel="agenda" hidden>
+            <section class="inner-panel">
+              <div class="inner-heading"><div><h4>Agenda dos 15 dias</h4><p>Vendas já consultadas que ainda esperam a fidelização certa aparecer no CBCF</p></div><button type="button" class="outline-button" id="agenda-query" hidden>Consultar no CBCF agora</button></div>
+              <div id="agenda-list"><div class="empty-state">Nenhuma venda esperando a fidelização.</div></div>
+            </section>
+          </section>
           <section class="view-panel" data-view-panel="fontes" hidden>
 <section class="inner-panel" id="fontes">
               <div class="inner-heading"><div><h4>Fontes de conferência</h4><p>Origem das informações</p></div></div>
@@ -122,7 +137,7 @@
           <section class="view-panel" data-view-panel="conferencia" hidden>
 <section class="inner-panel sample-table">
             <div class="inner-heading"><div><h4>Conferência das vendas</h4><p>Resultados por situação; selecione uma venda para consultar os detalhes.</p></div><div class="audit-history-controls"><select id="audit-history" class="audit-history-select" aria-label="Selecionar auditoria anterior"><option value="">Auditoria atual</option></select><span class="sample-label" id="table-state">AGUARDANDO ARQUIVOS</span></div></div>
-            <section class="audit-progress" id="audit-progress" hidden aria-live="polite"><div class="progress-heading"><div class="progress-title"><svg class="both-avatar both-avatar-small" data-both-avatar data-state="sleeping" viewBox="0 0 1107 1107" width="68" height="68" aria-hidden="true" focusable="false"><g class="ba-body"><g class="ba-ring ba-outer"><use href="#both-outer"/></g><g class="ba-ring ba-inner"><use href="#both-inner"/></g><g class="ba-face"><g class="ba-eyes"><use href="#both-eyes"/></g><path class="ba-lids" d="M310 540q94 84 188 0M633 540q94 84 188 0"/><path class="ba-cross" d="M340 483l128 128m0-128l-128 128M663 483l128 128m0-128l-128 128"/></g></g><g class="ba-zzz"><path d="M800 250h90l-90 110h90"/><path d="M930 90h120l-120 150h120"/><path d="M1090-110h150l-150 190h150"/></g><g class="ba-badge ba-badge-waiting"><circle cx="900" cy="900" r="170"/><path d="M820 900h.5M900 900h.5M980 900h.5"/></g><g class="ba-badge ba-badge-error"><circle cx="900" cy="900" r="170"/><path d="M900 805v105M900 990h.5"/></g><g class="ba-badge ba-badge-done"><circle cx="900" cy="900" r="170"/><path d="M818 905l58 58 108-116"/></g></svg><div><b>PROGRESSO DA AUDITORIA</b><strong id="audit-percent">0% concluído</strong></div></div><span class="bot-activity" id="bot-activity">BOT AGUARDANDO</span></div><div class="progress-track"><span id="audit-progress-bar"></span></div><div class="progress-stats"><b id="progress-processed">0 / 0 vendas processadas</b><span id="progress-pending">0 pendentes</span><span id="progress-errors">0 com erro</span></div><div class="progress-footer"><p id="progress-stage">Aguardando início.</p><button type="button" id="resume-audit" class="resume-audit" hidden>Retomar consultas pendentes</button></div></section>
+            <section class="audit-progress" id="audit-progress" hidden aria-live="polite"><div class="progress-heading"><div class="progress-title"><svg class="both-avatar both-avatar-small" data-both-avatar data-state="sleeping" viewBox="0 0 1107 1107" width="68" height="68" aria-hidden="true" focusable="false"><g class="ba-body"><g class="ba-ring ba-outer"><use href="#both-outer"/></g><g class="ba-ring ba-inner"><use href="#both-inner"/></g><g class="ba-face"><g class="ba-eyes"><use href="#both-eyes"/></g><path class="ba-lids" d="M310 540q94 84 188 0M633 540q94 84 188 0"/><path class="ba-cross" d="M340 483l128 128m0-128l-128 128M663 483l128 128m0-128l-128 128"/></g></g><g class="ba-zzz"><path d="M800 250h90l-90 110h90"/><path d="M930 90h120l-120 150h120"/><path d="M1090-110h150l-150 190h150"/></g><g class="ba-badge ba-badge-waiting"><circle cx="900" cy="900" r="170"/><path d="M820 900h.5M900 900h.5M980 900h.5"/></g><g class="ba-badge ba-badge-error"><circle cx="900" cy="900" r="170"/><path d="M900 805v105M900 990h.5"/></g><g class="ba-badge ba-badge-done"><circle cx="900" cy="900" r="170"/><path d="M818 905l58 58 108-116"/></g></svg><div><b>PROGRESSO DA AUDITORIA</b><strong id="audit-percent">0% concluído</strong></div></div><span class="bot-activity" id="bot-activity">BOT AGUARDANDO</span></div><div class="progress-track"><span id="audit-progress-bar"></span></div><div class="progress-stats"><b id="progress-processed">0 / 0 vendas processadas</b><span id="progress-pending">0 pendentes</span><span id="progress-errors">0 com erro</span></div><div class="progress-footer"><p id="progress-stage">Aguardando início.</p><button type="button" id="resume-audit" class="outline-button resume-audit" hidden>Retomar consultas pendentes</button></div></section>
             <details class="filter-panel" id="filter-panel"><summary>Filtros <b id="filter-active" hidden></b><span class="filter-count" id="filter-count">Mostrando 0 de 0 vendas</span></summary>
             <div class="filter-controls">
               <label>Loja<select id="filter-store"><option value="">Todas as lojas</option></select></label>
@@ -130,6 +145,8 @@
               <label>Tipo de operação<select id="filter-operation"><option value="">Todas as operações</option></select></label>
               <label>Venda a partir de<input id="filter-from" type="date"></label>
               <label>Venda até<input id="filter-to" type="date"></label>
+              <label>Correção<select id="filter-followup"><option value="">Todas as situações</option></select></label>
+              <label>Desde a auditoria anterior<select id="filter-change"><option value="">Todas as vendas</option></select></label>
               <label>Origem<select id="filter-origin"><option value="">Todas as origens</option></select></label>
               <label>Cliente (nome ou CPF/CNPJ)<input id="filter-customer" type="search" placeholder="Filtrar por cliente" autocomplete="off"></label>
               <label>GSM / telefone<input id="filter-gsm" type="search" placeholder="Filtrar por GSM" autocomplete="off"></label>
@@ -143,7 +160,7 @@
                 <button type="button" class="sales-category" data-category="released">Aprovadas <b id="category-released-count">0</b></button>
                 <button type="button" class="sales-category" data-category="error">Com erro <b id="category-error-count">0</b></button>
               </nav>
-              <div class="sales-list-pane"><div class="sales-toolbar"><label class="sales-search">⌕ <input id="sales-search" type="search" placeholder="Pesquisar cliente, GSM, loja ou vendedor" aria-label="Pesquisar vendas"></label><span id="sales-visible-count">0 vendas</span></div><div id="sales-rows" class="sales-list" role="listbox" aria-label="Lista de vendas"><div class="sales-empty">Adicione os relatórios Datasys e Thalles para começar.</div></div></div>
+              <div class="sales-list-pane"><div class="sales-toolbar"><label class="sales-search">⌕ <input id="sales-search" type="search" placeholder="Pesquisar cliente, GSM, loja ou vendedor" aria-label="Pesquisar vendas"></label><span id="sales-visible-count">0 vendas</span><select id="bulk-followup" aria-label="Marcar a correção de todas as vendas da lista" title="Vale para as vendas que estão na lista agora"><option value="">Marcar a lista como…</option><option value="a_corrigir">A corrigir</option><option value="cobrado">Cobrado</option><option value="corrigido">Corrigido</option></select></div><div id="sales-rows" class="sales-list" role="listbox" aria-label="Lista de vendas"><div class="sales-empty">Adicione os relatórios Datasys e Thalles para começar.</div></div></div>
               <aside id="sale-detail" class="sale-detail"><div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div></aside>
             </div>
           </section>
@@ -154,6 +171,7 @@
 
   <div class="drop-overlay" id="drop-overlay" hidden><div><b>Solte os relatórios aqui</b><span>O app reconhece sozinho qual é o Datasys e qual é o Thalles</span></div></div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <datalist id="followup-owners"></datalist>
   <dialog class="shortcuts" id="shortcuts" aria-labelledby="shortcuts-title">
     <h3 id="shortcuts-title">Atalhos</h3>
     <dl>
@@ -174,12 +192,13 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-store.js?v=1.3.0"></script>
-  <script src="src/audit-products.js?v=1.3.0"></script>
-  <script src="src/audit-match.js?v=1.3.0"></script>
-  <script src="src/audit-thales.js?v=1.3.0"></script>
-  <script src="src/audit-engine.js?v=1.3.0"></script>
-  <script src="src/audit-report.js?v=1.3.0"></script>
-  <script src="src/script.js?v=1.3.0"></script>
+  <script src="src/audit-followup.js?v=1.4.0"></script>
+  <script src="src/audit-store.js?v=1.4.0"></script>
+  <script src="src/audit-products.js?v=1.4.0"></script>
+  <script src="src/audit-match.js?v=1.4.0"></script>
+  <script src="src/audit-thales.js?v=1.4.0"></script>
+  <script src="src/audit-engine.js?v=1.4.0"></script>
+  <script src="src/audit-report.js?v=1.4.0"></script>
+  <script src="src/script.js?v=1.4.0"></script>
 </body>
 </html>

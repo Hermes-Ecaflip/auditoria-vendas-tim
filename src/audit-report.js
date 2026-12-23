@@ -15,6 +15,7 @@
   };
   const Match = () => load("TelecelAuditMatch", "./audit-match.js");
   const Engine = () => load("TelecelAuditEngine", "./audit-engine.js");
+  const Followup = () => load("TelecelAuditFollowup", "./audit-followup.js");
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
 
@@ -41,6 +42,7 @@
     "Início da fidelização (CBCF)", "Motivo da fidelização (CBCF)", "Contrato CBCF", "Janela de 15 dias (CBCF)", "Buscas CBCF realizadas",
     "Origem", "Método do vínculo",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
+    "Comparação com a auditoria anterior", "Situação da correção", "Responsável pela correção",
     "Ação na planilha", "Observação do usuário"
   ];
 
@@ -102,6 +104,7 @@
     if (evidence.latestFidelityStart) parts.push("fidelização mais recente: " + BR_DATE(evidence.latestFidelityStart) +
       (evidence.latestFidelityReason ? " (" + evidence.latestFidelityReason + ")" : ""));
     if (evidence.consultedOn) parts.push("consulta em " + BR_DATE(evidence.consultedOn));
+    if (result.cbcfSaleCheck.reusedFrom) parts.push("aprovação já comprovada em auditoria anterior, sem nova consulta");
     return parts.join("; ");
   }
   // Buscas realizadas no CBCF para a venda (GSM e CPF/CNPJ), sem documentos nem números.
@@ -141,7 +144,7 @@
 
   function saleRow(result, context = {}) {
     const M = Match();
-    const E = Engine();
+    const E = Engine(), followup = Followup();
     const state = E.resultState(result, context.cbcfByGsm || {});
     const category = state.category;
     const diagnostic = M.describeAuditResult(result);
@@ -195,8 +198,11 @@
         ? " (plano associado ao produto: " + result.sourceRows.datasysAssociated.join(", ") + ")" : ""),
       (result.sourceRows?.thalles || []).join(", "),
       sheets,
+      followup.CHANGE_LABELS[followup.changeOf(category, context.previousById?.get(String(result.id)), context.previousById?.size > 0)] || "",
+      followup.FOLLOWUP_LABELS[followup.followupState(result, category, context.auditCreatedAt)] || "",
+      result.followup?.owner || "",
       "Manter",
-      ""
+      result.followup?.note || ""
     ];
   }
 
@@ -224,12 +230,12 @@
   }
 
   // Relatório de conferência completo: Resumo + 7 abas de auditoria + Instruções.
-  function buildTwoSourceReport({ results, duplicateRecords = [], ignoredList = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt }) {
+  function buildTwoSourceReport({ results, duplicateRecords = [], ignoredList = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt, previousById, auditCreatedAt }) {
     const E = Engine();
     const rows = Array.isArray(results) ? results : [];
     const summary = E.summarizeResults(rows, cbcfByGsm);
     const category = row => E.categoryOf(row, cbcfByGsm);
-    const context = { cbcfByGsm };
+    const context = { cbcfByGsm, previousById, auditCreatedAt };
     const approved = rows.filter(row => category(row) === "released");
     const errors = rows.filter(row => category(row) === "error");
     const pending = rows.filter(row => category(row) === "pending");
@@ -281,12 +287,12 @@
   }
 
   // Relatório "Auditoria completa" / "Somente erros" / "Liberadas" (uma aba).
-  function buildFullReport({ results, mode = "full", cbcfByGsm = {} }) {
+  function buildFullReport({ results, mode = "full", cbcfByGsm = {}, previousById, auditCreatedAt }) {
     const E = Engine();
     const rows = (Array.isArray(results) ? results : []).filter(row => mode === "errors"
       ? E.categoryOf(row, cbcfByGsm) === "error"
       : mode === "released" ? E.categoryOf(row, cbcfByGsm) === "released" : true);
-    const context = { cbcfByGsm };
+    const context = { cbcfByGsm, previousById, auditCreatedAt };
     const extraHeaders = ["Contratos encontrados no GSM", "Contratos consultados", "Fidelizações lidas", "Falhas de leitura CBCF", "Divergências", "Cruzamento"];
     const headers = SALE_HEADERS.slice(0, -2).concat(extraHeaders, SALE_HEADERS.slice(-2));
     const data = rows.map(row => {
@@ -318,7 +324,9 @@
       ["Manter", "Mantém o registro no relatório."],
       ["Ocultar", "Use o filtro da coluna Ação na planilha para desmarcar Ocultar. O registro permanece salvo no arquivo."],
       ["Excluir", "Filtre Excluir, selecione as linhas visíveis e use Excluir Linhas no Excel para remover definitivamente."],
-      ["Observação do usuário", "Campo livre para anotar o motivo da ocultação ou exclusão."],
+      ["Situação da correção", "O que foi marcado no app: A corrigir, Cobrado ou Corrigido. Resolvida: a auditoria confirmou a correção."],
+      ["Comparação com a auditoria anterior", "O que mudou na venda desde a última auditoria em que ela apareceu."],
+      ["Observação do usuário", "Traz a observação anotada no app; também pode ser editada aqui."],
       ["Linhas de origem", "As colunas de linhas Datasys/Thalles indicam a linha da planilha original para conferência."],
       ["Importante", "Essas alterações afetam somente a cópia do Excel. Não alteram os arquivos Datasys/Thalles nem o histórico original da auditoria."]
     ];

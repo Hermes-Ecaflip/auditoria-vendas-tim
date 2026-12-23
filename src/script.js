@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.3.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.4.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -91,7 +91,7 @@
     else if (key === "-" || key === "_" || event.code === "NumpadSubtract") { event.preventDefault(); applyZoom(zoomLevel - ZOOM_STEP, true); }
     else if (key === "0" || event.code === "Numpad0") { event.preventDefault(); applyZoom(100, true); }
   });
-  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "" }, auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
+  const state = { datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "", followup: "", change: "" }, previous: new Map(), missingErrors: 0, summaries: [], followups: [], auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
   // ============================================================
   // 2. CONEXÃO COM A API CENTRAL E AUTENTICAÇÃO
   // ============================================================
@@ -368,6 +368,7 @@
     if (!button) return;
     const remaining = hasResumableAuditRows();
     button.hidden = !state.analyzed || !remaining || state.auditStatus === "running";
+    $("#agenda-query").hidden = button.hidden || !state.agendaHere;
   }
   // Verifica se ainda existem registros que podem ser processados.
   function hasResumableAuditRows() {
@@ -410,6 +411,7 @@
     // 100% = todas as vendas consultáveis já passaram pelo CBCF. Vendas que exigem CBCF mas ainda
     // não têm vínculo ficam fora da barra e aparecem como "aguardam vínculo" (não é consulta travada).
     const pct = queryable ? (consulted >= queryable ? 100 : Math.floor(consulted / queryable * 100)) : 100;
+    const reused = state.results.filter(row => row.cbcfSaleCheck?.reusedFrom).length;
     const set = (selector, text) => { const node = $(selector); if (node) node.textContent = text; };
     if ($("#audit-progress")) $("#audit-progress").hidden = !counts.total;
     set("#audit-percent", !counts.total ? "0%" : counts.cbcfRequired
@@ -419,6 +421,7 @@
     set("#progress-processed", counts.total + " vendas auditadas · CBCF: " + consulted + " de " + queryable + " vendas consultáveis consultadas · " +
       counts.cbcfConfirmed + " com fidelização compatível em até 15 dias" +
       (counts.cbcfWaitingLink ? " · " + counts.cbcfWaitingLink + " aguardam vínculo Datasys×Thalles antes do CBCF" : "") +
+      (reused ? " · " + reused + (reused === 1 ? " já aprovada" : " já aprovadas") + " em auditoria anterior, sem nova consulta" : "") +
       (run && run.totalGsms ? " · " + run.doneGsms + " de " + run.totalGsms + " consultas CBCF (GSM ou CPF da Fibra)" : ""));
     set("#progress-pending", counts.pending + " pendentes para revisão");
     set("#progress-errors", counts.rejected + " com erro");
@@ -487,7 +490,10 @@
           ". Para aplicar as regras atuais, reimporte os relatórios (gera uma nova auditoria; esta continua no histórico)." : "");
       renderProgress();
       // Abrir uma auditoria não a regrava: o histórico só muda quando há nova consulta ou retomada.
+      state.previous = new Map(); state.missingErrors = 0;
       updateDashboard(); await refreshAuditHistory();
+      await applyMemory(false);
+      if (state.auditId === audit.id) updateDashboard();
     } catch (error) { console.warn("Não foi possível restaurar a auditoria local.", error); }
   }
   $("#audit-history")?.addEventListener("change", event => { if (event.target.value) restoreAudit(event.target.value); });
@@ -497,6 +503,7 @@
   // ============================================================
   const Engine = window.TelecelAuditEngine;
   const Report = window.TelecelAuditReport;
+  const Followup = window.TelecelAuditFollowup;
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const parseDateOnly = value => window.TelecelAuditMatch.parseDateOnly(value);
@@ -672,10 +679,11 @@
     $("#top-issues").innerHTML = html([...errors, ...pending].sort((a, b) => b.count - a.count).slice(0, 5), "Nenhuma venda com erro ou pendente.");
   }
   // Abre a lista já filtrada por situação e, se houver, por motivo.
-  function openSales(category, reason = null) {
+  function openSales(category, reason = null, filters = {}) {
     if (!state.results.length) return;
     resetFilters();
     state.filters.reason = reason;
+    Object.entries(filters).forEach(([key, value]) => { state.filters[key] = value; $("#filter-" + key).value = value; });
     state.category = category;
     state.search = ""; $("#sales-search").value = "";
     state.visibleLimit = 100; state.selectedSale = null;
@@ -704,6 +712,8 @@
       (!state.filters.from || (row.saleDate && row.saleDate >= state.filters.from)) &&
       (!state.filters.to || (row.saleDate && row.saleDate <= state.filters.to)) &&
       (!state.filters.reason || matchesReason(row, state.filters.reason)) &&
+      (!state.filters.followup || followupOf(row) === state.filters.followup) &&
+      (!state.filters.change || changeOf(row) === state.filters.change) &&
       (!state.filters.origin || row.source === state.filters.origin));
   }
   // Cliente: parte do nome (sem acento/caixa) ou, com 3+ dígitos, parte do CPF/CNPJ.
@@ -725,7 +735,7 @@
       select.value=values.includes(previous)?previous:""; state.filters[filterKey]=select.value;
     });
   }
-  const FILTER_FIELDS = { store: "Loja", seller: "Vendedor", operation: "Operação", from: "A partir de", to: "Até", origin: "Origem", customer: "Cliente", gsm: "GSM", protocol: "Protocolo" };
+  const FILTER_FIELDS = { store: "Loja", seller: "Vendedor", operation: "Operação", from: "A partir de", to: "Até", followup: "Correção", change: "Mudança", origin: "Origem", customer: "Cliente", gsm: "GSM", protocol: "Protocolo" };
   function resetFilters() {
     Object.keys(FILTER_FIELDS).forEach(key => { state.filters[key] = ""; $("#filter-" + key).value = ""; });
     state.filters.reason = null;
@@ -733,7 +743,8 @@
   // Mostra os filtros ligados acima da lista; clicar em um deles o remove.
   function renderFilterChips(count) {
     const active = Object.entries(FILTER_FIELDS).filter(([key]) => state.filters[key])
-      .map(([key, label]) => [key, label + ": " + (key === "from" || key === "to" ? brDate(state.filters[key]) : state.filters[key])]);
+      .map(([key, label]) => [key, label + ": " + (key === "from" || key === "to" ? brDate(state.filters[key]) : key === "followup" ? Followup.FOLLOWUP_LABELS[state.filters[key]]
+        : key === "change" ? Followup.CHANGE_LABELS[state.filters[key]] : state.filters[key])]);
     if (state.filters.reason) active.unshift(["reason", "Motivo: " + state.filters.reason.text]);
     $("#filter-count").textContent = "Mostrando " + count + " de " + state.results.length + " vendas";
     $("#filter-active").hidden = !active.length;
@@ -821,7 +832,7 @@
     else list.innerHTML = rows.slice(0,state.visibleLimit).map(row => {
       const status = resultState(row), id = String(row.id);
       const line1 = row.gsm + ' · ' + row.store, line2 = Engine.sellerLabel(row) + ' · ' + (row.primaryOperation || row.operation || "Operação não informada");
-      return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small></span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
+      return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small>'+followupTags(row)+'</span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
     }).join("")+(rows.length>state.visibleLimit?'<button type="button" class="sales-load-more" id="sales-load-more">Carregar mais ('+(rows.length-state.visibleLimit)+')</button>':'');
     list.scrollTop = scrollTop;
     const selected = rows.find(row => String(row.id) === state.selectedSale) || rows[0] || null;
@@ -844,6 +855,11 @@
   }
   function renderDetail(selected) {
     const detail = $("#sale-detail");
+    // A mesma venda redesenhada (ex.: chegou resultado do CBCF): mantém a rolagem e o que está sendo digitado.
+    const same = Boolean(selected) && detail.dataset.saleId === String(selected.id);
+    const typing = same && detail.contains(document.activeElement) ? document.activeElement.closest("input,textarea") : null;
+    const kept = { scroll: same ? detail.scrollTop : 0, field: typing?.dataset.followupField, start: typing?.selectionStart, end: typing?.selectionEnd };
+    detail.dataset.saleId = selected ? String(selected.id) : "";
     if (!selected) {
       detail.innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
       return;
@@ -869,7 +885,7 @@
       ? '<div><small>'+label+'</small><b class="copy-values">'+String(value).split(/\s*[|,]\s*/).map(part => '<button type="button" class="copy-value" data-copy="'+escapeHtml(part)+'" data-copy-label="'+label+'" title="Clique para copiar">'+escapeHtml(part)+'</button>').join("")+'</b></div>'
       : field(label, missing);
     const gsm = digits(selected.gsm);
-    detail.innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5></div><div class="detail-fields">'+
+    detail.innerHTML = '<div class="detail-heading"><span class="result-pill '+status.className+'">'+escapeHtml(status.label)+'</span><h5>'+escapeHtml(selected.customer)+'</h5></div>'+followupForm(selected)+'<div class="detail-fields">'+
       field("MOTIVO / EVIDÊNCIA", diagnostic.reason, "wide")+field("AÇÃO RECOMENDADA", diagnostic.action, "wide detail-action")+
       (errors.length ? field("DIVERGÊNCIAS IDENTIFICADAS", errors.join(" · "), "wide detail-errors") : '')+
       copyField("GSM", gsm, "Não informado")+
@@ -890,7 +906,9 @@
       '<details class="detail-more"'+(state.showEvidence ? " open" : "")+'><summary>Como as duas fontes foram cruzadas</summary><div class="detail-fields">'+field("CRUZAMENTO", selected.matchType || "Sem cruzamento", "wide")+
       (selected.cbcfRequired && batch ? field("BUSCAS CBCF REALIZADAS", Report.cbcfSearchesSummary(batch), "wide") : '')+'</div>'+sourceDetails+'</details>';
     detail.querySelector(".detail-more").addEventListener("toggle", event => { state.showEvidence = event.target.open; });
-    detail.scrollTop = 0;
+    detail.scrollTop = kept.scroll;
+    const restored = kept.field && detail.querySelector('[data-followup-field="' + kept.field + '"]');
+    if (restored) { restored.focus({ preventScroll: true }); restored.setSelectionRange(kept.start, kept.end); }
   }
   // Atualiza indicadores, gráficos e contadores do painel.
   function updateDashboard() {
@@ -912,9 +930,10 @@
     populateFilters();
     renderRows();
     renderIssues();
+    renderFollowup();
+    renderAgenda();
     updateChart(state.results);
     renderImportPanel();
-    renderAuditState();
     const count = $("#sidebar-error-count");
     if (count) count.textContent = String(errors);
     renderAuditContext();
@@ -975,6 +994,7 @@
       state.fileNames = [state.datasysFile.name, state.thallesFile.name]; state.importOpen = false;
       state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null; $("#sales-search").value = "";
       resetFilters();
+      await applyMemory(true);
       const labels = { ...window.TelecelAuditMatch.SCOPE_REASON_LABELS, loja_nao_identificada: "sem nome de loja" };
       const ignoredText = Object.entries(summary.ignoredReasons || {})
         .map(([reason, count]) => count + " " + (labels[reason] || reason).toLowerCase()).join(" · ");
@@ -1103,7 +1123,8 @@
     try { await ensureXlsx(); }
     catch (error) { exportStatus("Não foi possível preparar o Excel: " + error.message); return; }
     if (!state.results.length) { exportStatus("Importe os relatórios antes de exportar a auditoria."); return; }
-    const report = Report.buildFullReport({ results: state.results, mode, cbcfByGsm: state.cbcfByGsm });
+    const report = Report.buildFullReport({ results: state.results, mode, cbcfByGsm: state.cbcfByGsm,
+      previousById: state.previous, auditCreatedAt: state.auditCreatedAt });
     if (!report.rows.length) { exportStatus("Não há vendas nessa categoria para exportar."); return; }
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, salesSheet(report.headers, report.rows, report.source), report.sheetName);
@@ -1119,7 +1140,8 @@
       return;
     }
     const report = Report.buildTwoSourceReport({ results: state.results, duplicateRecords: state.duplicateRecords,
-      ignoredList: state.ignoredList, sourceSummary: state.sourceSummary, cbcfByGsm: state.cbcfByGsm });
+      ignoredList: state.ignoredList, sourceSummary: state.sourceSummary, cbcfByGsm: state.cbcfByGsm,
+      previousById: state.previous, auditCreatedAt: state.auditCreatedAt });
     const workbook = XLSX.utils.book_new();
     report.sheets.forEach(item => {
       const sheet = item.kind === "summary"
@@ -1510,7 +1532,7 @@
       bothInspectButton.disabled = false;
     }
   });
-  const validViews = ["overview", "divergencias", "fontes", "conferencia"];
+  const validViews = ["overview", "divergencias", "fontes", "conferencia", "agenda"];
   // Alterna entre as telas principais da aplicação.
   function activateView(view) {
     if (!validViews.includes(view)) return;
@@ -1560,6 +1582,198 @@
       refreshBothStatus().catch(error => console.warn("Falha ao atualizar o estado do CBCF.", error));
     }, 10000);
   }, 1800);
+
+  // ============================================================
+  // 12. ACOMPANHAMENTO: CORREÇÃO, AUDITORIA ANTERIOR E AGENDA (regras em audit-followup.js)
+  // ============================================================
+  const MEMORY_LIMIT = 15; // auditorias salvas consultadas para comparar e montar a agenda
+  const memoryCache = new Map();
+  function followupOf(row) { return Followup.followupState(row, categoryOf(row), state.auditCreatedAt); }
+  function changeOf(row) { return Followup.changeOf(categoryOf(row), state.previous.get(String(row.id)), state.previous.size > 0); }
+  // Resumos das auditorias salvas mais recentes. Cada uma é lida do banco só quando muda.
+  async function loadSummaries() {
+    const records = (await auditStore.list()).slice(0, MEMORY_LIMIT + 1).filter(record => record.id !== state.auditId).slice(0, MEMORY_LIMIT);
+    const summaries = [];
+    for (const record of records) {
+      let cached = memoryCache.get(record.id);
+      if (!cached || cached.updatedAt !== record.updatedAt) {
+        const audit = await auditStore.get(record.id);
+        if (!audit) continue;
+        cached = Followup.summarizeAudit(Engine.migrateAuditRecord(audit), Engine.categoryOf);
+        memoryCache.set(record.id, cached);
+      }
+      summaries.push(cached);
+    }
+    return summaries;
+  }
+  // Liga a auditoria da tela às anteriores. A falha daqui nunca impede a auditoria: só não há comparação.
+  async function applyMemory(reuse) {
+    const auditId = state.auditId;
+    state.previous = new Map(); state.missingErrors = 0;
+    if (!auditStore) return 0;
+    try {
+      const [summaries, followups] = [await loadSummaries(), await auditStore.listFollowups()];
+      if (state.auditId !== auditId) return 0;
+      state.summaries = summaries; state.followups = followups;
+      state.previous = Followup.previousStates(state.results, summaries, state.auditCreatedAt);
+      state.missingErrors = Followup.missingErrors(state.results, summaries, state.auditCreatedAt);
+      Followup.attachFollowups(state.results, followups);
+      $("#followup-owners").replaceChildren(...[...new Set(followups.map(item => item.owner).filter(Boolean))].slice(0, 40).map(name => new Option(name, name)));
+      return reuse ? Followup.reuseApprovals(state.results, state.previous) : 0;
+    } catch (error) {
+      console.warn("Não foi possível comparar com as auditorias anteriores.", error);
+      return 0;
+    }
+  }
+  function followupTags(row) {
+    const mark = followupOf(row), change = changeOf(row), tags = [];
+    if (["cobrado", "corrigido", "nao_confirmado"].includes(mark)) tags.push([mark, mark === "nao_confirmado" ? "Correção não confirmada" : Followup.FOLLOWUP_LABELS[mark]]);
+    if (["nova", "voltou", "corrigida"].includes(change)) tags.push([change, change === "voltou" ? "Voltou a ter erro" : Followup.CHANGE_LABELS[change]]);
+    return '<span class="sale-tags">' + tags.map(([key, text]) => '<i class="sale-tag tag-' + key + '">' + text + '</i>').join("") + '</span>';
+  }
+  // Quadro da venda: o que mudou desde a auditoria anterior e a situação da correção.
+  function followupForm(row) {
+    const mark = followupOf(row), change = changeOf(row), previous = state.previous.get(String(row.id)), category = categoryOf(row), saved = row.followup || {};
+    const day = value => new Date(value).toLocaleDateString("pt-BR");
+    const changeText = !change || change === "nova" ? (change ? "Erro novo: não aparecia nas auditorias anteriores." : "")
+      : change === "persiste" ? "Continua com erro desde a auditoria de " + day(previous.since) + "."
+      : Followup.CHANGE_LABELS[change] + " (auditoria anterior: " + day(previous.date) + ").";
+    if (category === "released" && !row.followup) return changeText ? '<p class="followup-change">' + changeText + '</p>' : "";
+    const current = mark === "nao_confirmado" ? "corrigido" : mark;
+    return '<section class="followup-form" aria-label="Correção da venda">' +
+      (changeText ? '<p class="followup-change">' + changeText + '</p>' : "") +
+      (mark === "nao_confirmado" ? '<p class="followup-alert">Foi marcada como corrigida em ' + day(saved.statusAt) + ', mas o erro continua nesta auditoria.</p>' : "") +
+      (mark === "resolvida" ? '<p class="followup-change">Resolvida: a auditoria aprovou esta venda.</p>'
+        : '<div class="followup-choices" role="group" aria-label="Situação da correção">' + Followup.FOLLOWUP_CHOICES.map(choice =>
+          '<button type="button" data-followup="' + choice + '" aria-pressed="' + (current === choice) + '">' + Followup.FOLLOWUP_LABELS[choice] + '</button>').join("") + '</div>') +
+      '<div class="followup-fields"><label>Responsável<input type="text" maxlength="80" list="followup-owners" autocomplete="off" data-followup-field="owner" value="' + escapeHtml(saved.owner || "") + '" placeholder="Quem vai corrigir"></label>' +
+      '<label>Observação<textarea rows="2" maxlength="600" data-followup-field="note" placeholder="O que foi combinado">' + escapeHtml(saved.note || "") + '</textarea></label></div></section>';
+  }
+  // Grava as marcações neste computador. Com login central, elas também seguem junto com a auditoria.
+  let followupTail = Promise.resolve(), followupSync = 0;
+  function storeFollowups(records) {
+    const kept = records.filter(Boolean);
+    const ids = new Set(kept.map(item => item.id));
+    state.followups = state.followups.filter(item => !ids.has(item.id)).concat(kept);
+    followupTail = followupTail.then(() => auditStore.saveFollowups(kept)).catch(error => {
+      console.warn("Falha ao salvar a correção.", error);
+      showToast("Não foi possível salvar a correção neste computador.");
+    });
+    if (centralToken && centralShopId && state.auditStatus !== "running") {
+      window.clearTimeout(followupSync);
+      followupSync = window.setTimeout(persistAudit, 2500);
+    }
+    return followupTail;
+  }
+  function refreshSaleTags(row) {
+    const node = document.querySelector('#sales-rows [data-sale-id="' + CSS.escape(String(row.id)) + '"] .sale-tags');
+    if (node) node.outerHTML = followupTags(row);
+  }
+  const selectedRow = () => state.results.find(row => String(row.id) === $("#sale-detail").dataset.saleId);
+  $("#sale-detail").addEventListener("click", event => {
+    const choice = event.target.closest("[data-followup]")?.dataset.followup, row = choice && selectedRow();
+    if (!row) return;
+    storeFollowups([Followup.updateFollowup(row, { status: choice, confirm: true }, new Date().toISOString())]);
+    refreshSaleTags(row); renderFollowup(); renderDetail(row);
+    $('#sale-detail [data-followup="' + choice + '"]')?.focus({ preventScroll: true });
+  });
+  // O texto entra na venda a cada tecla (nada se perde se a tela for redesenhada) e é gravado ao parar de digitar ou
+  // ao sair do campo. Grava sempre o estado atual da venda, nunca uma cópia antiga.
+  const followupTyping = new Map();
+  function flushTyping(row) {
+    if (!followupTyping.has(row)) return;
+    window.clearTimeout(followupTyping.get(row));
+    followupTyping.delete(row);
+    storeFollowups([Followup.updateFollowup(row, {}, new Date().toISOString())]);
+    refreshSaleTags(row); renderFollowup();
+  }
+  $("#sale-detail").addEventListener("input", event => {
+    const field = event.target.dataset.followupField, row = field && selectedRow();
+    if (!row) return;
+    Followup.updateFollowup(row, { [field]: event.target.value }, new Date().toISOString());
+    window.clearTimeout(followupTyping.get(row));
+    followupTyping.set(row, window.setTimeout(() => flushTyping(row), 500));
+  });
+  $("#sale-detail").addEventListener("change", () => { const row = selectedRow(); if (row) flushTyping(row); });
+  $("#bulk-followup").addEventListener("change", event => {
+    const status = event.target.value;
+    event.target.value = "";
+    // Pendência não é erro do vendedor: só entra quando a lista aberta é a de pendentes.
+    const target = state.category === "pending" ? "pending" : "error";
+    const rows = visibleRows().filter(row => categoryOf(row) === target);
+    if (!status || !rows.length) { if (status) showToast("Não há vendas com erro nesta lista."); return; }
+    const count = rows.length + (rows.length === 1 ? " venda " : " vendas ") + (target === "error" ? "com erro" : rows.length === 1 ? "pendente" : "pendentes");
+    if (!window.confirm("Marcar " + count + " da lista como \"" + Followup.FOLLOWUP_LABELS[status] + "\"?")) return;
+    const now = new Date().toISOString();
+    storeFollowups(rows.map(row => Followup.updateFollowup(row, { status, confirm: true }, now)));
+    renderRows(); renderFollowup();
+    showToast(count + " → " + Followup.FOLLOWUP_LABELS[status]);
+  });
+  // Visão geral: situação das correções e o que mudou desde a auditoria anterior.
+  function renderFollowup() {
+    const count = (labels, of) => {
+      const totals = Object.fromEntries(Object.keys(labels).map(key => [key, 0]));
+      state.results.forEach(row => { const key = of(row); if (key) totals[key] += 1; });
+      return Object.entries(totals).filter(([, total]) => total);
+    };
+    const chips = (type, labels, entries) => entries.map(([key, total]) => '<button type="button" class="tag-' + key + '" data-open-' + type + '="' + key + '"><b>' + total + '</b> ' + labels[key] + '</button>').join("");
+    const marks = count(Followup.FOLLOWUP_LABELS, followupOf), changes = count(Followup.CHANGE_LABELS, changeOf);
+    $("#followup-panel").hidden = !marks.length && !state.previous.size;
+    $("#followup-summary").innerHTML = chips("followup", Followup.FOLLOWUP_LABELS, marks) || '<span class="followup-note">Nenhum erro para corrigir.</span>';
+    $("#comparison-block").hidden = !state.previous.size;
+    $("#comparison-summary").innerHTML = chips("change", Followup.CHANGE_LABELS, changes) || '<span class="followup-note">Nada mudou.</span>';
+    $("#comparison-note").hidden = !state.missingErrors;
+    $("#comparison-note").textContent = state.missingErrors + (state.missingErrors === 1 ? " erro da auditoria anterior não aparece" : " erros da auditoria anterior não aparecem") + " mais neste relatório. Confira se a venda foi cancelada.";
+    [["followup", Followup.FOLLOWUP_LABELS, "Todas as situações"], ["change", Followup.CHANGE_LABELS, "Todas as vendas"]].forEach(([key, labels, all]) => {
+      const select = $("#filter-" + key);
+      if (select.options.length === 1) select.append(...Object.entries(labels).map(([value, text]) => new Option(text, value)));
+      select.options[0].textContent = all;
+      select.value = state.filters[key];
+    });
+  }
+  document.addEventListener("click", event => {
+    const followup = event.target.closest("[data-open-followup]"), change = event.target.closest("[data-open-change]"), item = event.target.closest("[data-agenda-sale]");
+    if (followup) openSales("all", null, { followup: followup.dataset.openFollowup });
+    else if (change) openSales("all", null, { change: change.dataset.openChange });
+    else if (item) openAgendaSale(item.dataset.agendaAudit, item.dataset.agendaSale);
+  });
+  function localToday() { const now = new Date(); return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  // Agenda: a auditoria da tela e as salvas; a mesma venda aparece uma vez, pela auditoria mais nova.
+  function renderAgenda() {
+    const current = state.results.length ? [Followup.summarizeAudit({ id: state.auditId, createdAt: state.auditCreatedAt, results: state.results, cbcfByGsm: state.cbcfByGsm, rulesOutdated: state.readOnlyHistory }, Engine.categoryOf)] : [];
+    const items = Followup.buildAgenda(current.concat(state.summaries.filter(audit => audit.id !== state.auditId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), localToday());
+    const groups = [["vencida", "O prazo terminou: consulte de novo para decidir"], ["perto", "Termina em até 3 dias: ainda dá tempo de corrigir"], ["prazo", "No prazo"]];
+    const urgent = items.filter(item => item.group !== "prazo").length, badge = $("#sidebar-agenda-count");
+    badge.hidden = !urgent; badge.textContent = String(urgent);
+    state.agendaHere = items.some(item => item.auditId === state.auditId);
+    updateResumeButton();
+    const left = item => item.daysLeft < 0 ? "terminou há " + -item.daysLeft + (item.daysLeft === -1 ? " dia" : " dias") : item.daysLeft === 0 ? "termina hoje" : item.daysLeft === 1 ? "falta 1 dia" : "faltam " + item.daysLeft + " dias";
+    $("#agenda-list").innerHTML = items.length ? groups.map(([group, title]) => {
+      const list = items.filter(item => item.group === group);
+      return !list.length ? "" : '<h5 class="agenda-title agenda-' + group + '">' + title + ' <b>' + list.length + '</b></h5>' + list.slice(0, 200).map(item => {
+        const sale = item.sale, other = item.auditId !== state.auditId;
+        return '<button type="button" class="issue-dynamic agenda-item" data-agenda-audit="' + escapeHtml(item.auditId) + '" data-agenda-sale="' + escapeHtml(sale.id) + '"><span><b>' + escapeHtml(sale.customer) + '</b><small>' +
+          escapeHtml(sale.gsm + " · " + sale.store + " · " + Engine.sellerLabel(sale)) + '</small><small>' + escapeHtml(sale.cbcfSaleCheck.status === "fiber_document_not_found" ? "Fibra ainda não aparece no CBCF" :
+          sale.cbcfSaleCheck.status === "fidelity_reason_incompatible" ? "Só há fidelização de outro produto" : "Sem fidelização ainda") +
+          (other ? " · auditoria de " + new Date(item.auditDate).toLocaleDateString("pt-BR") + (item.readOnly ? " (regras anteriores: importe os relatórios de novo para consultar)" : "") : "") +
+          '</small></span><strong>' + brDate(item.deadline) + '<small>' + left(item) + '</small></strong></button>';
+      }).join("") + (list.length > 200 ? '<p class="followup-note">E mais ' + (list.length - 200) + ' vendas.</p>' : "");
+    }).join("") : '<div class="empty-state">Nenhuma venda esperando a fidelização.</div>';
+  }
+  async function openAgendaSale(auditId, saleId) {
+    if (auditId !== state.auditId) {
+      if (state.cbcfRun?.running) { showToast("Espere a consulta ao CBCF terminar para abrir outra auditoria."); return; }
+      await restoreAudit(auditId);
+      if (state.auditId !== auditId) return;
+    }
+    openSales("all");
+    const position = visibleRows().findIndex(row => String(row.id) === saleId);
+    if (position < 0) return;
+    state.visibleLimit = Math.max(100, position + 20); state.selectedSale = saleId;
+    renderRows();
+    $("#sales-rows .sale-item.selected")?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+  $("#agenda-query").addEventListener("click", () => { activateView("conferencia"); $("#resume-audit").click(); });
 
   // ============================================================
   // 11. ATALHOS DO TECLADO, COPIAR E AVISOS RÁPIDOS

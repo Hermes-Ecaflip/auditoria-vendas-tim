@@ -673,7 +673,7 @@ def evaluate_sale_checks(
                 if not (empty.get("current") is True and empty.get("terminated") is True):
                     sale_checks.append(_check(sale, "fidelity_read_incomplete", "Abas de fidelização sem linhas e sem mensagem explícita de vazio", base_evidence))
                 elif consulted_on <= window_end:
-                    sale_checks.append(_check(sale, "fidelity_window_open", f"Nenhuma fidelização ainda; a janela de {FIDELITY_WINDOW_DAYS} dias ({_format_date(window_start)} a {_format_date(window_end)}) não terminou na data da consulta", base_evidence))
+                    sale_checks.append(_check(sale, "fidelity_window_open", f"Nenhuma fidelização ainda; a janela de {FIDELITY_WINDOW_DAYS} dias ({_format_date(window_start)} a {_format_date(window_end)}) não terminou na data da consulta", {**base_evidence, "windowStart": window_start.isoformat(), "windowEnd": window_end.isoformat(), "consultedOn": consulted_on.isoformat()}))
                 else:
                     sale_checks.append(_check(sale, "no_fidelity_rows", "Contrato identificado; nenhuma linha de fidelização nas abas Correntes e Terminadas", base_evidence))
                 continue

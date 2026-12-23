@@ -49,9 +49,13 @@ jobs:
         run: node tests/test_audit_pipeline.js
       - name: Test likely seller and report detection
         run: node tests/test_vendedor_provavel.js
+      - name: Test correction follow-up, comparison and 15-day agenda
+        run: node tests/test_acompanhamento.js
       - name: Official management rules tests (T01-T28, dados fictícios)
         run: node tests/test_regras_gerencia.js
       - name: Install Chromium for UI smoke test
         run: python -m playwright install --with-deps chromium
       - name: UI smoke test (CBCF simulated)
         run: python tests/ui_import_smoke.py
+      - name: UI smoke test of correction follow-up and agenda (CBCF simulated)
+        run: python tests/ui_followup_smoke.py

@@ -120,8 +120,38 @@
     });
   }
 
+  // CONTROLE DE CORREÇÃO: banco separado, para não mudar a versão do banco do histórico (uma versão anterior do
+  // app continua abrindo o histórico). Guarda só números de pacote/pedido/protocolo e o que a pessoa anotou.
+  let followupPromise;
+  function followupDatabase() {
+    followupPromise = followupPromise || new Promise((resolve, reject) => {
+      const request = indexedDB.open("telecel-auditoria-correcoes", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("followups", { keyPath: "id" });
+      request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
+      request.onerror = () => { followupPromise = null; reject(request.error || new Error("Não foi possível abrir o controle de correção.")); };
+    });
+    return followupPromise;
+  }
+  async function saveFollowups(records) {
+    const db = await followupDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction("followups", "readwrite");
+      records.forEach(record => transaction.objectStore("followups").put(record));
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Falha ao salvar a correção."));
+    });
+  }
+  async function listFollowups() {
+    const db = await followupDatabase();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction("followups", "readonly").objectStore("followups").getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error || new Error("Falha ao ler as correções."));
+    });
+  }
+
   window.TelecelAuditStore = {
-    save,
+    save, saveFollowups, listFollowups,
     // A listagem do seletor lê apenas metadados; não carrega todas as vendas antigas.
     list: async () => {
       await awaitMetadataMigration();
