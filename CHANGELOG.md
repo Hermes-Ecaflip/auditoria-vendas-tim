@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 1.2.10 — 22/12/2026
+
+- Depois de se atualizar, o app abre na frente das outras janelas. Antes podia ficar atrás, só com o ícone piscando na barra de tarefas.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.2.9 — 22/12/2026
 
 Regras `2026.12.22-r23`.

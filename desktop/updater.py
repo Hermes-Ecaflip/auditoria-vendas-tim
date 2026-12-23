@@ -269,8 +269,10 @@ def install_pending(current: str, data_dir: Path, page: Path) -> bool:
     return True
 
 
-def finish_update(current: str, data_dir: Path) -> None:
-    """Com a janela do app na tela: fecha a tela de atualização e apaga o instalador usado."""
+def finish_update(current: str, data_dir: Path) -> bool:
+    """Com a janela do app na tela: fecha a tela de atualização e apaga o instalador usado.
+
+    True = o app acabou de ser reaberto pelo instalador (concluindo ou não a atualização)."""
     state = read_state(data_dir)
     if not state:
         # O instalador ainda podia estar em uso na abertura anterior; aqui já pode ser apagado (o .part continua).
@@ -278,15 +280,18 @@ def finish_update(current: str, data_dir: Path) -> None:
             leftover.unlink(missing_ok=True)
         for profile in updates_dir(data_dir).glob("tela-*"):
             shutil.rmtree(profile, ignore_errors=True)
-        return
+        return False
+    reopened = "splash" in state
     splash = state.pop("splash", 0)
     if splash:
         close_splash(splash)
+    if reopened:
         write_state(data_dir, state)
     if not is_newer(state.get("version"), current):
         remove_installers(data_dir)
         (updates_dir(data_dir) / STATE_NAME).unlink(missing_ok=True)
         logger.info("Aplicativo atualizado: versão %s.", current)
+    return reopened
 
 
 def start_background(current: str, data_dir: Path) -> threading.Thread:
