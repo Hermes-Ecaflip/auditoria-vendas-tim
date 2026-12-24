@@ -763,10 +763,13 @@
       }
     });
     // Produto vendido junto com plano que não gera fidelização (Dependente, Express/Controle Fit, pré-pago).
-    const exemptPlanTransactions = new Set();
+    const exemptPlanTransactions = new Set(), confirmPlanTransactions = new Set();
     [...datasys, ...thalles].forEach(row => {
       const key = transactionOf(row);
-      if (key && productTransactions.has(key) && !planCbcfTransactions.has(key) && !isDeviceOrAccessorySale(row) && planWithoutFidelity(row)) exemptPlanTransactions.add(key);
+      if (key && productTransactions.has(key) && !planCbcfTransactions.has(key) && !isDeviceOrAccessorySale(row) && planWithoutFidelity(row)) {
+        exemptPlanTransactions.add(key);
+        if (isDependentPlan(row) || isExpressOrFitPlan(row)) confirmPlanTransactions.add(key);
+      }
     });
     // Protocolos de produto com qualquer operação de plano (ativação, migração, troca, portabilidade).
     // Produto sem essa operação é "vendido na base" (regra 2.13).
@@ -783,7 +786,7 @@
         try { row.associatedPlanRequiresCbcf = true; } catch (_) {}
       }
       if (key && exemptPlanTransactions.has(key) && isDeviceOrAccessorySale(row)) {
-        try { row.associatedPlanWithoutFidelity = true; } catch (_) {}
+        try { row.associatedPlanWithoutFidelity = true; row.associatedPlanToConfirm = confirmPlanTransactions.has(key); } catch (_) {}
       }
       if (key && planOperationTransactions.has(key) && isDeviceOrAccessorySale(row)) {
         try { row.productWithPlanOperation = true; } catch (_) {}
@@ -903,6 +906,14 @@
     const list = (Array.isArray(rows) ? rows : []).filter(row => !row?.productEvidenceOnly);
     const products = list.filter(isDeviceOrAccessorySale);
     return (products.length ? products : list).some(requiresCbcfForSale);
+  }
+
+  // Produto em linha Dependente, Express ou Fit: o vendedor pode ter lançado o plano errado, e só o CBCF mostra o plano
+  // verdadeiro da linha (decisão do responsável, 24/12/2026). O plano é conferido lá antes de aprovar.
+  function groupPlanToConfirm(rows) {
+    const products = (Array.isArray(rows) ? rows : []).filter(row => !row?.productEvidenceOnly && isDeviceOrAccessorySale(row));
+    return products.length > 0 && !groupRequiresCbcf(rows) && !products.some(isPrepaidDiversosDevice) &&
+      products.some(row => row.associatedPlanToConfirm === true || isDependentPlan(row) || isExpressOrFitPlan(row));
   }
 
   // Aparelho ou acessório vendido pela Fibra (ex.: "Troca de aparelho Ultra Fibra"). Só a operação e o plano contam: a
@@ -1151,23 +1162,60 @@
       !(row.errors || []).length && row.scopeExclusion === undefined && !isNonAuditableOperation(row) && Boolean(cbcfLookupIdentifier(row)) &&
       row.duplicateConflict !== true && row.contractAmbiguous !== true && row.saleDateAmbiguous !== true && Boolean(deviceWindow(row));
   }
+  // Fidelizações lidas no contrato desta venda, das abas Correntes e Terminadas.
+  function saleFidelities(row, batch) {
+    return (Array.isArray(batch?.contracts) ? batch.contracts : [])
+      .filter(contract => (contract?.matchedSaleIds || []).map(String).includes(String(row.id)))
+      .flatMap(contract => ["current", "terminated"].flatMap(tab => (Array.isArray(contract.fidelities?.[tab]) ? contract.fidelities[tab] : []).map(table => [tab, table])))
+      .flatMap(([tab, table]) => (Array.isArray(table?.rows) ? table.rows : []).map(record => {
+        const values = Object.entries({ ...(record["Detalhes da fidelização"] || {}), ...record }).map(([key, value]) => [plainText(key).replace(/[^a-z]/g, ""), value]);
+        const read = names => String((values.find(([key, value]) => names.includes(key) && value) || [])[1] || "").trim();
+        const reason = read(["motivo"]), category = read(["categoria"]);
+        return { tab, reason: reason || category, families: reasonFamilies(plainText([reason, category, read(["tipodebeneficio", "tipobeneficio"])].join(" "))),
+          start: isoDay(read(["criacao", "datacriacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"])),
+          finished: isoDay(read(["finalizacao", "datafinalizacao", "datadefinalizacao"])),
+          cancelled: /cancelad/.test(plainText(read(["status", "statusdafidelizacao", "situacao"]))) };
+      }));
+  }
+  const exemptPlanText = text => isDependentText(text) || isExpressText(text, true) || isFitText(text, false);
+  // Plano da linha no CBCF ("Plano Tarifário" do contrato da venda) comparado com o lançamento Dependente/Express/Fit.
+  // O Plano Tarifário é o de hoje: se o cliente mudou de plano depois da compra, o plano da venda fica em Terminadas.
+  // waiting (sem consulta), confirmed, different (outro plano no dia da venda), changed (mudou depois da venda e o plano
+  // da venda não aparece) ou unknown (consultou e não deu para ler tudo).
+  function linePlanCheck(row, batch = row?.cbcfBatch) {
+    if (row?.confirmPlan !== true || !PRODUCT_KINDS.includes(row.eligibleKind)) return null;
+    if (!batch || batch.status === "error") return { status: "waiting", plan: "" };
+    const contracts = (batch.contracts || []).filter(contract => (contract?.matchedSaleIds || []).map(String).includes(String(row.id)));
+    const plans = [...new Set(contracts.map(contract => String(contract.tariffPlan || "").trim()).filter(Boolean))];
+    if (plans.length !== 1) return { status: "unknown", plan: "" };
+    const plan = plans[0], day = isoDay(row.saleDate);
+    if (exemptPlanText(plan)) return { status: "confirmed", plan };
+    // Sem as duas abas lidas não dá para saber se o cliente mudou de plano depois.
+    if (!day || contracts.some(contract => contract.status !== "completed")) return { status: "unknown", plan };
+    const planRows = saleFidelities(row, batch).filter(item => item.start && item.families.some(family => ["plano", "desconto_plano"].includes(family)) &&
+      !item.families.some(family => ["fibra", "aparelho", "acessorio"].includes(family)));
+    const changedLater = planRows.some(item => item.start > day);
+    // Fidelização de plano que valia no dia da venda: a mais nova criada até esse dia e não finalizada antes dele.
+    const atSale = planRows.filter(item => item.start <= day && !(item.finished && item.finished < day)).sort((a, b) => b.start.localeCompare(a.start))[0];
+    if (atSale && exemptPlanText(atSale.reason)) return { status: "confirmed", plan: atSale.reason + (atSale.tab === "terminated" ? " (Terminadas)" : "") };
+    if (changedLater && !(atSale && (atSale.tab === "current" || atSale.finished))) return { status: "changed", plan };
+    return { status: "different", plan, proof: atSale ? atSale.reason + " de " + atSale.start.split("-").reverse().join("/") : "" };
+  }
+  function linePlanText(row) {
+    const check = linePlanCheck(row);
+    return !check ? "" : { waiting: "Aguardando o CBCF confirmar o plano da linha", confirmed: "Plano confirmado no CBCF: " + check.plan,
+      different: "Plano diferente no CBCF: " + check.plan, changed: "Mudou de plano depois da venda; hoje: " + check.plan, unknown: "Plano da linha não conferido no CBCF" }[check.status];
+  }
+  // Vai ao CBCF para conferir o plano da linha.
+  function isPlanLookup(row) {
+    return row?.confirmPlan === true && isDeviceLookup(row);
+  }
   // Fidelização de aparelho ou acessório lida no contrato desta venda: a do prazo; sem ela, a mais recente.
   function deviceFidelity(row, batch) {
     const window = deviceWindow(row);
     if (!window || row.eligibleKind === "fibra") return null;
-    const found = (Array.isArray(batch?.contracts) ? batch.contracts : [])
-      .filter(contract => (contract?.matchedSaleIds || []).map(String).includes(String(row.id)))
-      .flatMap(contract => ["current", "terminated"].flatMap(tab => Array.isArray(contract.fidelities?.[tab]) ? contract.fidelities[tab] : []))
-      .flatMap(table => Array.isArray(table?.rows) ? table.rows : [])
-      .map(record => {
-        const values = Object.entries({ ...(record["Detalhes da fidelização"] || {}), ...record }).map(([key, value]) => [plainText(key).replace(/[^a-z]/g, ""), value]);
-        const read = names => String((values.find(([key, value]) => names.includes(key) && value) || [])[1] || "").trim();
-        const reason = read(["motivo"]), text = plainText([reason, read(["categoria"]), read(["tipodebeneficio", "tipobeneficio"])].join(" "));
-        const start = isoDay(read(["criacao", "datacriacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"]));
-        return { start, reason: reason || read(["categoria"]), inWindow: start >= window.start && start <= window.end,
-          cancelled: /cancelad/.test(plainText(read(["status", "statusdafidelizacao", "situacao"]))),
-          device: REASON_FAMILY_PATTERNS.some(([family, pattern]) => ["aparelho", "acessorio"].includes(family) && pattern.test(text)) };
-      }).filter(item => item.device && item.start);
+    const found = saleFidelities(row, batch).filter(item => item.start && item.families.some(family => ["aparelho", "acessorio"].includes(family)))
+      .map(item => ({ ...item, inWindow: item.start >= window.start && item.start <= window.end }));
     const inWindow = found.filter(item => item.inWindow).sort((a, b) => Number(a.cancelled) - Number(b.cancelled) || a.start.localeCompare(b.start));
     if (inWindow.length) return inWindow[0];
     // Fidelização antiga só interessa quando a venda é de aparelho ou acessório.
@@ -1190,7 +1238,7 @@
   }
   // Também volta a consultar enquanto o prazo de 15 dias não terminou e a data ainda não apareceu.
   function deviceLookupNeeded(row) {
-    if (deviceLookupMissing(row)) return true;
+    if (deviceLookupMissing(row) || isPlanLookup(row) && linePlanCheck(row).status !== "confirmed") return true;
     return isDeviceLookup(row) && !deviceFidelity(row, row.cbcfBatch)?.inWindow &&
       (row.cbcfBatch.status !== "completed" && row.cbcfBatch.status !== "no_contract_found" || String(row.cbcfBatch.consultedOn || "") <= deviceWindow(row).end);
   }
@@ -1295,6 +1343,17 @@
           : errors.some(error => normalizeHeader(error).includes("pacotereprovadonothalles"))
           ? "Conferir no Thalles o motivo da reprovação do pacote e regularizar a validação da venda."
           : "Corrigir a divergência indicada e conferir novamente os campos correspondentes nos relatórios de origem."
+      };
+    }
+
+    const wrongPlan = item.cbcfRequired && checkStatus !== "contract_cancelled" ? linePlanCheck(item) : null;
+    if (wrongPlan?.status === "different") {
+      const missing = isFidelityNotCreatedStatus(checkStatus);
+      return {
+        reason: appendLineInfo("Plano lançado errado: a venda foi lançada como " + (item.plan || "Dependente/Express") + ", mas no CBCF a linha é " + wrongPlan.plan +
+          (wrongPlan.proof ? " (no dia da venda já valia a fidelização " + wrongPlan.proof + ")" : " e não há mudança de plano depois da venda") + ". " +
+          (missing ? "Além disso, o produto está sem fidelidade: " : "Fidelização do produto: ") + (checkLabel || "não confirmada") + duplicateNote),
+        action: "Cobrar do vendedor a correção do plano no Datasys e no Thalles" + (missing ? " e a criação da fidelização do produto no CBCF" : "") + ". Depois, importar os relatórios de novo."
       };
     }
 
@@ -1552,6 +1611,23 @@
       return { reason: appendLineInfo("Validação CBCF pendente: " + reason + duplicateNote), action };
     }
 
+    const linePlan = linePlanCheck(item);
+    if (linePlan && linePlan.status !== "confirmed") {
+      const sold = item.plan || "Dependente/Express";
+      if (linePlan.status === "changed") {
+        return {
+          reason: appendLineInfo("O cliente mudou de plano depois da venda: hoje a linha é " + linePlan.plan + ". A venda foi lançada como " + sold + ", e o plano do dia da venda não aparece nas fidelizações Terminadas do CBCF." + duplicateNote),
+          action: "Conferir no CBCF, na aba Terminadas, qual era o plano da linha no dia da venda."
+        };
+      }
+      return {
+        reason: appendLineInfo((linePlan.status === "unknown" ? "O CBCF foi consultado, mas não deu para conferir o plano desta linha" : "A venda foi lançada como " + sold + " e falta o CBCF confirmar o plano da linha") +
+          ". Se a linha for de outro plano, o produto precisa de fidelização." + duplicateNote),
+        action: !cbcfLookupIdentifier(item) ? "Completar o GSM da venda na origem para conferir o plano no CBCF."
+          : linePlan.status === "unknown" ? "Consultar de novo ou abrir a linha no CBCF e conferir o Plano Tarifário e a aba Terminadas." : "Rodar a consulta CBCF."
+      };
+    }
+
     if (item.docCenterStatus && normalizeHeader(item.docCenterStatus) !== "liberado") {
       return {
         reason: appendLineInfo("Vínculo comercial conferido, mas a documentação ainda não está liberada no Doc Center: " + item.docCenterStatus + "." + duplicateNote),
@@ -1594,7 +1670,7 @@
 
   return {
     buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult,
-    evaluateThallesDocumentation, isDeviceLookup, deviceFidelity, deviceFidelityText, deviceLookupMissing, deviceLookupNeeded, filterEligibleCbcfSales, isFiberLineProduct, filterNonAuditableOperations, filterNonAuditableAuditResults,
+    evaluateThallesDocumentation, groupPlanToConfirm, linePlanCheck, linePlanText, isPlanLookup, isDeviceLookup, deviceFidelity, deviceFidelityText, deviceLookupMissing, deviceLookupNeeded, filterEligibleCbcfSales, isFiberLineProduct, filterNonAuditableOperations, filterNonAuditableAuditResults,
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, previousPlanKind, operationByPreviousPlan, isExpressOrFitPlan, isDependentPlan,

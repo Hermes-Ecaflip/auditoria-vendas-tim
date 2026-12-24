@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.5";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.8.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -423,12 +423,12 @@
     const M = window.TelecelAuditMatch;
     // Venda já com erro comprovado por outro motivo (ex.: sem par no Thalles) não "aguarda" o CBCF: a consulta
     // não muda a decisão. Esses contadores só incluem vendas que ainda podem mudar com o CBCF.
-    const awaitingCbcf = row => row.cbcfRequired && !M.isCbcfFinalStatus(row.cbcfSaleCheck?.status) && categoryOf(row) !== "error";
+    const awaitingCbcf = row => (row.cbcfRequired ? !M.isCbcfFinalStatus(row.cbcfSaleCheck?.status) : M.linePlanCheck(row)?.status === "waiting") && categoryOf(row) !== "error";
     const cbcfPending = state.results.filter(awaitingCbcf).length;
     const cbcfRequired = state.results.filter(row => row.cbcfRequired).length;
     // Consultáveis: vendas que o Both pode consultar agora (vínculo Datasys×Thalles, Green, GSM e data).
     // As demais que exigem CBCF aguardam a resolução do vínculo e não contam como consulta parada.
-    const queryable = window.TelecelAuditMatch.filterEligibleCbcfSales(state.results);
+    const queryable = M.filterEligibleCbcfSales(state.results).concat(state.results.filter(M.isPlanLookup));
     const cbcfQueryable = queryable.length;
     const cbcfConsulted = queryable.filter(row => (row.cbcfSaleCheck?.status && row.cbcfSaleCheck.status !== "pending") ||
       Boolean(state.cbcfByGsm[digits(row.gsm)])).length;
@@ -992,7 +992,7 @@
       deviceFidelityFields(selected, field)+
       reimbursementFields(selected, field)+
       ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · "), "wide") : '')+
-      field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText, "wide")+
+      field("CONSULTA CBCF", [window.TelecelAuditMatch.linePlanText(selected), selected.confirmPlan && !selected.cbcfRequired ? "" : selected.cbcfSaleCheck?.label || cbcfText].filter(Boolean).join(" · "), "wide")+
       (selected.cbcfRequired && Report.cbcfDecisionEvidence(selected) ? field("EVIDÊNCIA CBCF", Report.cbcfDecisionEvidence(selected), "wide") : '')+
       '</div>'+renderContractDetails(batch,selected)+
       '<details class="detail-more"'+(state.showEvidence ? " open" : "")+'><summary>Como as duas fontes foram cruzadas</summary><div class="detail-fields">'+field("CRUZAMENTO", selected.matchType || "Sem cruzamento", "wide")+
@@ -1448,7 +1448,7 @@
     const byDocument = row => M.cbcfLookupIdentifier(row) === "cpf";
     const gsms = [...new Set(needingQuery.filter(row => !byDocument(row)).map(row => validGsm(row.gsm)).filter(Boolean))];
     const documentRows = needingQuery.filter(byDocument);
-    // Por último, aparelho em linha Dependente, Express ou pré-pago: só traz a data da fidelização, em lotes separados, sem mudar a decisão.
+    // Por último, aparelho em linha Dependente, Express ou pré-pago: confere o plano da linha e traz a data da fidelização, em lotes separados.
     const deviceRows = state.results.filter(M.deviceLookupNeeded);
     const deviceGsms = [...new Set(deviceRows.map(row => validGsm(row.gsm)))];
     if (!gsms.length && !documentRows.length && !deviceGsms.length) {
@@ -1500,7 +1500,7 @@
         const chunk = chunks[i];
         sentLookups += chunk.gsms.length || chunk.rows.length;
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + sentLookups + " de " + totalLookups +
-          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " venda(s) de Fibra pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " produto(s) só pela data da fidelização" : "") + ").";
+          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " venda(s) de Fibra pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " produto(s) para conferir o plano da linha ou a data da fidelização" : "") + ").";
         const chunkSales = chunk.rows.map(saleFor);
         const saleIds = chunk.rows.filter(row => M.cbcfNeedsQuery(row) || M.deviceLookupNeeded(row)).map(row => String(row.id));
         const response = await bothRequest("/api/cbcf/batch-fidelities", {

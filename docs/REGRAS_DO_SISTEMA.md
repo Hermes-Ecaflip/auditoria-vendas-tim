@@ -6,6 +6,8 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.8.0 (regras `2026.12.24-r28`, decisão do responsável de 24/12/2026):** produto lançado em linha Dependente, Express ou Controle Fit tem o plano conferido no CBCF ("Plano Tarifário"). Confirmado, é aprovado sem fidelização. Se a linha já era de outro plano no dia da venda, é erro "Plano lançado errado", mesmo com o produto fidelizado. O Plano Tarifário é o de hoje: se há fidelização de plano criada depois da venda, vale o plano do dia da venda, procurado em Terminadas (data de criação e de finalização); se ele não aparece, a venda fica pendente. Pré-pago não entra nessa conferência.
+>
 > **Versão 1.7.5 (regras `2026.12.24-r27`, decisão do responsável de 24/12/2026):** aparelho **ou acessório** em linha Dependente ou Express não gera fidelidade: exige a venda no Datasys e o contrato no Thalles, sem CBCF. Vendido junto com o plano, conta uma vez, pelo produto.
 >
 > **Versão 1.7.4 (regras `2026.12.24-r26`, decisão do responsável de 24/12/2026):** aparelho e acessório TIM exigem a própria fidelização no CBCF (na base, com plano ou pela Fibra); sem ela, erro "Produto sem fidelidade". Fidelização só do plano ou da Fibra não comprova o produto. Produto vendido pela Fibra é consultado pelo CPF/CNPJ, no contrato da Fibra. Aparelho em linha Dependente ou Express não gera fidelidade: exige Datasys e Thalles, sem CBCF (confirmado em 24/12/2026). Controle Fit e pré-pago também continuam sem CBCF. Onde o texto abaixo disser que o aparelho da base não vai ao CBCF, vale este resumo.
