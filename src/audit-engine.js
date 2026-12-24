@@ -1013,7 +1013,7 @@
     fidelity_active_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     no_fidelity_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     fidelity_cancelled: "Fidelização criada no prazo e depois cancelada — regra aguardando a gerência",
-    contract_cancelled: "Contrato cancelado no CBCF — regra de cancelamento aguardando a gerência",
+    contract_cancelled: "Linha desativada ou cancelada no CBCF",
     fiber_document_not_found: "Fibra sem GSM: nenhum contrato pelo CPF — consultar de novo"
   };
   // Venda exigida no CBCF que ainda não pode ser enviada (motivo explícito em vez de "aguardando" sem fim).

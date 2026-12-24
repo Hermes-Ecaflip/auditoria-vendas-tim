@@ -63,7 +63,7 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 **Problema.** A regra 18 está indefinida, e o cancelamento aparece em três lugares:
 
 - **Thalles:** status cancelado ou reativação do pacote;
-- **CBCF, contrato:** contrato com status "Cancelado";
+- **CBCF, contrato:** contrato com status "Cancelado" ou "Desativado";
 - **CBCF, fidelização:** só existe fidelização compatível cancelada.
 
 **Alternativas.**

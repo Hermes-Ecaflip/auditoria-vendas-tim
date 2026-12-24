@@ -10,6 +10,8 @@
 > - a lista "Buscar Clientes" do CBCF (cliente com mais de um cadastro) é aberta cadastro por cadastro; "Linha não localizada" só quando nenhuma busca mostra cadastro;
 > - pelo CPF/CNPJ, a linha móvel só é associada com o telefone da venda (ou o portado) ou o número do contrato na tela;
 > - Fibra: a fidelização vale da data do pacote (até 15 dias antes da venda) até 15 dias contando da venda;
+> - contrato "Desativado" segue a mesma regra provisória do "Cancelado" (regra 18): pendente, com a explicação;
+> - aba de fidelizações só com o cabeçalho é aba vazia;
 > - vários contratos de Fibra: vale o único com a fidelização da venda no prazo; senão, pendente.
 >
 > **Versão 1.6.0 (regras `2026.12.24-r24`):** decisões do responsável de 24/12/2026. Onde o texto abaixo for diferente, vale isto:

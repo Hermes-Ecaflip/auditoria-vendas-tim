@@ -8,6 +8,8 @@ Correção do robô do CBCF. Regras `2026.12.24-r25`; auditorias antigas abrem s
 - Cliente com cadastro, mas sem a linha da venda: fica para conferir, em vez de erro.
 - Fibra: a fidelização pode nascer na instalação, antes da baixa no Datasys. Vale desde a data do pacote (até 15 dias antes da venda).
 - Cliente com mais de uma Fibra: vale o único contrato com a fidelização da venda no prazo. Se houver dúvida, fica pendente.
+- Linha desativada no CBCF: aparece como "Linha desativada ou cancelada no CBCF", com a fidelização que o contrato teve. Fica para conferir; não aprova sozinha.
+- Aba de fidelizações vazia (só com o cabeçalho da tabela): entendida como "sem fidelização", e não como falha de leitura.
 - Portabilidade: a linha é procurada também pelo número portado nos cadastros do CPF.
 
 ## 1.7.0 — 24/12/2026

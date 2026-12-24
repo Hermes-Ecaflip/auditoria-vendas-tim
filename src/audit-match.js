@@ -1421,7 +1421,7 @@
         fidelity_read_incomplete: "Abrir e conferir as abas de fidelizações correntes e terminadas no CBCF.",
         period_indeterminate: "Conferir no CBCF a data de início e o motivo de cada fidelização do contrato.",
         fidelity_cancelled: "Conferir no CBCF o cancelamento da fidelização e aguardar a regra da gerência para vendas canceladas (regra 18).",
-        contract_cancelled: "Conferir no CBCF o cancelamento do contrato e aguardar a regra da gerência para vendas canceladas (regra 18).",
+        contract_cancelled: "Conferir com a loja por que a linha foi desativada ou cancelada depois da venda. A regra para esses casos aguarda a gerência (regra 18).",
         fiber_document_not_found: "Conferir no CBCF, pelo CPF/CNPJ, se a Fibra já foi cadastrada ou instalada; a consulta é repetida na próxima rodada. Se possível, completar o GSM da venda na origem."
       };
       const statusReasons = {
@@ -1447,7 +1447,7 @@
         fidelity_read_incomplete: "A leitura das abas de fidelização do CBCF não foi concluída.",
         period_indeterminate: "A data de início de alguma fidelização não foi reconhecida; não é possível confirmar a janela de 15 dias.",
         fidelity_cancelled: "A fidelização compatível foi criada no prazo e depois cancelada; a regra para cancelamentos ainda não foi definida pela gerência.",
-        contract_cancelled: "O contrato da venda consta como cancelado no CBCF. Cancelamento não é erro de fidelidade; a regra para cancelamentos aguarda a gerência.",
+        contract_cancelled: "O contrato da venda existe no CBCF, mas consta como desativado ou cancelado. Isso não é erro de fidelização; a regra para esses casos aguarda a gerência.",
         fiber_document_not_found: "A venda de Fibra não tem GSM e a busca pelo CPF/CNPJ não encontrou contrato de Fibra. Sem a busca complementar pelo GSM, a ausência não é erro (regra 8)."
       };
       const blocked = (!checkStatus || checkStatus === "pending") && {

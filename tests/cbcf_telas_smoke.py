@@ -21,6 +21,7 @@ import agent  # noqa: E402
 
 BASE = "https://cbcf.timbrasil.com.br/cbcf-online/"
 LIVE = ("Benefício", "Taxa Habilitação TIM Live")
+CONTROL = ("Benefício", "Multa TIM Controle")
 PLAN = ("Fidelização de Plano", "Fidelização de Plano")
 
 
@@ -48,9 +49,12 @@ CLIENTS = {
     "1.700001": [contract("Fiber", "70000071", (*LIVE, "10/12/2026"))],
     "1.800001": [contract("Pós-Pago", "70000081", phone="(61) 90000-9998")],
     "1.800002": [contract("Pós-Pago", "70000082", (*PLAN, "12/12/2026"), phone="(61) 90000-0088")],
+    "1.900001": [contract("Pós-Pago", "70000091", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0009", status="Desativado")],
+    "1.100010": [contract("Pós-Pago", "70000101", phone="(61) 90000-0010")],
+    "1.100011": [contract("Pós-Pago", "70000111", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0011")],
 }
 BY_CPF = {cpf(1): ["1.100001", "1.100002"], cpf(2): ["1.200001"], cpf(3): ["1.300001", "1.300002"], cpf(4): ["1.400001"],
-          cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"]}
+          cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"]}
 BY_GSM = {gsm(3): ["1.300001", "1.300002"]}
 
 
@@ -80,12 +84,14 @@ def contract_page(code: str, index: int, tab: str) -> str:
     item, title = CLIENTS[code][index], "Dados do Cliente " + CLIENTS[code][index]["kind"]
     tabs = "".join(f"""<a href="javascript:set('codCliente','{code}');set('contrato','{index}');set('abaExibir','{key}');submitForm('contratosCliente.htm');">{label}</a> """
                    for key, label in (("ativas", "Fidelizações Correntes"), ("terminadas", "Fidelizações Terminadas")))
-    rows = item["fidelities"] if tab != "terminadas" else ()
+    ended = [row[1:] for row in item["fidelities"] if row[0] == "Terminada"]
+    rows = ended if tab == "terminadas" else [row for row in item["fidelities"] if row[0] != "Terminada"]
     table = "<table><tr><th>Categoria</th><th>Motivo</th><th>Criação</th><th>Expiração</th><th>Valor</th></tr>" + "".join(
         f"<tr><td>{category}</td><td>{reason}</td><td>{start}</td><td>09/11/2027</td><td>R$ 440,00</td></tr>" for category, reason, start in rows) + "</table>"
     return page("Dados do Cliente > " + title, f"""<div>{html.escape(title)}</div><table><tr><td>Código do Cliente</td><td>{code}</td></tr>
-      <tr><td>Telefone</td><td>{item['phone'] or '(00) 0000-0000'}</td></tr><tr><td>Código do Contrato</td><td>{item['code']}</td></tr></table>
-      {tabs}{table if rows else '<p>Nenhuma fidelização encontrada.</p>'}<button type=button>Criar Fidelização</button>""")
+      <tr><td>Telefone</td><td>{item['phone'] or '(00) 0000-0000'}</td></tr><tr><td>Código do Contrato</td><td>{item['code']}</td></tr>
+      <tr><td>Status do Contrato</td><td>{item['status']}</td></tr></table>
+      {tabs}{table}<button type=button>Criar Fidelização</button>""")
 
 
 def search_page(codes: list[str]) -> str:
@@ -113,7 +119,7 @@ async def site(route) -> None:
 
 
 def sale(n: int, kind: str, day: str = "2026-12-10", **extra) -> dict:
-    return {"saleId": f"v{n}", "gsm": gsm(n), "contract": f"7999990{n}", "saleKind": kind, "cpfCnpj": cpf(n), "transactionMatched": True,
+    return {"saleId": f"v{n}", "gsm": gsm(n), "contract": f"79999{n:03d}", "saleKind": kind, "cpfCnpj": cpf(n), "transactionMatched": True,
             "greenConfirmed": True, "saleDate": day, **extra}
 
 
@@ -126,10 +132,14 @@ SALES = [
     sale(6, "fibra"),  # duas Fibras com fidelização no prazo: não dá para saber qual
     sale(7, "fibra", gsm=""),  # sem GSM, cadastro único
     sale(8, "plano", portability=True, portedGsm=gsm(88)),  # número provisório; a linha está com o número portado
+    sale(9, "plano"),  # só acha pelo CPF e a linha foi desativada: mostra isso, sem aprovar nem dar erro
+    sale(10, "plano", "2026-11-10"),  # sem fidelização: o CBCF mostra a tabela só com o cabeçalho, nas duas abas
+    sale(11, "plano"),  # fidelização já na aba Terminadas
 ]
 EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_window", "2026-12-11"), "v3": ("fidelity_in_window", "2026-12-10"),
             "v4": ("contract_not_found_in_client_pages", None), "v5": ("line_not_found", None), "v6": ("person_records_unlinked", None),
-            "v7": ("fidelity_in_window", "2026-12-10"), "v8": ("fidelity_in_window", "2026-12-12")}
+            "v7": ("fidelity_in_window", "2026-12-10"), "v8": ("fidelity_in_window", "2026-12-12"),
+            "v9": ("contract_cancelled", None), "v10": ("no_fidelity_rows", None), "v11": ("fidelity_in_window", "2026-12-10")}
 
 
 async def run() -> None:
@@ -154,6 +164,7 @@ async def run() -> None:
     found = {key: (check["status"], (check.get("evidence") or {}).get("fidelityStart")) for key, check in checks.items()}
     assert found == EXPECTED, "\n".join(f"{key}: {found.get(key)} esperado {EXPECTED[key]} · {checks.get(key, {}).get('label')}" for key in EXPECTED if found.get(key) != EXPECTED[key])
     assert checks["v2"]["evidence"]["associationMethod"] == "unique_fiber_fidelity_in_window", checks["v2"]
+    assert "Multa TIM Controle de 10/12/2026" in checks["v9"]["label"], checks["v9"]
     print("Robô do CBCF: lista de cadastros, Fibra, número portado e cliente sem a linha passaram.")
 
 

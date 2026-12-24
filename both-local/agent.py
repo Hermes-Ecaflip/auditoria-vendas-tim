@@ -883,8 +883,10 @@ async def _read_fidelity_tabs() -> tuple[dict[str, Any], list[str], dict[str, bo
             tab_data = read_result.get("data", {})
             tables = tab_data.get("fidelityTables", [])
             fidelity_data[tab] = tables
+            # Aba vazia no CBCF: a tabela aparece só com o cabeçalho (Categoria, Motivo, Criação...), sem mensagem.
             fidelity_empty_confirmed[tab] = (
-                not tables and has_explicit_empty_fidelity_state(tab_data.get("visibleText", ""))
+                not any(table.get("rows") for table in tables) if tables
+                else has_explicit_empty_fidelity_state(tab_data.get("visibleText", ""))
             )
             if not tables and not fidelity_empty_confirmed[tab]:
                 fidelity_read_errors.append(f"{tab}: tabela ou estado vazio das fidelizações não identificado")
@@ -1040,7 +1042,7 @@ async def _read_account_contract(
         "matchesSaleContract": True,
         "matchedSaleIds": sale_ids,
         "associationMethod": method,
-        "contractCancelled": contract_row_cancelled(account["cells"]),
+        "contractCancelled": contract_row_cancelled(account["cells"] or re.findall(r"status do contrato\s*:?\s*(\w+)", account["text"], re.IGNORECASE)),
         "status": "partial" if fidelity_read_errors else "completed",
         "fidelityReadErrors": fidelity_read_errors,
         "fidelityTabsEmptyConfirmed": fidelity_empty_confirmed,

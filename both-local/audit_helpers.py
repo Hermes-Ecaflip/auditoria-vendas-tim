@@ -197,13 +197,13 @@ def row_kind_compatible(sale_kind: Any, cells: list[Any]) -> bool:
     return True
 
 
-# Status "Cancelado" na lista de contratos do CBCF (Telefone | Código do Contrato | Status).
+# Status "Cancelado" ou "Desativado" na lista de contratos do CBCF (Telefone | Código do Contrato | Status).
 # Regra 18: cancelamento ainda não tem regra da gerência — nunca vira erro nem aprovação.
-_CANCELLED_STATUS = re.compile(r"^cancelad[oa]s?\b")
+_CANCELLED_STATUS = re.compile(r"^(?:cancelad|desativad)[oa]s?\b")
 
 
 def contract_row_cancelled(cells: list[Any]) -> bool:
-    """True quando alguma célula da linha do contrato é um status de cancelamento ("Cancelado")."""
+    """True quando alguma célula da linha do contrato é um status de linha encerrada ("Cancelado" ou "Desativado")."""
     return any(_CANCELLED_STATUS.match(_plain(cell)) for cell in (cells or []))
 
 
@@ -588,6 +588,13 @@ def _evaluate_fidelity_rows(
     )
 
 
+def _fidelity_tables(contract: dict[str, Any]) -> list[dict[str, Any]]:
+    """Tabelas de fidelização lidas nas abas Correntes e Terminadas."""
+    data = contract.get("fidelities")
+    tabs = [data.get(tab) for tab in ("current", "terminated")] if isinstance(data, dict) else []
+    return [table for tab in tabs if isinstance(tab, list) for table in tab if isinstance(table, dict) and isinstance(table.get("rows"), list)]
+
+
 def evaluate_sale_checks(
     expected_sales_by_gsm: dict[str, list[dict[str, Any]]],
     results_by_gsm: dict[str, dict[str, Any]],
@@ -701,7 +708,12 @@ def evaluate_sale_checks(
                 sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); contrato móvel não comprova Fibra", base_evidence))
                 continue
             if contract.get("contractCancelled") is True:
-                sale_checks.append(_check(sale, "contract_cancelled", "Contrato associado à venda consta como cancelado no CBCF — regra de cancelamento aguardando a gerência", {**base_evidence, "contractCancelled": True}))
+                # A fidelização lida acompanha a explicação, mas não aprova: a linha já foi encerrada (regra 18).
+                rows = [row for table in _fidelity_tables(contract) for row in table["rows"] if isinstance(row, dict)]
+                created = [f"{fidelity_reason(row) or fidelity_reason_text(row) or 'sem motivo'} de {_format_date(fidelity_period(row)[0])}"
+                           for row in rows if fidelity_period(row)[0]]
+                detail = "; fidelização no contrato: " + ", ".join(created[:3]) if created else ""
+                sale_checks.append(_check(sale, "contract_cancelled", "A linha da venda foi localizada, mas o contrato consta como desativado ou cancelado no CBCF" + detail, {**base_evidence, "contractCancelled": True}))
                 continue
             if contract.get("status") != "completed":
                 sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta", base_evidence))
@@ -709,14 +721,7 @@ def evaluate_sale_checks(
             if not sale_date:
                 sale_checks.append(_check(sale, "sale_date_missing", "Contrato identificado; data da venda não foi reconhecida", base_evidence))
                 continue
-            fidelity_data = contract.get("fidelities", {})
-            fidelity_rows: list[dict[str, Any]] = []
-            for tab in ("current", "terminated"):
-                tables = fidelity_data.get(tab, []) if isinstance(fidelity_data, dict) else []
-                if isinstance(tables, list):
-                    for table in tables:
-                        if isinstance(table, dict) and isinstance(table.get("rows"), list):
-                            fidelity_rows.extend(row for row in table["rows"] if isinstance(row, dict))
+            fidelity_rows = [row for table in _fidelity_tables(contract) for row in table["rows"] if isinstance(row, dict)]
             if not fidelity_rows:
                 empty = contract.get("fidelityTabsEmptyConfirmed") or {}
                 window_start, window_end = fidelity_window(sale, sale_date)
