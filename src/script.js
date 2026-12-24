@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.8.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.9.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -887,25 +887,37 @@
   }
   // Renderiza as linhas da tabela de resultados.
   // Linhas visíveis conforme categoria, filtros e pesquisa.
-  function visibleRows() {
+  // Texto pesquisável de cada venda, refeito só quando algum dado dela muda.
+  const searchTexts = new WeakMap();
+  function searchTextOf(row) {
+    const raw = [row.id,row.customer,row.gsm,row.cpfCnpj,row.contract,row.store,row.seller,row.sellerSuggestion,row.packageCreator,row.plan,row.protocol,row.operation,row.source].join(" ");
+    const kept = searchTexts.get(row);
+    if (kept?.raw === raw) return kept.text;
+    const text = normalize(raw);
+    searchTexts.set(row, { raw, text });
+    return text;
+  }
+  // rows e categories: o que renderRows já calculou, para não avaliar as mesmas vendas duas vezes.
+  function visibleRows(rows = filteredResults(), categories = null) {
     const query = normalize(state.search);
-    return filteredResults().filter(row => (state.category === "all" || categoryOf(row) === state.category) &&
-      (!query || normalize([row.id,row.customer,row.gsm,row.cpfCnpj,row.contract,row.store,row.seller,row.sellerSuggestion,row.packageCreator,row.plan,row.protocol,row.operation,row.source].join(" ")).includes(query)));
+    return rows.filter((row, index) => (state.category === "all" || (categories ? categories[index] : categoryOf(row)) === state.category) &&
+      (!query || searchTextOf(row).includes(query)));
   }
   const serialLabel = row => row.serialType === "imei" ? "IMEI" : row.serialType === "accessory_serial" ? "Serial do acessório" : row.serialType === "iccid" ? "ICCID" : "Identificador";
   // Renderiza a lista. A seleção de uma venda NÃO recria a lista (preserva a rolagem).
   function renderRows() {
-    const list = $("#sales-rows");
+    // Rolagem lida antes de mexer na tela: ler depois obriga o navegador a recalcular a página inteira na hora.
+    const list = $("#sales-rows"), scrollTop = list.scrollTop, detailScroll = $("#sale-detail").scrollTop;
     const all = state.results, filtered = filteredResults();
     renderFilterChips(filtered.length);
     // Os números das categorias acompanham os filtros (ex.: uma loja ou um vendedor).
     const counts = {all: filtered.length, pending: 0, released: 0, error: 0};
-    filtered.forEach(row => counts[categoryOf(row)]++);
+    const categories = filtered.map(categoryOf);
+    categories.forEach(category => counts[category]++);
     Object.entries(counts).forEach(([key, value]) => { const node = $("#category-"+key+"-count"); if (node) node.textContent = value; });
     document.querySelectorAll(".sales-category").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
-    const rows = visibleRows();
+    const rows = visibleRows(filtered, categories);
     $("#sales-visible-count").textContent = rows.length + (rows.length === 1 ? " venda" : " vendas");
-    const scrollTop = list.scrollTop;
     if (!all.length) list.innerHTML = '<div class="sales-empty">Importe os relatórios para visualizar as vendas.</div>';
     else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda aqui com estes filtros e esta pesquisa.</div>';
     else list.innerHTML = rows.slice(0,state.visibleLimit).map(row => {
@@ -913,14 +925,14 @@
       const line1 = row.gsm + ' · ' + row.store, line2 = Engine.sellerLabel(row) + ' · ' + (row.primaryOperation || Engine.operationLabel(row.operation) || "Operação não informada");
       return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small>'+followupTags(row)+'</span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
     }).join("")+(rows.length>state.visibleLimit?'<button type="button" class="sales-load-more" id="sales-load-more">Carregar mais ('+(rows.length-state.visibleLimit)+')</button>':'');
-    list.scrollTop = scrollTop;
+    if (scrollTop) list.scrollTop = scrollTop;
     const selected = rows.find(row => String(row.id) === state.selectedSale) || rows[0] || null;
     state.selectedSale = selected ? String(selected.id) : null;
     if (selected) {
       const node = list.querySelector('[data-sale-id="'+CSS.escape(state.selectedSale)+'"]');
       if (node) { node.classList.add("selected"); node.setAttribute("aria-selected", "true"); }
     }
-    renderDetail(selected);
+    renderDetail(selected, detailScroll);
   }
   // Seleciona uma venda alterando apenas as classes da lista e o painel de detalhes.
   function selectSale(id) {
@@ -943,12 +955,12 @@
     const [date, reason] = Report.deviceFidelityColumns(sale, state.cbcfByGsm);
     return date ? field(sale.eligibleKind === "acessorio_tim" ? "FIDELIZAÇÃO DO ACESSÓRIO" : "FIDELIZAÇÃO DO APARELHO", date) + (reason ? field("MOTIVO DA FIDELIZAÇÃO", reason) : "") : "";
   }
-  function renderDetail(selected) {
+  function renderDetail(selected, scrollNow = $("#sale-detail").scrollTop) {
     const detail = $("#sale-detail");
     // A mesma venda redesenhada (ex.: chegou resultado do CBCF): mantém a rolagem e o que está sendo digitado.
     const same = Boolean(selected) && detail.dataset.saleId === String(selected.id);
     const typing = same && detail.contains(document.activeElement) ? document.activeElement.closest("input,textarea") : null;
-    const kept = { scroll: same ? detail.scrollTop : 0, field: typing?.dataset.followupField, start: typing?.selectionStart, end: typing?.selectionEnd };
+    const kept = { scroll: same ? scrollNow : 0, field: typing?.dataset.followupField, start: typing?.selectionStart, end: typing?.selectionEnd };
     detail.dataset.saleId = selected ? String(selected.id) : "";
     if (!selected) {
       detail.innerHTML = '<div class="detail-empty"><span>↖</span><b>Selecione uma venda</b><p>Os dados e resultados da auditoria aparecem aqui.</p></div>';
@@ -998,7 +1010,7 @@
       '<details class="detail-more"'+(state.showEvidence ? " open" : "")+'><summary>Como as duas fontes foram cruzadas</summary><div class="detail-fields">'+field("CRUZAMENTO", selected.matchType || "Sem cruzamento", "wide")+
       (selected.cbcfRequired && batch ? field("BUSCAS CBCF REALIZADAS", Report.cbcfSearchesSummary(batch), "wide") : '')+'</div>'+sourceDetails+'</details>';
     detail.querySelector(".detail-more").addEventListener("toggle", event => { state.showEvidence = event.target.open; });
-    detail.scrollTop = kept.scroll;
+    if (scrollNow || kept.scroll) detail.scrollTop = kept.scroll;
     const restored = kept.field && detail.querySelector('[data-followup-field="' + kept.field + '"]');
     if (restored) { restored.focus({ preventScroll: true }); restored.setSelectionRange(kept.start, kept.end); }
   }
@@ -2100,4 +2112,16 @@
   const pollAppUpdate = () => checkAppUpdate().catch(error => console.warn("Aviso de atualização indisponível.", error));
   window.setInterval(pollAppUpdate, 20000);
   window.setTimeout(pollAppUpdate, 3000);
+  // Mede os quadros por segundo da tela e confirma ao aplicativo que ela está sendo desenhada (desktop/graphics.py).
+  const reportScreen = () => {
+    const times = [];
+    const step = now => {
+      times.push(now);
+      if (times.length < 60) { requestAnimationFrame(step); return; }
+      const gaps = times.slice(1).map((time, i) => time - times[i]).sort((a, b) => a - b);
+      window.pywebview?.api?.screen_ready?.(Math.round(1000 / Math.max(1, gaps[gaps.length >> 1])));
+    };
+    requestAnimationFrame(step);
+  };
+  if (window.pywebview?.api?.screen_ready) reportScreen(); else window.addEventListener("pywebviewready", reportScreen, { once: true });
 })();

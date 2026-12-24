@@ -52,7 +52,7 @@
         ...Ranking().rankingFields(row, audit.cbcfByGsm || {}), // motivos e responsável, para o ranking do mês
         id: String(row.id), keys: saleKeys(row), category: categoryOf(row, audit.cbcfByGsm || {}), customer: row.customer || "", gsm: digits(row.gsm), cpfCnpj: digits(row.cpfCnpj),
         contract: digits(row.contract), seller: row.seller || "", sellerSuggestion: row.sellerSuggestion || "", packageCreator: row.packageCreator || "",
-        saleDate: row.saleDate || "", packageDate: row.packageDate || "", eligibleKind: row.eligibleKind || "", cbcfRequired: row.cbcfRequired === true,
+        saleDate: row.saleDate || "", packageDate: row.packageDate || "", eligibleKind: row.eligibleKind || "", cbcfRequired: row.cbcfRequired === true, planRecent: Match().linePlanCheck(row)?.status === "recent",
         cbcfSaleCheck: row.cbcfSaleCheck, cbcfBatch: Match().isCbcfApprovalStatus(row.cbcfSaleCheck?.status) || Match().isDeviceLookup(row) ? row.cbcfBatch : undefined
       }))
     };
@@ -134,8 +134,11 @@
       const start = row.packageDate || row.saleDate;
       if (![start, evidence.fidelityStart].every(isIso) || evidence.fidelityStart < start || evidence.fidelityStart > windowEndOf(row)) return;
       if (M.fidelityReasonCompatible(row.eligibleKind, evidence.fidelityReason, row.fiberLine) !== true) return;
+      // Aparelho e acessório: a aprovação só vale com o plano da linha já conferido no CBCF.
+      const batch = sale.cbcfBatch && batchFor(row, sale), linePlan = M.linePlanCheck(row, batch);
+      if (linePlan && !["confirmed", "changed"].includes(linePlan.status)) return;
       row.cbcfSaleCheck = { ...check, reusedFrom: check.reusedFrom || previous.date };
-      if (sale.cbcfBatch) row.cbcfBatch = batchFor(row, sale);
+      if (batch) row.cbcfBatch = batch;
       row.cbcf = "yes";
       row.cbcfSnapshot = { ...(row.cbcfSnapshot || {}), status: "yes", label: check.label, saleCheckStatus: check.status };
       reused += 1;
@@ -201,7 +204,7 @@
   // Vendas já consultadas que ainda esperam a fidelização certa aparecer no CBCF.
   function waitsFidelity(row) {
     const status = row.cbcfSaleCheck?.status;
-    return row.cbcfRequired === true && (["fidelity_window_open", "fiber_document_not_found"].includes(status) ||
+    return row.cbcfRequired === true && (["fidelity_window_open", "fiber_document_not_found"].includes(status) || row.planRecent === true || Match().linePlanCheck(row)?.status === "recent" ||
       (status === "fidelity_reason_incompatible" && Match().cbcfNeedsQuery(row)));
   }
   // audits: da mais nova para a mais antiga. A mesma venda em várias auditorias conta uma vez, pela mais nova.

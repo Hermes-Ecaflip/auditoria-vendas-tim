@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 1.9.0 — 24/12/2026
+
+Plano conferido no CBCF para todos os planos (decisão do responsável, 24/12/2026) e tela mais fluida. Regras `2026.12.24-r29`; auditorias antigas abrem só para consulta.
+
+- **Plano do produto:** aparelho ou acessório de qualquer plano móvel precisa ser do plano que a linha tinha no dia da venda, pelo nome completo: Família Premium lançado em linha Família Vip é erro "Plano lançado errado". Só o número da versão não conta.
+- Vale o plano lançado no Datasys; se lá não houver plano, vale o do Thalles. Nome genérico ("TIM CONTROLE") ou cortado pelo relatório não vira erro dentro da mesma família.
+- Linha de outro plano Dependente/Express/Fit é plano errado, sem cobrar a fidelização do produto.
+- Mudança de plano depois da compra não é erro. Venda feita junto com troca de plano espera o prazo de 15 dias antes de virar erro.
+- **Placa de vídeo ligada:** a tela acompanha a taxa do monitor (60, 120, 144 Hz). Antes o app abria com ela desligada. Se o app não confirmar duas aberturas seguidas, volta sozinho ao modo estável; o atalho "Telecel Both (Modo estável)" faz isso na mão.
+- Lista de vendas mais leve: a tela é recalculada uma vez por tecla, não várias, e só as vendas visíveis são desenhadas.
+
 ## 1.8.0 — 24/12/2026
 
 Plano verdadeiro da linha conferido no CBCF (decisão do responsável, 24/12/2026). Regras `2026.12.24-r28`; auditorias antigas abrem só para consulta.

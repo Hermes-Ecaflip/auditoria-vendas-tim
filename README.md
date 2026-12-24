@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.8.0.**
+**Versão do instalador: 1.9.0.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -55,7 +55,7 @@ Para publicar uma versão: altere `VERSION`, rode `python scripts/check_version.
 
 ## Uso
 
-1. Abra **Auditoria de Vendas TIM** pelo menu Iniciar (há também o atalho **Telecel Both (Aceleração gráfica)**).
+1. Abra **Auditoria de Vendas TIM** pelo menu Iniciar (se a tela falhar, use o atalho **Telecel Both (Modo estável)**).
 2. (Opcional) Faça login no servidor central e escolha a loja.
 3. Em **Conferência de Vendas**, selecione os relatórios Datasys e Thalles (`.xlsx`, `.xls` ou `.csv`, até 60 MB).
 4. Clique em **Conferir vendas**. A tela informa quantos registros foram lidos e quantos foram ignorados por motivo (devolução, troca de chip ou de titularidade isolada, eSIM, chip pré-pago isolado, acessório de terceiro, garantia/seguro, loja não identificada).

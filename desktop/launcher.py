@@ -18,6 +18,7 @@ from pathlib import Path
 import uvicorn
 import webview
 
+import graphics
 import notifier
 import updater
 
@@ -57,6 +58,7 @@ class DesktopApi:
 
         self._update_ready = None
         self._install_update = None
+        self._screen_ready = None
 
     def set_window(self, window) -> None:
         self._window = window
@@ -64,6 +66,15 @@ class DesktopApi:
     # Liga a atualização automática à interface (só no aplicativo instalado).
     def set_updater(self, ready, install) -> None:
         self._update_ready, self._install_update = ready, install
+
+    # A interface avisa que a tela está sendo desenhada, com a taxa medida (quadros por segundo).
+    def set_screen_ready(self, callback) -> None:
+        self._screen_ready = callback
+
+    def screen_ready(self, rate: float = 0) -> bool:
+        if self._screen_ready:
+            self._screen_ready(rate if isinstance(rate, (int, float)) else 0)
+        return True
 
     # Versão nova já baixada, para o aviso na interface; vazio quando não há.
     def update_ready(self) -> str:
@@ -171,13 +182,10 @@ def main() -> int:
                 return 0
     except Exception:
         logger.exception("Falha na atualização automática; o app abre na versão atual.")
-    if "--hardware-renderer" not in sys.argv:
-        existing_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
-        if "--disable-gpu" not in existing_args:
-            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (existing_args + " --disable-gpu").strip()
-        logger.warning("Modo padrão estável: renderização por software no WebView2.")
-    else:
-        logger.info("Modo de aceleração gráfica habilitado para o WebView2.")
+    gpu = graphics.use_gpu(sys.argv[1:], data_dir)
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = graphics.browser_arguments(
+        os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ""), gpu)
+    logger.info("Desenho da tela: %s.", "placa de vídeo" if gpu else "modo estável (processador)")
 
     profile_dir = data_dir / "cbcf-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
@@ -258,6 +266,12 @@ def main() -> int:
             js_api=desktop_api,
         )
         desktop_api.set_window(app_window)
+
+        def on_screen_ready(rate: float) -> None:
+            graphics.confirm(data_dir)
+            logger.info("Tela desenhada a %d quadros por segundo.", round(rate))
+
+        desktop_api.set_screen_ready(on_screen_ready)
         if auto_update:
             desktop_api.set_updater(
                 lambda: updater.ready_version(app_version, data_dir),

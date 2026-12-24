@@ -6,6 +6,8 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.9.0 (regras `2026.12.24-r29`, decisão do responsável de 24/12/2026):** a conferência do plano no CBCF vale para aparelho e acessório de todos os planos móveis, pelo nome completo do plano, sem o número da versão ("tem que bater com o plano certo"). Vale o plano do dia da venda. Pré-pago, Fibra e nome de plano desconhecido ficam fora.
+>
 > **Versão 1.8.0 (regras `2026.12.24-r28`, decisão do responsável de 24/12/2026):** produto lançado em linha Dependente, Express ou Controle Fit tem o plano conferido no CBCF ("Plano Tarifário"). Confirmado, é aprovado sem fidelização. Se a linha já era de outro plano no dia da venda, é erro "Plano lançado errado", mesmo com o produto fidelizado. O Plano Tarifário é o de hoje: se há fidelização de plano criada depois da venda, vale o plano do dia da venda, procurado em Terminadas (data de criação e de finalização); se ele não aparece, a venda fica pendente. Pré-pago não entra nessa conferência.
 >
 > **Versão 1.7.5 (regras `2026.12.24-r27`, decisão do responsável de 24/12/2026):** aparelho **ou acessório** em linha Dependente ou Express não gera fidelidade: exige a venda no Datasys e o contrato no Thalles, sem CBCF. Vendido junto com o plano, conta uma vez, pelo produto.
@@ -1115,7 +1117,7 @@ O launcher Windows:
 4. inicia o servidor da interface em `127.0.0.1:8000`;
 5. confirma a disponibilidade dos dois serviços;
 6. abre a janela nativa WebView2 apontando para a interface local;
-7. usa renderização por software no modo padrão, salvo quando iniciado com a opção de aceleração;
+7. usa a placa de vídeo (`desktop/graphics.py`); volta ao desenho por software pelo atalho "Modo estável" ou depois de duas aberturas seguidas sem confirmação da tela;
 8. grava o log do launcher em `%LOCALAPPDATA%\Telecel\Both\launcher.log`.
 
 A integração desktop permite salvar os relatórios Excel pelo diálogo nativo do Windows. O conteúdo é validado e limitado antes de ser gravado como `.xlsx`.

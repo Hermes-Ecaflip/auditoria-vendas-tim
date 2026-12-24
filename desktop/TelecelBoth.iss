@@ -1,6 +1,6 @@
 ﻿#define AppName "Auditoria de Vendas TIM - Telecel"
 #ifndef AppVersion
-#define AppVersion "1.8.0"
+#define AppVersion "1.9.0"
 #endif
 #define AppPublisher "Grupo Telecel"
 #define AppExeName "TelecelBoth.exe"
@@ -38,7 +38,7 @@ Source: "..\build\windows\prerequisites\MicrosoftEdgeWebView2Setup.exe"; DestDir
 
 [Icons]
 Name: "{group}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"
-Name: "{group}\Telecel Both (Modo estável)"; Filename: "{app}\{#AppExeName}"
+Name: "{group}\Telecel Both (Modo estável)"; Filename: "{app}\{#AppExeName}"; Parameters: "--software-renderer"
 Name: "{group}\Telecel Both (Aceleração gráfica)"; Filename: "{app}\{#AppExeName}"; Parameters: "--hardware-renderer"
 Name: "{autodesktop}\Auditoria de Vendas TIM"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
