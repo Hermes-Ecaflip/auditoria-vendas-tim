@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.24-r24";
+  const RULES_VERSION = "2026.12.24-r25";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
@@ -1397,7 +1397,8 @@
     if (row.transactionMatched !== true || !(row.sourceRows?.datasys || []).length || !row.saleDate) return "";
     return thRows.filter(isGreen).map(item => String(item.saleDateISO || item.createdDateISO || "").slice(0, 10)).filter(date => {
       const lead = day(row.saleDate) - day(date);
-      return lead >= 1 && lead <= PACKAGE_LEAD_DAYS;
+      // Fibra: a fidelização nasce na instalação, que pode vir antes da baixa no Datasys (até 15 dias).
+      return lead >= 1 && lead <= (row.eligibleKind === "fibra" ? 15 : PACKAGE_LEAD_DAYS);
     }).sort()[0] || "";
   }
 

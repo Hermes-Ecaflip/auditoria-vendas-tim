@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.7.1 — 24/12/2026
+
+Correção do robô do CBCF. Regras `2026.12.24-r25`; auditorias antigas abrem só para consulta.
+
+- **"Linha não localizada" em cliente que está no CBCF.** Quando o cliente tem mais de um cadastro, a busca mostra uma lista de clientes. O robô não reconhecia essa tela e concluía que o cliente não existia. Agora abre cada cadastro e procura o contrato da venda, na busca pela linha e na busca pelo CPF/CNPJ.
+- Cliente com cadastro, mas sem a linha da venda: fica para conferir, em vez de erro.
+- Fibra: a fidelização pode nascer na instalação, antes da baixa no Datasys. Vale desde a data do pacote (até 15 dias antes da venda).
+- Cliente com mais de uma Fibra: vale o único contrato com a fidelização da venda no prazo. Se houver dúvida, fica pendente.
+- Portabilidade: a linha é procurada também pelo número portado nos cadastros do CPF.
+
 ## 1.7.0 — 24/12/2026
 
 - **ADM/Price e Price Back por IMEI.** Terceiro arquivo, opcional, na importação: a tabela de preços semanal da TIM. O app calcula os valores de cada aparelho e acessório com os dados do Datasys e mostra na venda, em três colunas do Excel e na aba nova "Reembolsos".

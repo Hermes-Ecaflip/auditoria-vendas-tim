@@ -6,6 +6,12 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.7.1 (regras `2026.12.24-r25`):** correção do robô do CBCF. Onde o texto abaixo for diferente, vale este resumo:
+> - a lista "Buscar Clientes" do CBCF (cliente com mais de um cadastro) é aberta cadastro por cadastro; "Linha não localizada" só quando nenhuma busca mostra cadastro;
+> - pelo CPF/CNPJ, a linha móvel só é associada com o telefone da venda (ou o portado) ou o número do contrato na tela;
+> - Fibra: a fidelização vale da data do pacote (até 15 dias antes da venda) até 15 dias contando da venda;
+> - vários contratos de Fibra: vale o único com a fidelização da venda no prazo; senão, pendente.
+>
 > **Versão 1.6.0 (regras `2026.12.24-r24`):** decisões do responsável de 24/12/2026. Onde o texto abaixo for diferente, vale isto:
 > - **pacote cortado:** o CSV do Thalles aberto e salvo no Excel perde o fim das linhas cuja operação tem ";" (plano, data, status e protocolo). A venda fica pendente como "Pacote cortado no arquivo do Thalles — importar o arquivo original", nunca como erro. A data usada para achar a venda vem dos pacotes vizinhos (o ID é sequencial);
 > - **número portado:** a coluna "Portado" do Datasys é lida. Pacote com o número portado ou com o provisório é a mesma linha;

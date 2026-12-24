@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import unicodedata
+from collections.abc import Awaitable, Callable
 from datetime import datetime, date
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, linkable_sale, associate_client_pages, classify_contract_headings, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -28,7 +29,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.7.0")
+app = FastAPI(title="Both Local Agent", version="1.7.1")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -56,6 +57,8 @@ _lock = asyncio.Lock()
 _batch_lock = asyncio.Lock()
 # Linhas clicáveis da lista de contratos/contas do CBCF.
 CONTRACT_ROW_SELECTOR = 'tr[onclick*="contratosCliente.htm"]:visible'
+# Lista "Buscar Clientes" (clientes.htm): uma linha por cadastro, que abre "Dados do Cliente" (detalheCliente.htm).
+CLIENT_ROW_SELECTOR = 'tr[onclick*="detalheCliente.htm"]:visible'
 # Identificadores de auditoria e de lote devolvidos à interface (sem dados pessoais).
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 _state: dict[str, Any] = {
@@ -502,9 +505,18 @@ async def search_person_document(payload: dict[str, Any]) -> dict[str, Any]:
                 headings: [...document.querySelectorAll('h1,h2,h3,h4')].filter(visible).map(e => norm(e.innerText)).filter(Boolean).slice(0,20),
                 tables,
                 clientCount: clientTables.reduce((sum, table) => sum + table.rows.length, 0),
+                clientRows: [...document.querySelectorAll('tr[onclick*="detalheCliente.htm"]')].filter(visible).length,
+                clientOpened: [...document.querySelectorAll('tr')].filter(visible).some(row => {
+                  if (/contratosCliente\\.htm/.test(row.getAttribute('onclick') || '')) return true;
+                  const cells = [...row.querySelectorAll(':scope > th,:scope > td')].map(cell => norm(cell.innerText));
+                  return cells.length >= 2 && /^c[oó]digo do cliente:?$/i.test(cells[0]) && /^[\\d.]{4,}$/.test(cells[1]);
+                }),
                 relatedGsms: [...new Set(clientTables.flatMap(table => table.rows.flatMap(row => row.relatedGsms)))]
               };
             }""")
+            # O CBCF mostra a lista de cadastros, ou abre direto o cadastro único. "Código de Cliente" é só o rótulo
+            # do formulário de busca e não conta como cadastro.
+            result["clientCount"] = int(result.pop("clientRows", 0) or 0) or (1 if result.pop("clientOpened", False) else 0)
             # Ausência só é comprovada com mensagem explícita do CBCF (o texto fica só em memória).
             result["noResultConfirmed"] = bool(
                 not result.get("clientCount") and has_explicit_no_result_message(await _visible_page_text())
@@ -935,6 +947,143 @@ def _fidelity_row_count(fidelity_data: dict[str, Any]) -> int:
     )
 
 
+# Quantos cadastros a lista "Buscar Clientes" aberta mostra (0 quando a tela é outra).
+async def _client_list_size() -> int:
+    if not _page or _page.is_closed():
+        return 0
+    return await _page.locator(CLIENT_ROW_SELECTOR).count()
+
+
+async def _open_client(index: int) -> None:
+    """Abre (somente leitura) um cadastro da lista "Buscar Clientes"."""
+    async with _lock:
+        rows = _page.locator(CLIENT_ROW_SELECTOR)
+        if await rows.count() < index:
+            raise HTTPException(status_code=409, detail="A lista de cadastros do CBCF mudou durante a consulta.")
+        try:
+            async with _page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
+                await rows.nth(index - 1).click()
+        except Exception:
+            await _page.wait_for_timeout(1500)
+        await _page.wait_for_timeout(400)
+        if await rows.count():
+            raise HTTPException(status_code=409, detail="O CBCF não abriu o cadastro selecionado.")
+
+
+async def _contract_rows_cells() -> list[list[str]]:
+    rows = _page.locator(CONTRACT_ROW_SELECTOR)
+    if not await rows.count():
+        return []
+    return await rows.evaluate_all("""rows => rows.map(row =>
+      [...row.querySelectorAll(':scope > th, :scope > td')].map(cell => (cell.innerText || '').trim())
+    )""")
+
+
+async def _read_client_accounts(search: Callable[[], Awaitable[Any]]) -> list[dict[str, Any]]:
+    """Lista os contratos de todos os cadastros da busca que está aberta na tela (Telefone | Contrato | Status)."""
+    accounts: list[dict[str, Any]] = []
+
+    def add_rows(client: int, rows: list[list[str]]) -> None:
+        for row, cells in enumerate(rows, start=1):
+            accounts.append({"client": client, "row": row, "cells": cells, "text": "\n".join(cells),
+                             "contractType": "fiber" if is_fiber_contract_row(cells) else "mobile"})
+
+    size = await _client_list_size()
+    if not size:
+        add_rows(0, await _contract_rows_cells())
+    for client in range(1, min(size, MAX_CLIENT_PAGES_PER_GSM) + 1):
+        _state["progress"].update(stage=f"Cliente com {size} cadastros no CBCF; abrindo o cadastro {client}.")
+        try:
+            if client > 1:
+                await search()
+            await _open_client(client)
+            rows = await _contract_rows_cells()
+            if rows:
+                add_rows(client, rows)
+                continue
+            # Cadastro de contrato único pode abrir direto no contrato.
+            text = await _visible_page_text()
+            kind = classify_contract_page([], text)
+            if kind != "unknown":
+                accounts.append({"client": client, "row": 0, "cells": [], "text": text, "contractType": kind})
+        except HTTPException:
+            if await _session_lost():
+                raise
+            accounts.append({"client": client, "row": 0, "cells": [], "text": "", "contractType": "unknown", "error": True})
+    if size > MAX_CLIENT_PAGES_PER_GSM:
+        accounts.append({"client": 0, "row": 0, "cells": [], "text": "", "contractType": "unknown", "error": True})
+    for index, account in enumerate(accounts, start=1):
+        account["rowIndex"] = index
+    return accounts
+
+
+async def _read_account_contract(
+    search: Callable[[], Awaitable[Any]], account: dict[str, Any], sale_ids: list[str], method: str, totals: dict[str, int]
+) -> dict[str, Any]:
+    """Abre o contrato de um cadastro e lê as fidelizações."""
+    await search()
+    if account["client"]:
+        await _open_client(account["client"])
+    headings: list[str] = []
+    if account["row"]:
+        headings = (await open_contract({"rowIndex": account["row"]})).get("structure", {}).get("headings", [])
+    opened_type = classify_contract_page(headings, await _visible_page_text())
+    fidelity_data, fidelity_read_errors, fidelity_empty_confirmed = await _read_fidelity_tabs()
+    totals["contractsRead"] += 1
+    totals["fidelityRows"] += _fidelity_row_count(fidelity_data)
+    totals["errors"] += len(fidelity_read_errors)
+    return {
+        "rowIndex": account["rowIndex"],
+        "listOrigin": "clients",
+        "contractType": opened_type if opened_type != "unknown" else account["contractType"],
+        "heading": headings[0] if headings else "Contrato não identificado",
+        "matchesSaleContract": True,
+        "matchedSaleIds": sale_ids,
+        "associationMethod": method,
+        "contractCancelled": contract_row_cancelled(account["cells"]),
+        "status": "partial" if fidelity_read_errors else "completed",
+        "fidelityReadErrors": fidelity_read_errors,
+        "fidelityTabsEmptyConfirmed": fidelity_empty_confirmed,
+        "fidelityActions": _fidelity_actions(fidelity_data),
+        "fidelities": fidelity_data,
+    }
+
+
+async def _link_sales_by_accounts(
+    search: Callable[[], Awaitable[Any]], sales: list[dict[str, Any]], gsm: str, result: dict[str, Any],
+    totals: dict[str, int], by_document: bool = False,
+) -> list[dict[str, Any]]:
+    """Procura o contrato de cada venda dentro dos cadastros listados pela busca aberta na tela.
+
+    Fibra com mais de um contrato de Fibra no cliente: vale o único que tem a fidelização da venda no prazo.
+    Nenhum ou mais de um: a venda fica pendente.
+    """
+    accounts = await _read_client_accounts(search)
+    result["clientList"] = True
+    result["clientPagesRead"] = len({account["client"] for account in accounts if not account.get("error")})
+    associate = associate_accounts_by_line if by_document else associate_client_pages
+    contracts = []
+    for index, sale_ids, method in associate(accounts, sales, gsm):
+        if by_document and method == "unique_fiber_row":
+            method = "unique_fiber_row_by_document"
+        contracts.append(await _read_account_contract(search, accounts[index - 1], sale_ids, method, totals))
+    linked = {sale_id for contract in contracts for sale_id in contract["matchedSaleIds"]}
+    fiber = [account for account in accounts if account["contractType"] == "fiber"]
+    if len(fiber) > 1 and not any(account.get("error") for account in accounts):
+        for sale in sales:
+            if sale.get("saleKind") != "fibra" or sale["saleId"] in linked or not linkable_sale(sale):
+                continue
+            proven = []
+            for account in fiber:
+                contract = await _read_account_contract(search, account, [sale["saleId"]], "unique_fiber_fidelity_in_window", totals)
+                check = evaluate_sale_checks({gsm: [sale]}, {gsm: {"status": "completed", "contracts": [contract]}})[0]
+                if check["status"] == "fidelity_in_window":
+                    proven.append(contract)
+            if len(proven) == 1:
+                contracts.append(proven[0])
+    return contracts
+
+
 async def _link_fiber_sales_by_document(
     fiber_sales: list[dict[str, Any]], gsm: str, gsm_result: dict[str, Any], totals: dict[str, int]
 ) -> list[dict[str, Any]]:
@@ -961,6 +1110,15 @@ async def _link_fiber_sales_by_document(
             )
             rows = _page.locator(CONTRACT_ROW_SELECTOR) if _page and not _page.is_closed() else None
             count = await rows.count() if rows is not None else 0
+
+            async def search_again(document: str = document) -> Any:
+                return await search_person_document({"cpfCnpj": document})
+
+            if not count and await _client_list_size():
+                found = await _link_sales_by_accounts(search_again, [sale], gsm, search, totals, by_document=True)
+                contracts.extend(found)
+                gsm_result["personSearches"].append(search)
+                continue
             row_cells: list[list[str]] = []
             if rows is not None and count:
                 row_cells = await rows.evaluate_all("""rows => rows.map(row =>
@@ -974,7 +1132,7 @@ async def _link_fiber_sales_by_document(
                     opened = await open_contract({"rowIndex": row_number})
                     pages.append({
                         "rowIndex": row_number,
-                        "contractType": classify_contract_headings(opened.get("structure", {}).get("headings", [])),
+                        "contractType": classify_contract_page(opened.get("structure", {}).get("headings", []), await _visible_page_text()),
                         # Texto visível só em memória, para achar contrato/telefone; não é devolvido nem registrado.
                         "text": await _visible_page_text(),
                     })
@@ -998,7 +1156,7 @@ async def _link_fiber_sales_by_document(
                 contracts.append({
                     "rowIndex": row_index,
                     "listOrigin": "document",
-                    "contractType": classify_contract_headings(headings),
+                    "contractType": classify_contract_page(headings, await _visible_page_text()),
                     "heading": headings[0] if headings else "Contrato não identificado",
                     "matchesSaleContract": True,
                     "matchedSaleIds": [sale["saleId"]],
@@ -1010,6 +1168,9 @@ async def _link_fiber_sales_by_document(
                     "fidelityActions": _fidelity_actions(fidelity_data),
                     "fidelities": fidelity_data,
                 })
+            elif sum(1 for page in pages if page["contractType"] == "fiber") > 1:
+                await search_again()
+                contracts.extend(await _link_sales_by_accounts(search_again, [sale], gsm, search, totals, by_document=True))
         except HTTPException as exc:
             search.update(status="error", message=f"HTTP {exc.status_code}: {exc.detail}")
             totals["errors"] += 1
@@ -1144,13 +1305,23 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             )
             lookup_gsm = gsm
             related_gsm_is_unique = False
+            # Cliente com mais de um cadastro: a busca mostra a lista de clientes, sem contratos. Abre cada cadastro.
+            account_contracts: list[dict[str, Any]] = []
+
+            def sales_without_account() -> list[dict[str, Any]]:
+                found = {sale_id for contract in account_contracts for sale_id in contract["matchedSaleIds"]}
+                return [sale for sale in expected_for_gsm if sale["saleId"] not in found]
+
+            if contract_count == 0 and await _client_list_size():
+                account_contracts.extend(await _link_sales_by_accounts(
+                    lambda: search_gsm({"gsm": gsm}), expected_for_gsm, gsm, gsm_result, totals))
             # Em portabilidade, o GSM recebido na venda pode ser provisório.
             # Se a fonte também trouxe o GSM portado, tente-o antes da busca cadastral.
             ported_gsms = list(dict.fromkeys(
                 sale.get("portedGsm", "") for sale in expected_for_gsm
                 if sale.get("portability") is True and sale.get("portedGsm")
             ))
-            if contract_count == 0 and len(ported_gsms) == 1 and all(
+            if contract_count == 0 and sales_without_account() and len(ported_gsms) == 1 and all(
                 sale.get("portability") is True for sale in expected_for_gsm
             ):
                 candidate_gsm = ported_gsms[0]
@@ -1160,13 +1331,16 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                     candidate_count = await candidate_rows.count() if candidate_rows is not None else 0
                     if candidate_count:
                         lookup_gsm, contract_rows, contract_count = candidate_gsm, candidate_rows, candidate_count
+                    elif await _client_list_size():
+                        account_contracts.extend(await _link_sales_by_accounts(
+                            lambda: search_gsm({"gsm": candidate_gsm}), sales_without_account(), candidate_gsm, gsm_result, totals))
 
             # GSM é a busca primária. Só consulta CPF/CNPJ quando o CBCF não
             # encontrou contratos; então tenta as linhas GSM relacionadas ao
             # cadastro, mantendo o vínculo final condicionado ao contrato exato.
             if contract_count == 0:
                 person_documents = list(dict.fromkeys(
-                    sale["cpfCnpj"] for sale in expected_sales_by_gsm.get(gsm, [])
+                    sale["cpfCnpj"] for sale in sales_without_account()
                     if not sale.get("cpfCnpjAmbiguous") and len(sale.get("cpfCnpj", "")) in (11, 14)
                 ))
                 for document in person_documents:
@@ -1215,6 +1389,16 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                             break
                     if contract_count:
                         break
+                    # Linha não achada pelo GSM, mas o cliente tem cadastro: procura a linha nos contratos dele.
+                    mobile_left = [sale for sale in sales_without_account()
+                                   if sale.get("saleKind") != "fibra" and sale.get("cpfCnpj") == document and linkable_sale(sale)]
+                    if mobile_left and int(summary.get("clientCount", 0) or 0):
+                        async def search_document(document: str = document) -> Any:
+                            return await search_person_document({"cpfCnpj": document})
+
+                        await search_document()
+                        account_contracts.extend(await _link_sales_by_accounts(
+                            search_document, mobile_left, gsm, gsm_result, totals, by_document=True))
             gsm_result["contractsAvailable"] = contract_count
             expected_contracts = {
                 sale["contract"] for sale in expected_for_gsm if sale.get("contract")
@@ -1262,7 +1446,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             # Vendas ainda sem contrato associado: sem número no relatório ou com número que não aparece
             # na lista do CBCF. Seguem para a associação pela linha (telefone) ou pelo tipo (Fibra).
             linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
-            open_sales = [sale for sale in expected_for_gsm if sale["saleId"] not in linked_ids]
+            open_sales = [sale for sale in sales_without_account() if sale["saleId"] not in linked_ids]
 
             def link_open_sales(row_number: int, sales: list[dict[str, Any]], method: str) -> None:
                 matched_sales_by_row[row_number] = sorted(
@@ -1312,7 +1496,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                         list_stale = True
                         pages.append({
                             "rowIndex": row_number,
-                            "contractType": classify_contract_headings(opened.get("structure", {}).get("headings", [])),
+                            "contractType": classify_contract_page(opened.get("structure", {}).get("headings", []), await _visible_page_text()),
                             # Texto visível só em memória, para achar contrato/telefone; não é devolvido nem registrado.
                             "text": await _visible_page_text(),
                         })
@@ -1327,13 +1511,14 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             # Regra 2.15: venda de Fibra sem conta de Fibra associada pela lista do GSM é procurada pelo CPF/CNPJ.
             linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
             fiber_unlinked = [
-                sale for sale in expected_for_gsm
+                sale for sale in sales_without_account()
                 if sale.get("saleKind") == "fibra" and sale["saleId"] not in linked_ids and linkable_sale(sale)
             ]
             fiber_contracts: list[dict[str, Any]] = []
             if fiber_unlinked:
                 fiber_contracts = await _link_fiber_sales_by_document(fiber_unlinked, gsm, gsm_result, totals)
                 list_stale = True
+            fiber_contracts.extend(account_contracts)
             if contract_count == 0 and not fiber_contracts:
                 gsm_result.update(status="no_contract_found", contracts=[])
                 totals["noContracts"] += 1
@@ -1358,7 +1543,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                     opened = await open_contract({"rowIndex": row_index})
                     headings = opened.get("structure", {}).get("headings", [])
                     heading = headings[0] if headings else "Contrato não identificado"
-                    contract_type = classify_contract_headings(headings)
+                    contract_type = classify_contract_page(headings, await _visible_page_text())
 
                     fidelity_data, fidelity_read_errors, fidelity_empty_confirmed = await _read_fidelity_tabs()
                     row_count = _fidelity_row_count(fidelity_data)

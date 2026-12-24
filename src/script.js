@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.1";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -866,7 +866,9 @@
       const byLine = contract.associationMethod === "unique_line_contract";
       const byPage = contract.associationMethod === "exact_contract_in_page";
       const byDocument = contract.associationMethod === "unique_fiber_row_by_document";
-      const linkMessage = linked && byDocument
+      const linkMessage = linked && contract.associationMethod === "unique_fiber_fidelity_in_window"
+        ? "Associação pela fidelização: o cliente tem mais de um contrato de Fibra e somente este tem a fidelização da venda no prazo."
+        : linked && byDocument
         ? "Associação pelo CPF/CNPJ: a busca pelo documento do cliente encontrou uma única conta de Fibra no CBCF. Contrato móvel não comprova Fibra."
         : linked && inferred
         ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
