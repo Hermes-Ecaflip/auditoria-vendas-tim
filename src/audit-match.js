@@ -1272,6 +1272,13 @@
     // Fidelização antiga só interessa quando a venda é de aparelho ou acessório.
     return ["aparelho", "acessorio_tim"].includes(row.eligibleKind) ? found.sort((a, b) => b.start.localeCompare(a.start))[0] || null : null;
   }
+  // Data (AAAA-MM-DD) da fidelização do plano ou da Fibra lida no contrato da venda: a do prazo; sem ela, a mais recente.
+  function planFidelityDate(row, batch) {
+    const evidence = row?.cbcfSaleCheck?.evidence || {}, window = deviceWindow(row);
+    if (!["aparelho", "acessorio_tim"].includes(row?.eligibleKind) && evidence.fidelityStart) return evidence.fidelityStart;
+    const starts = saleFidelities(row, batch).filter(item => item.start && !item.families.some(family => ["aparelho", "acessorio"].includes(family))).map(item => item.start).sort();
+    return (window && starts.find(start => start >= window.start && start <= window.end)) || starts[starts.length - 1] || "";
+  }
   // Texto para a tela e o Excel. "" quando a venda não tem aparelho nem acessório.
   function deviceFidelityText(row, batch) {
     const found = deviceFidelity(row, batch);
@@ -1737,7 +1744,7 @@
     isDeviceOrAccessorySale, isDeviceSale, isFiberSale, isNamedStore, isTimAccessorySale, isThirdPartyAccessorySale,
     itemCategory, isAccessoryCategory, operationKinds, scopeExclusionReason, SCOPE_REASON_LABELS, isReturnOrder,
     DATASYS_ONLY_SALE_REASONS, CBCF_APPROVAL_STATUSES, CBCF_ERROR_STATUSES, CBCF_FINAL_STATUSES, CBCF_LEGACY_STATUSES,
-    CBCF_RETRY_STATUSES, isCbcfApprovalStatus, isCbcfFinalStatus, cbcfNeedsQuery, isDependentText,
+    CBCF_RETRY_STATUSES, isCbcfApprovalStatus, isCbcfFinalStatus, planFidelityDate, cbcfNeedsQuery, isDependentText,
     normalizeHeader, plainText, rawField, parseDateOnly, resolveSemanticHeader, planBaseKey, samePlanIgnoringVersion, plansCompatible, linkFamily
   };
 });

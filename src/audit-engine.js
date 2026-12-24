@@ -1093,6 +1093,8 @@
       const label = row.unmatchedConclusion === "nao_lancada_datasys" ? "Não lançada no Datasys"
         : row.unmatchedConclusion === "sem_pacote_thalles" ? "Sem pacote no Thalles"
         : errorText.includes("contratonaogeradonothalles") ? "Contrato não gerado no Thalles"
+        // Pacote red no Thalles é anomalia definitiva, com ou sem registro de documentação (decisão do responsável, 24/12/2026).
+        : /(status|pacote)red(\||$)/.test(errorText) ? "Anomalia definitiva no Thalles"
         : errorText.includes("documentacaonaoenviada") ? "Documentação não enviada"
         : errorText.includes("pacotereprovadonothalles") ? "Pacote reprovado no Thalles" : "Reprovada na auditoria";
       return { label, className: "error", released: false, category: "error" };
@@ -1218,7 +1220,9 @@
       operation: row.operation || row.modality || "", plan: row.plan || "",
       imei: row.serialType === "imei" || (source !== "Datasys" && row.imeiKey) ? (row.imeiKey || row.imei) : "",
       iccid: row.iccidKey || "",
-      accessorySerial: row.accessorySerial || "", status: row.status || "", contract: row.contract || ""
+      accessorySerial: row.accessorySerial || "", status: row.status || "", contract: row.contract || "",
+      // Data da última mudança do pacote (só o Thalles tem).
+      ...(source === "Datasys" ? {} : { movedAt: Thales().valueByHeader(row, "Data da Última Modificação do Status") })
     };
   }
 

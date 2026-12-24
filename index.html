@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.9.0">
+  <link rel="stylesheet" href="src/styles.css?v=1.10.0">
 </head>
 <body>
   <!-- Desenho do Both (assets/both.svg), usado pelos avatares da tela com <use>. -->
@@ -91,7 +91,7 @@
             <button type="button" data-view="fontes">Fontes</button>
           </nav>
           <section class="view-panel active" data-view-panel="overview">
-<div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button><button class="outline-button" id="export-two-source" type="button">↓ Relatório Datasys + Thalles</button><p id="export-status" class="export-status" role="status" aria-live="polite"></p></div></div>
+<div class="dash-welcome"><div><span id="today-label">AUDITORIA DIÁRIA</span><h3>Resumo da auditoria</h3><p>Acompanhe o que precisa de atenção hoje.</p></div><div class="export-actions"><button class="outline-button" id="export-full" type="button">↓ Excel completo</button><button class="outline-button" id="export-errors" type="button">↓ Somente erros</button><button class="outline-button" id="export-released" type="button">↓ Somente liberadas</button><button class="outline-button" id="export-two-source" type="button">↓ Relatório Datasys + Thalles</button><button class="outline-button" id="export-finance" type="button">↓ Documento do financeiro</button><p id="export-status" class="export-status" role="status" aria-live="polite"></p></div></div>
           <section class="inner-panel audit-chart-panel">
             <div class="inner-heading"><div><h4>Panorama das vendas</h4><p>Distribuição conforme o resultado da auditoria</p></div><span class="count-tag" id="chart-total">0 vendas</span></div>
             <div class="chart-content"><div class="donut-chart" id="audit-donut"><div><b id="chart-center-total">0</b><small>VENDAS</small></div></div><div class="chart-legend">
@@ -149,6 +149,10 @@
               <div class="source cbcf-source"><div class="cbc-source-row"><span class="file-icon web">WEB</span><span><b>CBCF</b><small>Fidelizações, consultadas pelo Both no navegador deste computador</small></span><em class="pending" id="cbcf-source-state">Não conectado</em></div><div class="cbc-bot"><div class="both-avatar-wrap" id="cbc-bot"><svg class="both-avatar" data-both-avatar data-state="sleeping" viewBox="0 0 1107 1107" width="88" height="88" role="img" aria-label="Both descansando: CBCF não conectado" focusable="false"><g class="ba-body"><g class="ba-ring ba-outer"><use href="#both-outer"/></g><g class="ba-ring ba-inner"><use href="#both-inner"/></g><g class="ba-face"><g class="ba-eyes"><use href="#both-eyes"/></g><path class="ba-lids" d="M310 540q94 84 188 0M633 540q94 84 188 0"/><path class="ba-cross" d="M340 483l128 128m0-128l-128 128M663 483l128 128m0-128l-128 128"/></g></g><g class="ba-zzz"><path d="M800 250h90l-90 110h90"/><path d="M930 90h120l-120 150h120"/><path d="M1090-110h150l-150 190h150"/></g><g class="ba-badge ba-badge-waiting"><circle cx="900" cy="900" r="170"/><path d="M820 900h.5M900 900h.5M980 900h.5"/></g><g class="ba-badge ba-badge-error"><circle cx="900" cy="900" r="170"/><path d="M900 805v105M900 990h.5"/></g><g class="ba-badge ba-badge-done"><circle cx="900" cy="900" r="170"/><path d="M818 905l58 58 108-116"/></g></svg></div><span class="cbc-bot-copy"><b>Both</b><small>Autenticação a cada nova sessão; timeout informado de 15 minutos sem interação.</small><small class="cbc-bot-status" id="bot-status">CBCF NÃO CONECTADO</small></span></div><div class="both-controls"><button class="cbc-portal-link" id="both-connect" type="button">Conectar Both ao CBCF</button><button class="cbc-inspect-link" id="both-inspect" type="button" disabled>Verificar conexão</button><button class="cbc-inspect-link" id="both-batch" type="button" disabled>Consultar fidelizações em lote</button></div><small id="both-connection-detail" class="both-connection-detail" role="status">O navegador do Both será aberto em uma janela separada.</small><small id="both-batch-result" class="both-connection-detail" role="status">A consulta em lote ficará disponível após importar os relatórios e autenticar o CBCF.</small><details class="both-advanced"><summary>Ferramenta de suporte</summary><div class="both-controls"><button class="cbc-inspect-link" id="both-fidelity-inspect" type="button" disabled>Inspecionar ações das fidelizações</button></div><small id="both-fidelity-inspect-result" class="both-connection-detail" role="status">Abra um contrato no navegador do Both para inspecionar os controles das fidelizações sem clicar neles.</small></details></div>
               <details class="source-note"><summary>Regras oficiais usadas na conferência</summary>Devoluções, trocas de chip e trocas de titularidade isoladas ficam fora da auditoria (aparecem só na aba Ignorados do Excel). Ativação, portabilidade, migração e troca de plano exigem pacote aprovado (green) no Thalles e fidelização no CBCF com motivo compatível iniciada em até 15 dias corridos (dia da venda = dia 1). Dependentes são conferidos no Datasys e no Thalles, sem CBCF. Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thalles e sem CBCF. Acessório TIM exige fidelização; Fibra é procurada no CBCF pelo CPF/CNPJ. Sem contrato só é erro depois da busca completa por GSM e CPF; falha técnica fica pendente. E-SIM, acessórios de terceiros e venda isolada de SIM pré-pago ficam fora do escopo.</details>
           </section>
+<section class="inner-panel" id="store-groups">
+              <div class="inner-heading"><div><h4>Regional das lojas</h4><p>Separa os resumos do documento do financeiro. Fica guardada neste computador</p></div><label class="outline-button" for="store-groups-file">Ler de um documento pronto</label><input id="store-groups-file" type="file" accept=".xlsx,.xlsm,.xls"></div>
+              <div class="filter-controls store-groups" id="store-groups-list"></div><datalist id="store-groups-names"></datalist>
+            </section>
           </section>
           <section class="view-panel" data-view-panel="conferencia" hidden>
 <section class="inner-panel sample-table">
@@ -215,16 +219,17 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-ranking.js?v=1.9.0"></script>
-  <script src="src/audit-pdf.js?v=1.9.0"></script>
-  <script src="src/audit-followup.js?v=1.9.0"></script>
-  <script src="src/audit-store.js?v=1.9.0"></script>
-  <script src="src/audit-products.js?v=1.9.0"></script>
-  <script src="src/audit-match.js?v=1.9.0"></script>
-  <script src="src/audit-thales.js?v=1.9.0"></script>
-  <script src="src/audit-engine.js?v=1.9.0"></script>
-  <script src="src/audit-reimbursement.js?v=1.9.0"></script>
-  <script src="src/audit-report.js?v=1.9.0"></script>
-  <script src="src/script.js?v=1.9.0"></script>
+  <script src="src/audit-ranking.js?v=1.10.0"></script>
+  <script src="src/audit-pdf.js?v=1.10.0"></script>
+  <script src="src/audit-followup.js?v=1.10.0"></script>
+  <script src="src/audit-store.js?v=1.10.0"></script>
+  <script src="src/audit-products.js?v=1.10.0"></script>
+  <script src="src/audit-match.js?v=1.10.0"></script>
+  <script src="src/audit-thales.js?v=1.10.0"></script>
+  <script src="src/audit-engine.js?v=1.10.0"></script>
+  <script src="src/audit-reimbursement.js?v=1.10.0"></script>
+  <script src="src/audit-report.js?v=1.10.0"></script>
+  <script src="src/audit-finance.js?v=1.10.0"></script>
+  <script src="src/script.js?v=1.10.0"></script>
 </body>
 </html>

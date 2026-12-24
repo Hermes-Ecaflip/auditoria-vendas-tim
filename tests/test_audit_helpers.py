@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
 from audit_helpers import (
     associate_client_pages, classify_contract_headings, page_shows_gsm,
     can_infer_unique_gsm_contract, contract_number_matches, contract_type_mismatch, evaluate_sale_checks, fiber_contract_row,
-    fidelity_period, is_fiber_contract_row, no_fiber_account, line_contract_row, phone_contract_row, row_kind_compatible,
+    fidelity_period, is_fiber_contract_row, no_fiber_account, line_contract_row, phone_contract_row, sale_phone_row, row_kind_compatible,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -204,8 +204,13 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(phone_contract_row(rows, "61900006127"), 2)
         self.assertEqual(phone_contract_row(rows, "5561900006127"), 2, "DDI 55 é ignorado")
         self.assertIsNone(phone_contract_row(rows, "61999990000"), "telefone ausente: sem vínculo")
-        self.assertIsNone(phone_contract_row(rows + [["(61) 90000-6127", "534575148", "Cancelado"]], "61900006127"),
-                          "dois contratos para o mesmo telefone: ambíguo")
+        self.assertEqual(phone_contract_row(rows + [["(61) 90000-6127", "534575148", "Cancelado"]], "61900006127"), 2,
+                         "contrato antigo encerrado da mesma linha: vale o ativo")
+        self.assertIsNone(phone_contract_row(rows + [["(61) 90000-6127", "534575148", "Ativo"]], "61900006127"),
+                          "dois contratos ativos para o mesmo telefone: ambíguo")
+        ported = [{"portability": True, "portedGsm": "61900009994"}]
+        self.assertEqual(sale_phone_row(rows, ported, "61900007777"), 1, "portabilidade: vale o número portado")
+        self.assertIsNone(sale_phone_row(rows, [{"portability": False, "portedGsm": "61900009994"}], "61900007777"))
         # O número do contrato nunca é lido como telefone, mesmo que tenha os mesmos dígitos.
         self.assertIsNone(phone_contract_row([["(61) 98888-0000", "61900006127", "Ativo"]], "61900006127"))
         self.assertIsNone(phone_contract_row(rows, ""))
@@ -274,8 +279,10 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(line_contract_row([mobile], [device, upgrade], "61900006127"), 1)
         self.assertEqual(line_contract_row([fiber, mobile], [device, upgrade], "61900006127"), 2, "pelo telefone")
         self.assertIsNone(line_contract_row([fiber], [device, upgrade], "61900006127"), "contrato único de Fibra não serve")
-        self.assertIsNone(line_contract_row([mobile, ["(61) 90000-6127", "534575148", "Cancelado"]], [device, upgrade], "61900006127"),
-                          "dois contratos do mesmo telefone: ambíguo")
+        self.assertEqual(line_contract_row([mobile, ["(61) 90000-6127", "534575148", "Cancelado"]], [device, upgrade], "61900006127"), 1,
+                         "contrato antigo encerrado da mesma linha: vale o ativo")
+        self.assertIsNone(line_contract_row([mobile, ["(61) 90000-6127", "534575148", "Ativo"]], [device, upgrade], "61900006127"),
+                          "dois contratos ativos do mesmo telefone: ambíguo")
         self.assertIsNone(line_contract_row([mobile], [device], "61900006127"), "uma venda só usa as regras anteriores")
         self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="fibra")], "61900006127"))
         self.assertIsNone(line_contract_row([mobile], [device, _sale(saleId="d3", contract="", saleKind="plano", transactionMatched=False)], "61900006127"))

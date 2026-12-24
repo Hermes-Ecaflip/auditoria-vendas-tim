@@ -6,6 +6,8 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.10.0 (mesmas regras `r29`, decisões do responsável de 24/12/2026):** pacote **red** é "Anomalia definitiva no Thalles", mesmo com registro de documentação não enviada. No CBCF: mesma linha com contratos encerrados e um só ativo, vale o ativo; portabilidade também procura o número portado; cliente com vários contratos de Fibra, todos lidos e nenhum com a fidelização no prazo, não fica mais pendente (erro, ou prazo aberto). Documento do financeiro: ver 17.1.
+>
 > **Versão 1.9.0 (regras `2026.12.24-r29`, decisão do responsável de 24/12/2026):** a conferência do plano no CBCF vale para aparelho e acessório de todos os planos móveis, pelo nome completo do plano, sem o número da versão ("tem que bater com o plano certo"). Vale o plano do dia da venda. Pré-pago, Fibra e nome de plano desconhecido ficam fora.
 >
 > **Versão 1.8.0 (regras `2026.12.24-r28`, decisão do responsável de 24/12/2026):** produto lançado em linha Dependente, Express ou Controle Fit tem o plano conferido no CBCF ("Plano Tarifário"). Confirmado, é aprovado sem fidelização. Se a linha já era de outro plano no dia da venda, é erro "Plano lançado errado", mesmo com o produto fidelizado. O Plano Tarifário é o de hoje: se há fidelização de plano criada depois da venda, vale o plano do dia da venda, procurado em Terminadas (data de criação e de finalização); se ele não aparece, a venda fica pendente. Pré-pago não entra nessa conferência.
@@ -1011,6 +1013,17 @@ As colunas **Ação na planilha** e **Observação do usuário** permitem person
 Essas ações afetam somente o arquivo Excel exportado. Não alteram os arquivos originais Datasys/Thalles nem o histórico de auditoria salvo no sistema.
 
 ---
+
+### 17.1 Documento do financeiro (desde 1.10.0)
+
+Botão "Documento do financeiro" (`src/audit-finance.js`). Só informa: não muda o resultado de nenhuma venda.
+
+- **Status da documentação:** LIBERADO (green), ANOMALIA DEFINITIVA (red e demais reprovações), PACOTE INATIVADO (DISABLED), DOC. NÃO ENVIADA (sem pacote no Thalles), CONTRATO NÃO GERADO, EXPRESS, FIT, VENDA DUPLICADA, NÃO EXIGE (Fibra dispensada do Thalles e aparelho pré da aba Diversos) e A CONFERIR (o app não conseguiu decidir).
+- **OK no percentual:** LIBERADO, EXPRESS e NÃO EXIGE. O restante conta como pendente, inclusive FIT, como no documento original.
+- **OBS2 e perda:** só aparelho e acessório contam como perda, com problema comprovado de documentação, fidelização, plano lançado errado, linha desativada ou não localizada. AGUARDANDO CBCF e A CONFERIR não são perda.
+- **Reembolso:** soma de ADM/Price das vendas com problema de documentação. Os valores vêm da tabela da TIM ou da planilha de reembolsos.
+- **Regional:** guardada no computador (`telecel-store-groups`). Sem nenhuma regional, sai um resumo geral.
+- Pacotes sem venda no Datasys ficam na aba SEM BAIXA NO DATASYS, fora dos percentuais.
 
 ## 18. Histórico local, retomada e sincronização central
 

@@ -18,7 +18,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, contract_kind, contract_tariff_plan, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, contract_kind, contract_tariff_plan, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, fiber_contract_without_fidelity, line_contract_row, phone_rows, sale_phone_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -29,7 +29,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.9.0")
+app = FastAPI(title="Both Local Agent", version="1.10.0")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -1058,7 +1058,7 @@ async def _link_sales_by_accounts(
     """Procura o contrato de cada venda dentro dos cadastros listados pela busca aberta na tela.
 
     Fibra com mais de um contrato de Fibra no cliente: vale o único que tem a fidelização da venda no prazo.
-    Nenhum ou mais de um: a venda fica pendente.
+    Nenhum: todos foram lidos e a Fibra não está fidelizada (ver fiber_contract_without_fidelity). Mais de um: pendente.
     """
     accounts = await _read_client_accounts(search)
     result["clientList"] = True
@@ -1076,14 +1076,19 @@ async def _link_sales_by_accounts(
         for sale in sales:
             if contract_kind(sale) != "fibra" or sale["saleId"] in linked or not linkable_sale(sale):
                 continue
-            proven = []
+            proven, read = [], []
             for account in fiber:
                 contract = await _read_account_contract(search, account, [sale["saleId"]], "unique_fiber_fidelity_in_window", totals)
+                read.append(contract)
                 check = evaluate_sale_checks({gsm: [sale]}, {gsm: {"status": "completed", "contracts": [contract]}})[0]
                 if check["status"] == "fidelity_in_window":
                     proven.append(contract)
             if len(proven) == 1:
                 contracts.append(proven[0])
+            elif not proven:
+                answer = fiber_contract_without_fidelity(sale, read)
+                if answer:
+                    contracts.append({**answer, "associationMethod": "all_fiber_without_fidelity"})
     return contracts
 
 
@@ -1467,9 +1472,11 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             fiber_open = [sale for sale in open_sales if contract_kind(sale) == "fibra"]
             # Uma venda móvel: a única linha da lista cujo telefone é o GSM da venda (ver phone_contract_row).
             # Nunca a linha de Fibra para plano, aparelho ou acessório.
+            if mobile_open and lookup_gsm == gsm:
+                gsm_result["samePhoneContracts"] = len(phone_rows(visible_contract_rows, gsm))
             if len(mobile_open) == 1 and contract_count >= 1 and lookup_gsm == gsm and (contract_count > 1 or fiber_open):
                 sale = mobile_open[0]
-                phone_row = phone_contract_row(visible_contract_rows, gsm)
+                phone_row = sale_phone_row(visible_contract_rows, [sale], gsm)
                 if phone_row is not None and row_kind_compatible(
                     contract_kind(sale), visible_contract_rows[phone_row - 1]
                 ) and linkable_sale(sale):

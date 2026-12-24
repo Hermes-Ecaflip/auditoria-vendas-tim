@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.9.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.10.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -542,6 +542,7 @@
   // ============================================================
   const Engine = window.TelecelAuditEngine;
   const Report = window.TelecelAuditReport;
+  const Finance = window.TelecelAuditFinance;
   const Followup = window.TelecelAuditFollowup;
   const Ranking = window.TelecelAuditRanking;
   const Reimbursement = window.TelecelAuditReimbursement;
@@ -868,6 +869,8 @@
       const byDocument = contract.associationMethod === "unique_fiber_row_by_document";
       const linkMessage = linked && contract.associationMethod === "unique_fiber_fidelity_in_window"
         ? "Associação pela fidelização: o cliente tem mais de um contrato de Fibra e somente este tem a fidelização da venda no prazo."
+        : linked && contract.associationMethod === "all_fiber_without_fidelity"
+        ? "O cliente tem mais de um contrato de Fibra. Todos foram lidos e nenhum tem a fidelização da venda no prazo."
         : linked && byDocument
         ? "Associação pelo CPF/CNPJ: a busca pelo documento do cliente encontrou uma única conta de Fibra no CBCF. Contrato móvel não comprova Fibra."
         : linked && inferred
@@ -1270,6 +1273,59 @@
     addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "conferencia-vendas-datasys-thales-" + new Date().toISOString().slice(0, 10) + ".xlsx");
   }
+  // Documento do financeiro: resumo por regional, percentual por loja e consultor e base de vendas.
+  async function exportFinance() {
+    try { await ensureXlsx(); }
+    catch (error) { exportStatus("Não foi possível preparar o Excel: " + error.message); return; }
+    const documento = Finance.build({ results: state.results, cbcfByGsm: state.cbcfByGsm, reimbursement: state.reimbursement, groups: storeGroups });
+    if (!documento.sheets.length) { exportStatus("Importe os relatórios antes de gerar o documento do financeiro."); return; }
+    const workbook = XLSX.utils.book_new();
+    documento.sheets.forEach(item => XLSX.utils.book_append_sheet(workbook, item.sheet, item.name));
+    if (!await saveWorkbook(workbook, "documento-financeiro-" + documento.period.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".xlsx")) return;
+    const missing = [documento.waiting ? documento.waiting + " aparelho(s) e acessório(s) ainda sem consulta do CBCF" : "",
+      state.reimbursement?.entries.length ? "" : "sem valores de ADM/Price e Price Back (importe a tabela da TIM ou a planilha de reembolsos)",
+      documento.withoutGroup.length ? documento.withoutGroup.length + " loja(s) sem regional (informe em Fontes de dados)" : ""].filter(Boolean);
+    if (missing.length) exportStatus($("#export-status").textContent + " Atenção: " + missing.join("; ") + ".");
+  }
+  // Regional de cada loja: guardada só neste computador; pode ser lida de um documento pronto.
+  let storeGroups = {};
+  try { storeGroups = JSON.parse(localStorage.getItem("telecel-store-groups")) || {}; } catch (_) {}
+  function saveStoreGroups() {
+    try { localStorage.setItem("telecel-store-groups", JSON.stringify(storeGroups)); } catch (_) {}
+  }
+  function renderStoreGroups() {
+    const stores = new Map(Object.keys(storeGroups).map(store => [store, store]));
+    state.results.forEach(row => { if (row.store) stores.set(Finance.keyOf(row.store), Finance.keyOf(row.store)); });
+    $("#store-groups-names").innerHTML = [...new Set(Object.values(storeGroups))].sort().map(name => '<option value="' + escapeHtml(name) + '"></option>').join("");
+    $("#store-groups-list").innerHTML = [...stores.keys()].sort((a, b) => a.localeCompare(b, "pt-BR")).map(store => '<label>' + escapeHtml(store) +
+      '<input type="text" list="store-groups-names" autocomplete="off" maxlength="22" placeholder="Sem regional" data-store-group="' + escapeHtml(store) + '" value="' + escapeHtml(storeGroups[store] || "") + '"></label>').join("") ||
+      '<p>As lojas aparecem aqui depois da conferência ou ao ler um documento pronto.</p>';
+  }
+  $("#store-groups-list").addEventListener("change", event => {
+    const store = event.target.dataset.storeGroup;
+    if (!store) return;
+    const group = Finance.keyOf(event.target.value);
+    event.target.value = group;
+    if (group) storeGroups[store] = group; else delete storeGroups[store];
+    saveStoreGroups();
+    $("#store-groups-names").innerHTML = [...new Set(Object.values(storeGroups))].sort().map(name => '<option value="' + escapeHtml(name) + '"></option>').join("");
+  });
+  $("#store-groups-file").addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      Engine.validateUploadFile(file);
+      await ensureXlsx();
+      showToast("Lendo as regionais...");
+      const read = Finance.readGroups(XLSX, new Uint8Array(await file.arrayBuffer())), count = Object.keys(read).length;
+      if (!count) throw new Error("Não achei as colunas Filial (ou Loja) e Grupo em " + file.name + ".");
+      storeGroups = { ...storeGroups, ...read };
+      saveStoreGroups(); renderStoreGroups();
+      showToast("Regional de " + count + (count === 1 ? " loja guardada." : " lojas guardadas."));
+    } catch (error) { showToast(error.message); }
+  });
+  $("#export-finance").addEventListener("click", exportFinance);
   $("#export-two-source")?.addEventListener("click", exportTwoSourceReport);
   $("#export-full")?.addEventListener("click",()=>exportExcel("full"));
   $("#export-errors")?.addEventListener("click",()=>exportExcel("errors"));
@@ -1676,6 +1732,7 @@
       else button.removeAttribute("aria-current");
     });
     if (view === "ranking") renderRanking();
+    if (view === "fontes") renderStoreGroups();
   }
   document.addEventListener("click", event => {
     const button = event.target.closest("button[data-view]");
