@@ -609,6 +609,8 @@
   // em qualquer operação (ativação, migração, troca de plano, portabilidade). Produto não entra aqui.
   function isPlanOnlyOperation(row) {
     if (isDeviceOrAccessorySale(row)) return false;
+    // Pacote de aparelho/acessório em linha Express ou Fit é venda do produto: exige a baixa no Datasys (24/12/2026).
+    if (/fidbase|(?:trocade|vendade)(?:aparelho|acessorio)/.test(operationText(row))) return false;
     return isExpressOrFitPlan(row);
   }
 

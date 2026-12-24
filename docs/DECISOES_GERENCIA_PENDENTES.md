@@ -224,6 +224,8 @@ Motivo de Fibra nunca vale para venda móvel.
 
 ## G10b — Aparelho em linha Dependente, Express/Controle Fit ou pré-pago
 
+> **Decidido em 24/12/2026 (responsável), para Dependente e Express:** o aparelho não gera fidelidade, então não vai ao CBCF, mas exige a venda no Datasys e o contrato no Thalles; a falta de um dos dois é erro. O pré-pago não foi citado e continua como estava. Teste: `test_regras_gerencia.js` T20c.
+
 **Problema.** Desde a 1.7.4, produto sem fidelização no CBCF é erro. Na planilha de novembro, porém, nenhum dos 11 aparelhos em linha Dependente e só 1 dos 11 em plano Express têm data de fidelização do aparelho.
 
 **Alternativas.** (a) Erro, como os outros. (b) Não exigir a fidelização.

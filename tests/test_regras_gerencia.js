@@ -372,6 +372,18 @@ test("T20", "Aparelho vendido na base: sem fidelização do aparelho é erro (de
   assert.equal(state(only(audit2, noPackage)).label, "Sem pacote no Thalles");
   assert.equal(only(audit2, noPackage).missingRecordFrom, "sem_pacote_produto_base");
 });
+test("T20c", "Aparelho em linha Dependente, Express ou Fit: exige Datasys e Thalles, sem CBCF (decisão de 24/12/2026)", () => {
+  ["TIM BLACK DEPENDENTE", "TIM BLACK A EXPRESS 5.1", "TIM CONTROLE FIT MENSAL 1.0"].forEach((plan, index) => {
+    const both = sale({ datasys: [{ ...DEVICE(80 + index), plan }], thalles: [{ ...TH_DEVICE(80 + index), plan }] });
+    const noPackage = sale({ datasys: [{ ...DEVICE(84 + index), plan }], thalles: [] });
+    const notLaunched = ["Venda de aparelho", "fid_base"].map((operation, n) => sale({ datasys: [], thalles: [{ ...TH_DEVICE(88 + 2 * index + n), operation, plan }] }));
+    const audit = run([both, noPackage, ...notLaunched], { cbcf: neverCbcf });
+    const label = item => audit.results.filter(row => row.protocol === item.protocol).map(row => state(row).label);
+    assert.deepEqual(label(both), ["Aprovada na auditoria"], plan);
+    assert.deepEqual(label(noPackage), ["Sem pacote no Thalles"], plan);
+    notLaunched.forEach(item => assert.deepEqual(label(item), ["Não lançada no Datasys"], plan));
+  });
+});
 test("T20b", "Aparelho ou acessório vendido pela Fibra (Ultra Fibra): consulta pelo CPF, no contrato da Fibra", () => {
   const FIBER = { operation: "TROCA DE APARELHO ULTRA FIBRA", modality: "TROCA DE APARELHO ULTRA FIBRA", plan: "TIM FIBRA 1GB P 24" };
   const device = sale({ gsm: "", contract: "", datasys: [{ ...DEVICE(70), ...FIBER }], thalles: [{ ...TH_DEVICE(70), gsm: "" }] });

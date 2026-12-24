@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versão 1.7.4 (regras `2026.12.24-r26`, decisão do responsável de 24/12/2026):** aparelho e acessório TIM exigem a própria fidelização no CBCF (na base, com plano ou pela Fibra); sem ela, erro "Produto sem fidelidade". Fidelização só do plano ou da Fibra não comprova o produto. Produto vendido pela Fibra é consultado pelo CPF/CNPJ, no contrato da Fibra. Exceção mantida, a confirmar: aparelho em linha Dependente, Express/Controle Fit ou pré-pago. Onde o texto abaixo disser que o aparelho da base não vai ao CBCF, vale este resumo.
+> **Versão 1.7.4 (regras `2026.12.24-r26`, decisão do responsável de 24/12/2026):** aparelho e acessório TIM exigem a própria fidelização no CBCF (na base, com plano ou pela Fibra); sem ela, erro "Produto sem fidelidade". Fidelização só do plano ou da Fibra não comprova o produto. Produto vendido pela Fibra é consultado pelo CPF/CNPJ, no contrato da Fibra. Aparelho em linha Dependente ou Express não gera fidelidade: exige Datasys e Thalles, sem CBCF (confirmado em 24/12/2026). Controle Fit e pré-pago também continuam sem CBCF. Onde o texto abaixo disser que o aparelho da base não vai ao CBCF, vale este resumo.
 >
 > **Versão 1.7.3 (decisões do responsável de 24/12/2026):** Fibra que não aparece no CBCF pelo CPF/CNPJ (nenhum cadastro, ou só linhas móveis) é erro, mesmo dentro dos 15 dias. Linha desativada fica pendente com "PROBLEMA: linha desativada no CBCF". Plano e Fibra continuam exigindo a fidelização no CBCF, com ou sem aparelho.
 >

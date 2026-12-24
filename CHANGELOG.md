@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## Próxima versão
+
+- Pacote de aparelho em linha Express ou Fit com a operação "fid_base", sem baixa no Datasys, é "Não lançada no Datasys". Antes ficava fora da auditoria.
+
 ## 1.7.4 — 24/12/2026
 
 Produto sem fidelidade é erro (decisão do responsável, 24/12/2026). Regras `2026.12.24-r26`; auditorias antigas abrem só para consulta.
