@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.7.2 — 24/12/2026
+
+Data da fidelização do aparelho. As regras não mudaram: auditorias da 1.7.1 continuam abertas para uso.
+
+- **Data e motivo da fidelização do aparelho ou acessório**, lidos do CBCF: no detalhe da venda, no Excel completo e na aba Reembolsos (por IMEI). A data do plano continua na coluna própria.
+- Aparelho vendido na base, que não depende do CBCF para ser aprovado, passa a ser consultado por último, só para trazer a data. O resultado da venda não muda.
+- **Relatório do Thalles salvo pelo Excel com tudo na coluna A** (dava "aba de dados compatível" ao conferir vendas): o app separa as colunas e remonta as linhas que o Excel quebrou. O que o Excel já tinha apagado não volta: essas vendas continuam avisando "Pacote cortado".
+- Arquivo não reconhecido: a mensagem diz o que fazer.
+- Sem data no prazo, o app explica: fora do prazo desta venda, não encontrada no contrato, linha não localizada ou aguardando consulta.
+
 ## 1.7.1 — 24/12/2026
 
 Correção do robô do CBCF. Regras `2026.12.24-r25`; auditorias antigas abrem só para consulta.

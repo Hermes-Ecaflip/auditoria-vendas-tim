@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.1";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.2";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -413,7 +413,7 @@
     // não devem deixar a auditoria aparentando estar interrompida.
     if (state.readOnlyHistory) return false;
     const M = window.TelecelAuditMatch;
-    return M.filterEligibleCbcfSales(state.results).some(row => M.cbcfNeedsQuery(row));
+    return M.filterEligibleCbcfSales(state.results).some(row => M.cbcfNeedsQuery(row)) || state.results.some(M.deviceLookupMissing);
   }
   // Calcula os totais de registros por etapa da auditoria.
   function auditProgressCounts() {
@@ -478,7 +478,7 @@
     if (pendingReview) {
       return "Conciliação e consultas encerradas. " + pendingReview +
         " registro(s) continuam pendentes para revisão manual; " + pendingCbcf +
-        " venda(s) ainda não têm decisão CBCF final" + (hasResumableAuditRows() ? " (há vendas no prazo dos 15 dias: veja a Agenda)." : ".");
+        " venda(s) ainda não têm decisão CBCF final" + (window.TelecelAuditMatch.filterEligibleCbcfSales(state.results).some(window.TelecelAuditMatch.cbcfNeedsQuery) ? " (há vendas no prazo dos 15 dias: veja a Agenda)." : ".");
     }
     return "Conciliação e validações concluídas. Não há registros pendentes.";
   }
@@ -939,6 +939,10 @@
     return field("REEMBOLSO TIM", values.type || "Não definido") + field("PRICE BACK", Reimbursement.formatMoney(values.priceBack)) +
       field("VALOR PRICE", values.type === "ADM" ? "Não se aplica (ADM)" : Reimbursement.formatMoney(values.price)) + field("ORIGEM DO REEMBOLSO", values.origin, "wide");
   }
+  function deviceFidelityFields(sale, field) {
+    const [date, reason] = Report.deviceFidelityColumns(sale, state.cbcfByGsm);
+    return date ? field(sale.eligibleKind === "acessorio_tim" ? "FIDELIZAÇÃO DO ACESSÓRIO" : "FIDELIZAÇÃO DO APARELHO", date) + (reason ? field("MOTIVO DA FIDELIZAÇÃO", reason) : "") : "";
+  }
   function renderDetail(selected) {
     const detail = $("#sale-detail");
     // A mesma venda redesenhada (ex.: chegou resultado do CBCF): mantém a rolagem e o que está sendo digitado.
@@ -985,6 +989,7 @@
       copyField(serialLabel(selected).toUpperCase(), selected.imei, "Não informado")+
       field("PLANO", selected.plan || "Não informado", "wide")+
       field("TIPO DE OPERAÇÃO", (selected.primaryOperation && selected.primaryOperation !== selected.operation ? selected.primaryOperation + " · " : "") + (Engine.operationLabel(selected.operation) || "Não informado"), "wide")+
+      deviceFidelityFields(selected, field)+
       reimbursementFields(selected, field)+
       ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · "), "wide") : '')+
       field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText, "wide")+
@@ -1442,7 +1447,10 @@
     const byDocument = row => M.cbcfLookupIdentifier(row) === "cpf";
     const gsms = [...new Set(needingQuery.filter(row => !byDocument(row)).map(row => validGsm(row.gsm)).filter(Boolean))];
     const documentRows = needingQuery.filter(byDocument);
-    if (!gsms.length && !documentRows.length) {
+    // Por último, aparelho da base: só traz a data da fidelização, em lotes separados, sem mudar a decisão.
+    const deviceRows = state.results.filter(M.deviceLookupNeeded);
+    const deviceGsms = [...new Set(deviceRows.map(row => validGsm(row.gsm)))];
+    if (!gsms.length && !documentRows.length && !deviceGsms.length) {
       const counts = auditProgressCounts();
       const message = eligible.length
         ? "Consultas CBCF elegíveis encerradas. " + counts.cbcfPending + " venda(s) ainda não têm decisão CBCF final; " + counts.pending + " registro(s) permanecem pendentes no total."
@@ -1465,7 +1473,7 @@
     bothBatchButton.textContent = "Consultando...";
     renderRows();
     setBothState("working", "CONSULTANDO FIDELIZAÇÕES...");
-    const totalLookups = gsms.length + documentRows.length;
+    const totalLookups = gsms.length + documentRows.length + deviceGsms.length;
     state.cbcfRun = { running: true, totalGsms: totalLookups, doneGsms: 0, auditId, batchId };
     let totals = { requested: gsms.length, documents: documentRows.length, unique: gsms.length, duplicatesSkipped: 0, contractsRead: 0, fidelityRows: 0, noContracts: 0, errors: 0 };
     let discarded = "";
@@ -1479,6 +1487,10 @@
         chunks.push({ gsms: chunkGsms, rows: eligible.filter(row => !byDocument(row) && chunkGsms.includes(validGsm(row.gsm))) });
       }
       for (let i = 0; i < documentRows.length; i += chunkSize) chunks.push({ gsms: [], rows: documentRows.slice(i, i + chunkSize) });
+      for (let i = 0; i < deviceGsms.length; i += chunkSize) {
+        const chunkGsms = deviceGsms.slice(i, i + chunkSize);
+        chunks.push({ gsms: chunkGsms, rows: deviceRows.filter(row => chunkGsms.includes(validGsm(row.gsm))) });
+      }
       const pendingQueryCount = chunks.reduce((sum, chunk) => sum + chunk.rows.length, 0);
       let processedOffset = Math.max(0, state.results.length - pendingQueryCount);
       let sentLookups = 0;
@@ -1487,9 +1499,9 @@
         const chunk = chunks[i];
         sentLookups += chunk.gsms.length || chunk.rows.length;
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + sentLookups + " de " + totalLookups +
-          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " Fibra(s) pelo CPF" : "") + ").";
+          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " Fibra(s) pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " aparelho(s) só pela data da fidelização" : "") + ").";
         const chunkSales = chunk.rows.map(saleFor);
-        const saleIds = chunk.rows.filter(row => M.cbcfNeedsQuery(row)).map(row => String(row.id));
+        const saleIds = chunk.rows.filter(row => M.cbcfNeedsQuery(row) || M.deviceLookupNeeded(row)).map(row => String(row.id));
         const response = await bothRequest("/api/cbcf/batch-fidelities", {
           method: "POST",
           body: JSON.stringify({ gsms: chunk.gsms, sales: chunkSales, totalSales: state.results.length, processedOffset, auditId, batchId })

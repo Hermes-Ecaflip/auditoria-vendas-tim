@@ -40,7 +40,7 @@
     "IMEI do aparelho", "Serial do acessório", "ICCID",
     "Status Thalles", "Linhas Thalles verdes", "Validação GSM", "Validação plano", "Validação serial",
     "Documentação exigida", "Documentação no Thalles (regra 4)", "CBCF exigido", "Situação CBCF", "Evidência CBCF (contrato, início e motivo)",
-    "Início da fidelização (CBCF)", "Motivo da fidelização (CBCF)", "Contrato CBCF", "Janela de 15 dias (CBCF)", "Buscas CBCF realizadas",
+    "Início da fidelização (CBCF)", "Motivo da fidelização (CBCF)", "Fidelização do aparelho/acessório (CBCF)", "Motivo da fidelização do aparelho/acessório (CBCF)", "Contrato CBCF", "Janela de 15 dias (CBCF)", "Buscas CBCF realizadas",
     "Origem", "Método do vínculo",
     "Linhas Datasys de origem", "Linhas Thalles de origem", "Abas de origem",
     "Comparação com a auditoria anterior", "Situação da correção", "Responsável pela correção",
@@ -137,6 +137,12 @@
     return [start, reason, String(evidence.contractCode || ""), window];
   }
 
+  // Data e motivo da fidelização do aparelho ou acessório (informação; não decide a venda).
+  function deviceFidelityColumns(result, cbcfByGsm) {
+    const M = Match(), batch = M.isDeviceLookup(result) ? result.cbcfBatch : cbcfEvidence(result, cbcfByGsm);
+    return [M.deviceFidelityText(result, batch), M.deviceFidelity(result, batch)?.reason || ""];
+  }
+
   // ID do pacote de cada linha Thalles vinculada à venda (vários pacotes separados por " | ").
   function packageIdsOf(result) {
     // Só os pacotes que decidem a venda; os substituídos (mais antigos ou não aprovados) saem do ID.
@@ -193,7 +199,7 @@
       result.cbcfRequired ? "Sim" : "Não",
       result.cbcfRequired ? (result.cbcfSaleCheck?.label || "Aguardando consulta CBCF") : "Não aplicável",
       result.cbcfRequired ? cbcfDecisionEvidence(result) : "",
-      ...cbcfFidelityColumns(result),
+      ...cbcfFidelityColumns(result).toSpliced(2, 0, ...deviceFidelityColumns(result, context.cbcfByGsm)),
       result.cbcfRequired ? cbcfSearchesSummary(cbcfEvidence(result, context.cbcfByGsm)) : "",
       result.source || "",
       matchMethodLabel(result.mergeMethod),
@@ -225,7 +231,7 @@
     const E = Engine(), sales = new Map((results || []).map(row => [String(row.id), row]));
     return { name: "Reembolsos", headers: Reimbursement().ENTRY_HEADERS, kind: "reimbursement", rows: reimbursement.entries.map(entry => {
       const sale = sales.get(entry.saleId), state = sale && E.resultState(sale, context.cbcfByGsm || {});
-      return [entry.serial, entry.product, entry.order, BR_DATE(entry.date), entry.store, entry.type, entry.price ?? "", entry.priceBack ?? "", entry.origin,
+      return [entry.serial, entry.product, entry.order, BR_DATE(entry.date), sale ? deviceFidelityColumns(sale, context.cbcfByGsm)[0] : "", entry.store, entry.type, entry.price ?? "", entry.priceBack ?? "", entry.origin,
         state ? CATEGORY_LABELS[state.category] : "Não está na auditoria", state ? state.label : ""];
     }) };
   }
@@ -360,5 +366,5 @@
     ];
   }
 
-  return { MATCH_METHOD_LABELS, matchMethodLabel, documentationLabel, SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, salesOrdersOf, cbcfFidelityColumns, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
+  return { MATCH_METHOD_LABELS, matchMethodLabel, documentationLabel, SALE_HEADERS, DUPLICATE_HEADERS, IGNORED_HEADERS, ignoredRow, cbcfDecisionEvidence, deviceFidelityColumns, cbcfSearchesSummary, CATEGORY_COLORS, CATEGORY_LABELS, SHEET_ACTIONS, saleRow, packageIdsOf, salesOrdersOf, cbcfFidelityColumns, duplicateRow, buildTwoSourceReport, buildFullReport, userGuideRows };
 });

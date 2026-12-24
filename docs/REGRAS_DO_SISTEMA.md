@@ -6,6 +6,8 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.7.2 (mesmas regras `r25`):** mostra a data da fidelização do aparelho/acessório lida no CBCF. É só informação: não aprova, não reprova e não deixa a venda pendente. O aparelho da base é consultado por último, só por essa data. Vale a fidelização com motivo de aparelho ou acessório, no contrato da venda, dentro dos 15 dias.
+>
 > **Versão 1.7.1 (regras `2026.12.24-r25`):** correção do robô do CBCF. Onde o texto abaixo for diferente, vale este resumo:
 > - a lista "Buscar Clientes" do CBCF (cliente com mais de um cadastro) é aberta cadastro por cadastro; "Linha não localizada" só quando nenhuma busca mostra cadastro;
 > - pelo CPF/CNPJ, a linha móvel só é associada com o telefone da venda (ou o portado) ou o número do contrato na tela;
