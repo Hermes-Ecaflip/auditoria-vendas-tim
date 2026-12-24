@@ -53,6 +53,8 @@ jobs:
         run: node tests/test_pendentes_r24.js
       - name: TIM reimbursement by IMEI and saved audit status
         run: node tests/test_reembolso.js
+      - name: Testar documento do financeiro
+        run: node tests/test_financeiro.js
       - name: Test correction follow-up, comparison and 15-day agenda
         run: node tests/test_acompanhamento.js
 

@@ -158,16 +158,30 @@ def _national_gsm(value: Any) -> str:
     return number if len(number) in (10, 11) else ""
 
 
-def phone_contract_row(rows: list[list[Any]], gsm: Any) -> int | None:
-    """Número (1-based) da única linha da lista de contratos cujo telefone é o GSM informado."""
+def phone_rows(rows: list[list[Any]], gsm: Any) -> list[int]:
+    """Linhas (1-based) da lista de contratos cujo telefone é o GSM informado."""
     target = _national_gsm(gsm)
-    if not target:
-        return None
-    hits = [
+    return [
         index for index, cells in enumerate(rows or [], start=1)
-        if any(_PHONE_CELL.match(str(cell or "").strip()) and _national_gsm(cell) == target for cell in (cells or []))
+        if target and any(_PHONE_CELL.match(str(cell or "").strip()) and _national_gsm(cell) == target for cell in (cells or []))
     ]
+
+
+def phone_contract_row(rows: list[list[Any]], gsm: Any) -> int | None:
+    """Número da única linha da lista cujo telefone é o GSM. Com contratos antigos encerrados da mesma linha, a única ativa."""
+    hits = phone_rows(rows, gsm)
+    if len(hits) > 1:
+        hits = [index for index in hits if not contract_row_cancelled(rows[index - 1])]
     return hits[0] if len(hits) == 1 else None
+
+
+def sale_phone_row(rows: list[list[Any]], sales: list[dict[str, Any]], gsm: Any) -> int | None:
+    """Linha do contrato pelo telefone da venda; na portabilidade, também pelo número portado (o GSM pode ser provisório)."""
+    found = phone_contract_row(rows, gsm)
+    ported = {sale.get("portedGsm") or "" if sale.get("portability") is True else "" for sale in sales or []}
+    if found is None and not phone_rows(rows, gsm) and len(ported) == 1:
+        found = phone_contract_row(rows, ported.pop())
+    return found
 
 
 # Linha de contrato de Fibra na lista do CBCF: o telefone vem zerado e o status/tipo traz "Fiber"
@@ -262,7 +276,7 @@ def line_contract_row(rows: list[list[Any]], sales: list[dict[str, Any]], gsm: A
     rows = rows or []
     if len(rows) == 1:
         return 1 if not is_fiber_contract_row(rows[0]) else None
-    return phone_contract_row(rows, gsm)
+    return sale_phone_row(rows, sales, gsm)
 
 
 def classify_contract_headings(headings: list[Any]) -> str:
@@ -630,6 +644,24 @@ def _evaluate_fidelity_rows(
     )
 
 
+def fiber_contract_without_fidelity(sale: dict[str, Any], contracts: list[dict[str, Any]], consulted_on: date | None = None) -> dict[str, Any] | None:
+    """Cliente com vários contratos de Fibra, todos lidos, e nenhum com a fidelização da venda no prazo.
+
+    Seja qual for o contrato da venda, a resposta é a mesma: não há fidelização (erro, ou prazo ainda aberto). Devolve o
+    contrato que representa a resposta; None quando algum contrato não foi lido por completo ou deixa dúvida (pendente).
+    """
+    order = ["fidelity_in_window", "fidelity_reason_incompatible", "fidelity_window_open", "no_fidelity_in_window", "no_fidelity_rows"]
+    ranked = []
+    for contract in contracts:
+        # Contrato encerrado: a fidelização que ele teve diz se é o da venda (linha desativada) ou um contrato antigo.
+        reading = {**contract, "contractCancelled": False}
+        status = evaluate_sale_checks({"": [sale]}, {"": {"status": "completed", "contracts": [reading]}}, consulted_on)[0]["status"]
+        if status not in order or (status == "fidelity_in_window" and contract.get("contractCancelled") is not True):
+            return None
+        ranked.append((order.index(status), contract.get("contractCancelled") is True, len(ranked), contract))
+    return min(ranked, key=lambda item: item[:3])[3] if ranked else None
+
+
 def _fidelity_tables(contract: dict[str, Any]) -> list[dict[str, Any]]:
     """Tabelas de fidelização lidas nas abas Correntes e Terminadas."""
     data = contract.get("fidelities")
@@ -719,9 +751,11 @@ def evaluate_sale_checks(
             if not expected_contract:
                 if not (len(matches) == 1 and matches[0].get("associationMethod") in {
                     "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row", "unique_fiber_row",
-                    "unique_line_contract", "unique_fiber_row_by_document", "unique_fiber_fidelity_in_window",
+                    "unique_line_contract", "unique_fiber_row_by_document", "unique_fiber_fidelity_in_window", "all_fiber_without_fidelity",
                 }):
-                    sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda"))
+                    listed, same = int(gsm_result.get("contractsAvailable") or 0), gsm_result.get("samePhoneContracts")
+                    detail = "" if not listed or same is None else f" ({listed} contratos no cadastro; " + ("nenhum mostra o telefone da venda)" if not same else f"{same} com o telefone da venda)")
+                    sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda" + detail))
                     continue
             if not matches:
                 if gsm_result.get("clientList") is True:

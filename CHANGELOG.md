@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 1.10.0 — 24/12/2026
+
+Documento do financeiro em Excel, red como anomalia definitiva e menos pendentes no CBCF. Mesmas regras `2026.12.24-r29`.
+
+- **Documento do financeiro:** novo botão que gera o Excel no desenho do documento que a auditoria manual enviava: um resumo por regional (status da documentação, reembolso das vendas com problema de documentação e perda por erro operacional), percentual pendente por loja e consultor e a base de vendas. Os totais são fórmulas: ao corrigir a base, o resumo muda junto. O CPF do cliente não sai no documento.
+- Pacotes sem baixa no Datasys saem em uma aba separada.
+- **Regional das lojas:** em Fontes de dados, digitada ou lida de um documento pronto. Fica só no computador.
+- **Red é anomalia definitiva** (decisão do responsável, 24/12/2026): a venda com pacote red mostra "Anomalia definitiva no Thalles", mesmo com registro de documentação não enviada.
+- **CBCF, menos pendentes:** linha com contrato antigo encerrado e um ativo usa o ativo; na portabilidade o contrato também é achado pelo número portado; cliente com vários contratos de Fibra, todos lidos e nenhum fidelizado na venda, tem decisão (erro, ou prazo aberto).
+- Venda sem contrato associado mostra quantos contratos o cadastro tem e se algum traz o telefone da venda.
+
 ## 1.9.0 — 24/12/2026
 
 Plano conferido no CBCF para todos os planos (decisão do responsável, 24/12/2026) e tela mais fluida. Regras `2026.12.24-r29`; auditorias antigas abrem só para consulta.

@@ -62,13 +62,20 @@ CLIENTS = {
     "1.180001": [contract("Pós-Pago", "70000181", (*PLAN, "10/12/2026"), phone="(61) 90000-0018")],
     "1.190001": [contract("Pós-Pago", "70000191", phone="(61) 90000-0019", plan="TIM Black Dependente")],
     "1.200019": [contract("Pós-Pago", "70000201", (*PLAN, "10/12/2026"), phone="(61) 90000-0020", plan="TIM Black Família Vip")],
+    # Mesma linha com contrato antigo encerrado e contrato novo; e cliente que só mostra o número portado.
+    "1.210001": [contract("Pós-Pago", "70000211", (*PLAN, "03/03/2025"), phone="(61) 90000-0021", status="Desativado"),
+                 contract("Pós-Pago", "70000212", (*PLAN, "11/12/2026"), phone="(61) 90000-0021"), contract("Pós-Pago", "70000213", phone="(61) 90000-0213")],
+    "1.220001": [contract("Pós-Pago", "70000221", (*PLAN, "12/12/2026"), phone="(61) 90000-0922"), contract("Pós-Pago", "70000222", phone="(61) 90000-0222")],
+    "1.230001": [contract("Pós-Pago", "70000231", phone="(61) 90000-0231"), contract("Pós-Pago", "70000232", phone="(61) 90000-0232")],
+    # Dois contratos de Fibra e nenhum fidelizado na venda: o antigo encerrado e o ativo.
+    "1.240001": [contract("Fiber", "70000241", (*LIVE, "01/02/2025"), status="Cancelado"), contract("Fiber", "70000242", (*LIVE, "05/03/2026"))],
     "1.100010": [contract("Pós-Pago", "70000101", phone="(61) 90000-0010")],
     "1.100011": [contract("Pós-Pago", "70000111", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0011")],
 }
 BY_CPF = {cpf(1): ["1.100001", "1.100002"], cpf(2): ["1.200001"], cpf(3): ["1.300001", "1.300002"], cpf(4): ["1.400001"],
           cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"], cpf(12): ["1.120001"], cpf(13): ["1.120001"], cpf(14): ["1.140001"],
-          cpf(16): ["1.160001"], cpf(17): ["1.170001"], cpf(18): ["1.180001"], cpf(19): ["1.190001"], cpf(20): ["1.200019"]}
-BY_GSM = {gsm(3): ["1.300001", "1.300002"]}
+          cpf(16): ["1.160001"], cpf(17): ["1.170001"], cpf(18): ["1.180001"], cpf(19): ["1.190001"], cpf(20): ["1.200019"], cpf(24): ["1.240001"], cpf(25): ["1.240001"]}
+BY_GSM = {gsm(3): ["1.300001", "1.300002"], gsm(21): ["1.210001"], gsm(22): ["1.220001"], gsm(23): ["1.230001"]}
 
 
 def page(name: str, body: str) -> str:
@@ -157,6 +164,11 @@ SALES = [
     sale(18, "aparelho"),  # só a fidelização do plano: produto sem fidelidade
     sale(19, "aparelho", "2026-11-10"),  # lançado como Dependente e a linha é Dependente
     sale(20, "aparelho"),  # lançado como Dependente, mas a linha é titular do Família
+    sale(21, "plano", contract=""),  # linha com contrato antigo encerrado: vale o ativo
+    sale(22, "plano", contract="", portability=True, portedGsm=gsm(922)),  # a lista mostra o número portado
+    sale(23, "plano", contract=""),  # nenhuma linha da lista é a da venda: conferir
+    sale(24, "fibra", "2026-11-10"),  # todas as Fibras lidas e nenhuma fidelizada: erro
+    sale(25, "fibra", "2099-12-10"),  # igual, com o prazo aberto
     sale(13, "plano"),  # mesmo cliente: vale a linha vendida, entre as quatro
 ]
 EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_window", "2026-12-11"), "v3": ("fidelity_in_window", "2026-12-10"),
@@ -166,7 +178,9 @@ EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_wind
             "v12": ("fidelity_in_window", "2026-12-09"), "v13": ("fidelity_in_window", "2026-12-11"),
             "v14": ("no_contract_found", None), "v15": ("line_not_found", None),
             "v16": ("fidelity_in_window", "2026-12-12"), "v17": ("fidelity_reason_incompatible", "2026-12-10"), "v18": ("fidelity_reason_incompatible", "2026-12-10"),
-            "v19": ("no_fidelity_rows", None), "v20": ("fidelity_reason_incompatible", "2026-12-10")}
+            "v19": ("no_fidelity_rows", None), "v20": ("fidelity_reason_incompatible", "2026-12-10"),
+            "v21": ("fidelity_in_window", "2026-12-11"), "v22": ("fidelity_in_window", "2026-12-12"), "v23": ("sale_contract_missing", None),
+            "v24": ("no_fidelity_in_window", None), "v25": ("fidelity_window_open", None)}
 
 
 async def run() -> None:
@@ -193,6 +207,7 @@ async def run() -> None:
     assert checks["v2"]["evidence"]["associationMethod"] == "unique_fiber_fidelity_in_window", checks["v2"]
     plans = {sale_id: item.get("tariffPlan") for result in response["results"] for item in result.get("contracts", []) for sale_id in item["matchedSaleIds"]}
     assert (plans["v18"], plans["v19"], plans["v20"]) == ("TIM Black A 9 0", "TIM Black Dependente", "TIM Black Família Vip"), plans
+    assert "2 contratos no cadastro; nenhum mostra o telefone da venda" in checks["v23"]["label"], checks["v23"]
     assert "Multa TIM Controle de 10/12/2026" in checks["v9"]["label"], checks["v9"]
     print("Robô do CBCF: lista de cadastros, Fibra, número portado e cliente sem a linha passaram.")
 

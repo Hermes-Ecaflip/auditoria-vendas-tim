@@ -207,7 +207,7 @@ test("T07", "Documentação não enviada: green com registro de não envio fica 
   assert.equal(category(only(audit, green)), "pending", "green sem documentação comprovada não aprova");
   assert.equal(state(only(audit, green)).label, "Pacote aprovado, mas o histórico do Thalles registra documentação não enviada — conferir");
   assert.equal(category(only(audit, red)), "error");
-  assert.equal(state(only(audit, red)).label, "Documentação não enviada");
+  assert.equal(state(only(audit, red)).label, "Anomalia definitiva no Thalles");
   // Pacote green sem número de contrato e contrato do Datasys fora do Thalles: a venda não gerou contrato no
   // Thalles — erro (decisão do responsável, 17/12/2026).
   const empty = sale({ datasys: [ATIV], thalles: [{ ...TH_ATIV, contract: "" }] });
@@ -1371,7 +1371,7 @@ test("N32", "Pacote errado e pacote certo no mesmo protocolo: vale o liberado qu
   assert.deepEqual(wrongAndRight(9662, [["ERRADO", "green", "10", OTHER_PLAN], ["CERTO", "green", "12"]], []).rows, ok);
   assert.deepEqual(wrongAndRight(9663, [["CERTO", "green", "10"], ["ERRADO", "red", "12"]], []).rows, ok);
   // Só o de outro plano liberado e o da venda reprovado: o pacote da venda continua reprovado.
-  assert.equal(wrongAndRight(9664, [["ERRADO", "green", "10", OTHER_PLAN], ["VENDA", "red", "12"]], []).rows[0].startsWith("Pacote reprovado"), true);
+  assert.equal(wrongAndRight(9664, [["ERRADO", "green", "10", OTHER_PLAN], ["VENDA", "red", "12"]], []).rows[0].startsWith("Anomalia definitiva"), true);
   // Cancelamento depois da liberação continua aguardando a regra da gerência.
   assert.notEqual(wrongAndRight(9665, [["CERTO", "green", "10"], ["FIM", "Cancelado", "12"]], []).rows[0], ok[0]);
 });

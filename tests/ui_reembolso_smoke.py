@@ -96,6 +96,29 @@ async def run() -> None:
                     sheets = _sheet_texts(book)
                 assert "Reembolsos" in sheets and IMEI in sheets["Reembolsos"], list(sheets)
                 assert "Nome Que Nao Pode Aparecer" not in str(sheets)
+                # Documento do financeiro: a regional é digitada uma vez, separa o resumo e pode ser lida do próprio arquivo.
+                await page.locator('.side-link[data-view="fontes"]').click()
+                group = page.locator('[data-store-group="LOJA TESTE"]')
+                await group.fill("norte")
+                await group.press("Tab")
+                assert await group.input_value() == "NORTE"
+                if shots:
+                    await page.locator("#store-groups").screenshot(path=f"{shots}/regional.png", animations="disabled")
+                await page.locator('.side-link[data-view="overview"]').click()
+                async with page.expect_download() as info:
+                    await page.locator("#export-finance").click()
+                finance = Path(directory) / "financeiro.xlsx"
+                assert (await info.value).suggested_filename == "documento-financeiro-24-12-26.xlsx"
+                await (await info.value).save_as(finance)
+                with zipfile.ZipFile(finance) as book:
+                    sheets = _sheet_texts(book)
+                assert list(sheets) == ["RESUMO NORTE", "RESUMO POR LOJA E CONSULTOR", "BASE DE VENDAS"], list(sheets)
+                assert "90000088100" not in str(sheets), "o CPF não vai no documento do financeiro"
+                await page.locator('.side-link[data-view="fontes"]').click()
+                await group.fill("")
+                await group.press("Tab")
+                await page.locator("#store-groups-file").set_input_files(str(finance))
+                await page.wait_for_function("() => document.querySelector('[data-store-group=\"LOJA TESTE\"]')?.value === 'NORTE'", timeout=15000)
                 # Fecha e abre o app: a tabela da semana continua guardada; a auditoria traz a planilha dela.
                 await page.wait_for_timeout(300)
                 # Auditoria salva por versão anterior, sem a situação no índice: é completada sozinha.

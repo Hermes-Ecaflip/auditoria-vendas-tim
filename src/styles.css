@@ -748,3 +748,7 @@ button.issue-dynamic.agenda-item{display:grid;grid-template-columns:minmax(0,1fr
 .upload-optional{border-style:dotted}
 @media(min-width:1101px){.upload-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:651px) and (max-width:1100px){.upload-optional{grid-column:1/-1}}
+
+#store-groups-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.store-groups{padding:12px 14px 16px}.store-groups p{grid-column:1/-1;margin:0;font-size:12px;color:#646c79}
+:root[data-theme="dark"] .store-groups p{color:#c2c9d4}
