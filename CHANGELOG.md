@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.7.0 — 24/12/2026
+
+- **ADM/Price e Price Back por IMEI.** Terceiro arquivo, opcional, na importação: a tabela de preços semanal da TIM. O app calcula os valores de cada aparelho e acessório com os dados do Datasys e mostra na venda, em três colunas do Excel e na aba nova "Reembolsos".
+- A tabela fica guardada no computador. Basta importar a nova a cada semana: cada venda usa a tabela que valia no dia dela.
+- O mesmo cartão aceita a planilha de reembolsos já calculada. Os valores dela valem no lugar do cálculo. Nome, CPF e endereço dos clientes dessa planilha não são lidos.
+- Os valores são informativos: não mudam a situação de nenhuma venda. Dá para importar depois da conferência, sem refazer a consulta do CBCF.
+- **Histórico.** Auditoria terminada aparece como "concluída", com o número de pendentes. Antes, uma venda no prazo dos 15 dias bastava para a auditoria inteira aparecer como "interrompida". Quando falta consultar o CBCF, a lista diz quantas consultas faltam. Vale também para as auditorias já salvas.
+- O Excel mostra em português o vínculo por número de linha diferente.
+- Regras de auditoria sem mudança (`2026.12.24-r24`).
+
 ## 1.6.0 — 24/12/2026
 
 Menos pendentes e erros falsos, cada venda com a explicação. Regras `2026.12.24-r24`; auditorias antigas abrem só para leitura.

@@ -13,7 +13,8 @@
       createdAt: String(audit.createdAt || ""),
       updatedAt: String(audit.updatedAt || ""),
       status: String(audit.status || "idle"),
-      resultCount: Array.isArray(audit.results) ? audit.results.length : 0
+      resultCount: Array.isArray(audit.results) ? audit.results.length : 0,
+      situation: audit.situation || null
     };
   }
 
@@ -150,8 +151,33 @@
     });
   }
 
+  // Auditoria salva por versão anterior não tem a situação no índice: completa sem regravar a auditoria.
+  const saveSituation = (record, situation) => transact("auditMeta", "readwrite", store => store.put({ ...record, situation }));
+
+  // TABELA DE PREÇOS DA TIM: uma por semana, pela data de início. Só preços de produto, sem dado de venda ou cliente.
+  let pricePromise;
+  function priceDatabase() {
+    pricePromise = pricePromise || new Promise((resolve, reject) => {
+      const request = indexedDB.open("telecel-tabela-tim", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("tables", { keyPath: "start" });
+      request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
+      request.onerror = () => { pricePromise = null; reject(request.error || new Error("Não foi possível abrir a tabela de preços.")); };
+    });
+    return pricePromise;
+  }
+  async function priceTables(table) {
+    const db = await priceDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction("tables", table ? "readwrite" : "readonly"), store = transaction.objectStore("tables");
+      if (table) store.put(table);
+      const request = store.getAll();
+      transaction.oncomplete = () => resolve(request.result || []);
+      transaction.onerror = transaction.onabort = () => reject(transaction.error || new Error("Falha ao guardar a tabela de preços."));
+    });
+  }
+
   window.TelecelAuditStore = {
-    save, saveFollowups, listFollowups,
+    save, saveFollowups, listFollowups, saveSituation, priceTables,
     // A listagem do seletor lê apenas metadados; não carrega todas as vendas antigas.
     list: async () => {
       await awaitMetadataMigration();

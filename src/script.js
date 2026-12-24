@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.6.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -109,7 +109,7 @@
     else if (key === "-" || key === "_" || event.code === "NumpadSubtract") { event.preventDefault(); applyZoom(zoomLevel - ZOOM_STEP, true); }
     else if (key === "0" || event.code === "Numpad0") { event.preventDefault(); applyZoom(100, true); }
   });
-  const state = { ranking: { field: "store", order: "errors", scope: "" }, datasysFile: null, thallesFile: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "", followup: "", change: "" }, previous: new Map(), missingErrors: 0, summaries: [], followups: [], auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
+  const state = { ranking: { field: "store", order: "errors", scope: "" }, datasysFile: null, thallesFile: null, saleItems: [], reimbursementSheet: [], priceTables: [], reimbursement: null, datasys: [], datasysAllRows: [], thalles: [], thallesAllRows: [], pendingRows: [], results: [], duplicateRecords: [], sourceSummary: {}, cbcfByGsm: {}, analyzed: false, selectedSale: null, category: "all", search: "", visibleLimit: 100, filters: { store: "", seller: "", gsm: "", customer: "", protocol: "", operation: "", from: "", to: "", reason: null, origin: "", followup: "", change: "" }, previous: new Map(), missingErrors: 0, summaries: [], followups: [], auditId: null, restoredFromHistory: false, auditUpdatedAt: null, auditStatus: "idle", auditCreatedAt: null, auditRevision: 1, ignoredList: [], cbcfBatchId: null, cbcfRun: null, readOnlyHistory: false };
   // ============================================================
   // 2. CONEXÃO COM A API CENTRAL E AUTENTICAÇÃO
   // ============================================================
@@ -245,7 +245,7 @@
         protocol: row.transactionId || row.saleId || "", operation: row.operation || row.modality || "",
         status: row.status || "" };
     });
-    return { id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: state.fileNames || [], schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates, ignoredList: state.ignoredList || [] };
+    return { situation: Engine.auditSituation(state.results, state.cbcfByGsm), saleItems: state.saleItems, reimbursementSheet: state.reimbursementSheet, id: state.auditId, createdAt, updatedAt: new Date().toISOString(), status: state.auditStatus, revision: state.auditRevision, durationSeconds: Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1000)), files: state.fileNames || [], schemaVersion: Engine.SCHEMA_VERSION, rulesVersion: state.sourceSummary?.rulesVersion || Engine.RULES_VERSION, results: state.results, cbcfByGsm: state.cbcfByGsm, sourceSummary: state.sourceSummary, duplicateRecords: duplicates, ignoredList: state.ignoredList || [] };
   }
   // Salva o estado atual da auditoria no armazenamento local.
   async function persistAudit() {
@@ -341,10 +341,10 @@
       select.replaceChildren(new Option(state.restoredFromHistory || state.readOnlyHistory ? "Auditoria aberta do histórico" : "Auditoria atual", ""));
       records.filter(record => record.id !== state.auditId).forEach(record => {
         const date = new Date(record.updatedAt || record.createdAt);
-        const statusLabel = record.status === "complete" ? "concluída" : record.status === "review" ? "revisão necessária" : ["running", "paused"].includes(record.status) ? "interrompida" : "pendente";
-        const label = (Number.isNaN(date.getTime()) ? "Auditoria" : date.toLocaleString("pt-BR")) + " · " + statusLabel + " · " + (record.resultCount ?? record.results?.length ?? 0) + " vendas";
+        const label = (Number.isNaN(date.getTime()) ? "Auditoria" : date.toLocaleString("pt-BR")) + " · " + (Engine.situationLabel(record.situation) || "salva") + " · " + (record.resultCount ?? record.results?.length ?? 0) + " vendas";
         select.add(new Option(label, record.id));
       });
+      fillOldSituations(records.filter(record => !record.situation && record.id !== state.auditId), select);
       if (centralToken) {
         try {
           const remoteRecords = await centralRequest("/api/audits");
@@ -353,7 +353,7 @@
             if (record.id === state.auditId || localIds.has(record.id)) return;
             const date = new Date(record.updated_at || record.created_at);
             const label = (Number.isNaN(date.getTime()) ? "Auditoria central" : date.toLocaleString("pt-BR")) +
-              " · " + (record.status === "complete" ? "concluída" : record.status === "review" ? "revisão necessária" : "central") +
+              " · " + (record.status === "complete" ? "concluída" : record.status === "review" ? "concluída, com pendentes" : "faltam consultas no CBCF") +
               " · " + (record.total_sales || 0) + " vendas · servidor";
             select.add(new Option(label, record.id));
           });
@@ -369,11 +369,28 @@
       return [];
     }
   }
+  // Auditorias salvas por versões anteriores: calcula a situação uma vez, em segundo plano, e guarda só no índice.
+  let fillingSituations = false;
+  async function fillOldSituations(records, select) {
+    if (fillingSituations || !records.length) return;
+    fillingSituations = true;
+    try {
+      for (const record of records) {
+        const audit = await auditStore.get(record.id);
+        if (!audit) continue;
+        const situation = Engine.auditSituation(Engine.migrateAuditRecord(audit).results, audit.cbcfByGsm);
+        await auditStore.saveSituation(record, situation);
+        const option = [...select.options].find(item => item.value === record.id);
+        if (option) option.textContent = option.textContent.replace(" · salva · ", " · " + Engine.situationLabel(situation) + " · ");
+      }
+    } catch (error) { console.warn("Não foi possível completar a situação das auditorias salvas.", error); }
+    finally { fillingSituations = false; }
+  }
   // Situação da auditoria ao lado do histórico (muda junto com o botão de retomada).
   function renderAuditState() {
     const stateLabel = $("#table-state");
     if (stateLabel) {
-      const auditLabels = { running: "AUDITORIA EM ANDAMENTO", paused: "AUDITORIA PAUSADA", review: "REVISÃO NECESSÁRIA", complete: "AUDITORIA CONCLUÍDA" };
+      const auditLabels = { running: "AUDITORIA EM ANDAMENTO", paused: "FALTA CONSULTAR O CBCF", review: "CONCLUÍDA, COM PENDENTES", complete: "AUDITORIA CONCLUÍDA" };
       stateLabel.textContent = !state.analyzed ? "AGUARDANDO ARQUIVOS"
         : state.readOnlyHistory ? "HISTÓRICO · REGRAS ANTERIORES (SOMENTE LEITURA)"
         : (auditLabels[state.auditStatus] || "DADOS IMPORTADOS");
@@ -448,12 +465,12 @@
   }
   // Define o status final com base nas pendências.
   function finalAuditStatus(pendingReview) {
-    if (hasResumableAuditRows()) return "paused";
+    if (Engine.auditSituation(state.results, state.cbcfByGsm).missing) return "paused";
     return pendingReview ? "review" : "complete";
   }
   // Define a etapa final apresentada ao usuário.
   function finalAuditStage(pendingReview, pendingCbcf = 0) {
-    if (hasResumableAuditRows()) {
+    if (Engine.auditSituation(state.results, state.cbcfByGsm).missing) {
       return "Arquivos conciliados. " + pendingReview +
         " registro(s) continuam pendentes para revisão; " + pendingCbcf +
         " consulta(s) CBCF podem ser retomadas.";
@@ -461,7 +478,7 @@
     if (pendingReview) {
       return "Conciliação e consultas encerradas. " + pendingReview +
         " registro(s) continuam pendentes para revisão manual; " + pendingCbcf +
-        " venda(s) ainda não têm decisão CBCF final.";
+        " venda(s) ainda não têm decisão CBCF final" + (hasResumableAuditRows() ? " (há vendas no prazo dos 15 dias: veja a Agenda)." : ".");
     }
     return "Conciliação e validações concluídas. Não há registros pendentes.";
   }
@@ -498,6 +515,10 @@
       state.duplicateRecords = (Array.isArray(audit.duplicateRecords) ? audit.duplicateRecords : [])
         .filter(item => !window.TelecelAuditMatch.isNonAuditableOperation(item));
       state.cbcfByGsm = audit.cbcfByGsm || {};
+      if (["running", "paused"].includes(audit.status) && !state.readOnlyHistory) state.auditStatus = finalAuditStatus(state.results.some(row => categoryOf(row) === "pending"));
+      state.saleItems = Array.isArray(audit.saleItems) ? audit.saleItems : [];
+      state.reimbursementSheet = Array.isArray(audit.reimbursementSheet) ? audit.reimbursementSheet : [];
+      refreshReimbursement();
       state.analyzed = state.results.length > 0; state.datasysFile = null; state.thallesFile = null;
       state.category = "all"; state.search = ""; state.visibleLimit = 100; state.selectedSale = null;
       $("#sales-search").value = "";
@@ -523,6 +544,7 @@
   const Report = window.TelecelAuditReport;
   const Followup = window.TelecelAuditFollowup;
   const Ranking = window.TelecelAuditRanking;
+  const Reimbursement = window.TelecelAuditReimbursement;
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
   const parseDateOnly = value => window.TelecelAuditMatch.parseDateOnly(value);
@@ -531,10 +553,45 @@
     Engine.validateUploadFile(file);
     await ensureXlsx();
     const buffer = new Uint8Array(await file.arrayBuffer());
+    if (/\.xls[xm]?$/i.test(file.name) && isReimbursementFile(buffer)) throw new Error(file.name + " é a tabela da TIM ou a planilha de reembolsos. Use o cartão \"Tabela TIM ou reembolsos\".");
     return Engine.readWorkbook(XLSX, buffer, file.name, source);
   }
+  const isReimbursementFile = bytes => { try { return Boolean(Reimbursement.detect(XLSX, bytes)); } catch (_) { return false; } };
+  // ADM/Price e Price Back: recalcula para a auditoria da tela e atualiza o cartão. Não muda o resultado das vendas.
+  function refreshReimbursement() {
+    state.reimbursement = Reimbursement.build({ results: state.results, items: state.saleItems, sheet: state.reimbursementSheet, tables: state.priceTables });
+    const latest = state.priceTables.map(table => table.start).sort().pop();
+    const text = state.reimbursementSheet.length ? "Planilha de reembolsos: " + state.reimbursementSheet.length + (state.reimbursementSheet.length === 1 ? " item" : " itens") : latest ? "Tabela TIM de " + Reimbursement.brDate(latest) : "";
+    $("#reimbursement-file-name").textContent = text || "Selecionar arquivo";
+    $('label[for="reimbursement-file"]').classList.toggle("is-ready", Boolean(text));
+    $("#reimbursement-source-state").textContent = text || "Sem tabela";
+  }
+  // Pode ser importada antes ou depois da conferência: a auditoria e as consultas do CBCF continuam como estão.
+  async function receiveReimbursementFile(file) {
+    if (!file) return;
+    Engine.validateUploadFile(file);
+    await ensureXlsx();
+    const read = Reimbursement.readFile(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
+    if (read.kind === "tabela") {
+      state.priceTables = [...state.priceTables.filter(table => table.start !== read.table.start), read.table];
+      try { state.priceTables = await auditStore.priceTables({ ...read.table, savedAt: new Date().toISOString() }); }
+      catch (error) { console.warn("A tabela vale só até fechar o app.", error); }
+    } else state.reimbursementSheet = read.items;
+    refreshReimbursement();
+    if (state.analyzed) { renderRows(); await persistAudit(); }
+    const done = state.analyzed ? " " + state.reimbursement.linked + " aparelho(s) e acessório(s) desta auditoria com ADM/Price e Price Back." : "";
+    const old = state.analyzed && state.saleItems.length === 0 && read.kind === "tabela" ? " Esta auditoria foi salva sem os valores do Datasys; importe os relatórios de novo para calcular." : "";
+    showToast((read.kind === "tabela" ? "Tabela TIM de " + Reimbursement.brDate(read.table.start) + " guardada." : "Planilha de reembolsos lida.") + done + old);
+  }
+  $("#reimbursement-file")?.addEventListener("change", event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    receiveReimbursementFile(file).catch(error => showToast(error.message));
+  });
   // Guarda o relatório escolhido (botão ou arrastado) e atualiza o cartão dele.
   function setReportFile(source, file) {
+    if (state.analyzed) state.reimbursementSheet = [];
+    state.saleItems = [];
     const id = source === "Datasys" ? "datasys-file" : "thalles-file";
     $("#" + id + "-name").textContent = file ? file.name : "Selecionar arquivo";
     $('label[for="' + id + '"]').classList.toggle("is-ready", Boolean(file));
@@ -552,6 +609,7 @@
     state.auditStatus = "idle";
     state.auditCreatedAt = null; state.restoredFromHistory = false; state.auditUpdatedAt = null;
     const historySelect = $("#audit-history"); if (historySelect) historySelect.value = "";
+    refreshReimbursement();
     updateDashboard();
     $("#import-status").textContent = state.datasysFile && state.thallesFile
       ? "Os dois relatórios foram selecionados. Clique em Conferir vendas."
@@ -592,7 +650,7 @@
   async function receiveDroppedFiles(files) {
     if (!files.length) return;
     if (state.auditStatus === "running" || state.cbcfRun?.running) { showToast("Espere a auditoria em andamento terminar para trocar os relatórios."); return; }
-    if (files.length > 2) { showToast("Solte só os dois relatórios: Datasys e Thalles."); return; }
+    if (files.length > 3) { showToast("Solte só os relatórios Datasys e Thalles e, se quiser, a tabela da TIM ou a planilha de reembolsos."); return; }
     showToast("Reconhecendo os relatórios...");
     await ensureXlsx();
     const found = {}, problems = [];
@@ -600,18 +658,23 @@
       let source = "";
       try {
         Engine.validateUploadFile(file);
-        source = Engine.detectReportSource(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        source = /\.xls[xm]?$/i.test(file.name) && isReimbursementFile(bytes) ? "Reembolsos" : Engine.detectReportSource(XLSX, bytes, file.name);
         if (!source) problems.push("Não reconheci " + file.name + ". Use os botões para escolher o relatório.");
       } catch (error) { problems.push(error.message); }
       if (source && found[source]) problems.push("Os dois arquivos parecem ser do " + source + ".");
       else if (source) found[source] = file;
     }
     if (problems.length) { showToast(problems.join(" ")); return; }
+    const extra = found.Reembolsos;
+    delete found.Reembolsos;
     Object.entries(found).forEach(([source, file]) => {
       $(source === "Datasys" ? "#datasys-file" : "#thalles-file").value = "";
       setReportFile(source, file);
     });
-    showToast(Object.keys(found).join(" e ") + (files.length > 1 ? " reconhecidos." : " reconhecido."));
+    if (extra) await receiveReimbursementFile(extra);
+    if (!Object.keys(found).length) return;
+    if (!extra) showToast(Object.keys(found).join(" e ") + (files.length > 1 ? " reconhecidos." : " reconhecido."));
     if (!$("#analyze-files").disabled) $("#analyze-files").focus({ preventScroll: true });
     $(".import-workspace").scrollIntoView({ block: "center" });
   }
@@ -867,6 +930,13 @@
     });
     renderDetail(state.results.find(row => String(row.id) === state.selectedSale) || null);
   }
+  function reimbursementFields(sale, field) {
+    const entries = state.reimbursement?.bySale.get(String(sale.id));
+    if (!entries) return "";
+    const values = Reimbursement.valuesOf(entries);
+    return field("REEMBOLSO TIM", values.type || "Não definido") + field("PRICE BACK", Reimbursement.formatMoney(values.priceBack)) +
+      field("VALOR PRICE", values.type === "ADM" ? "Não se aplica (ADM)" : Reimbursement.formatMoney(values.price)) + field("ORIGEM DO REEMBOLSO", values.origin, "wide");
+  }
   function renderDetail(selected) {
     const detail = $("#sale-detail");
     // A mesma venda redesenhada (ex.: chegou resultado do CBCF): mantém a rolagem e o que está sendo digitado.
@@ -913,6 +983,7 @@
       copyField(serialLabel(selected).toUpperCase(), selected.imei, "Não informado")+
       field("PLANO", selected.plan || "Não informado", "wide")+
       field("TIPO DE OPERAÇÃO", (selected.primaryOperation && selected.primaryOperation !== selected.operation ? selected.primaryOperation + " · " : "") + (Engine.operationLabel(selected.operation) || "Não informado"), "wide")+
+      reimbursementFields(selected, field)+
       ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · "), "wide") : '')+
       field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText, "wide")+
       (selected.cbcfRequired && Report.cbcfDecisionEvidence(selected) ? field("EVIDÊNCIA CBCF", Report.cbcfDecisionEvidence(selected), "wide") : '')+
@@ -998,12 +1069,14 @@
       state.thallesAllRows = audit.thallesRows;
       state.pendingRows = [];
       state.results = audit.results;
+      state.saleItems = Reimbursement.saleItems(audit.results, audit.datasysRows);
       state.duplicateRecords = audit.duplicateRecords;
       state.ignoredList = Array.isArray(audit.ignoredList) ? audit.ignoredList : [];
       state.sourceSummary = { ...summary, datasysSheet: datasysFile.sheets[0].sheetName };
       state.cbcfByGsm = {};
       state.cbcfBatchId = null; state.cbcfRun = null; state.readOnlyHistory = false;
       state.analyzed = true;
+      refreshReimbursement();
       state.auditId = makeAuditId(); state.auditCreatedAt = new Date().toISOString(); state.auditStatus = "running"; state.auditRevision = 1;
       state.restoredFromHistory = false; state.auditUpdatedAt = null;
       state.fileNames = [state.datasysFile.name, state.thallesFile.name]; state.importOpen = false;
@@ -1134,6 +1207,10 @@
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     sheet["!cols"] = headers.map(key => ({ wch: key === "Motivo / evidência" ? 58 : key === "Ação recomendada" ? 62 : key === "Cruzamento" ? 48 : key === "Observação do usuário" ? 38 : Math.min(36, Math.max(14, key.length + 3)) }));
     applyWorksheetAutoFilter(sheet);
+    headers.forEach((name, column) => {
+      if (!["Valor Price", "Valor Price Back"].includes(name)) return;
+      rows.forEach((_, index) => { const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: column })]; if (cell?.t === "n") cell.z = '"R$" #,##0.00;-"R$" #,##0.00'; });
+    });
     if (sourceRows) applyStatusStyles(sheet, headers, sourceRows);
     return sheet;
   }
@@ -1144,10 +1221,11 @@
     catch (error) { exportStatus("Não foi possível preparar o Excel: " + error.message); return; }
     if (!state.results.length) { exportStatus("Importe os relatórios antes de exportar a auditoria."); return; }
     const report = Report.buildFullReport({ results: state.results, mode, cbcfByGsm: state.cbcfByGsm,
-      previousById: state.previous, auditCreatedAt: state.auditCreatedAt });
+      previousById: state.previous, auditCreatedAt: state.auditCreatedAt, reimbursement: state.reimbursement });
     if (!report.rows.length) { exportStatus("Não há vendas nessa categoria para exportar."); return; }
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, salesSheet(report.headers, report.rows, report.source), report.sheetName);
+    if (report.reimbursement) XLSX.utils.book_append_sheet(workbook, salesSheet(report.reimbursement.headers, report.reimbursement.rows), report.reimbursement.name);
     addExcelUserGuide(workbook);
     await saveWorkbook(workbook, "auditoria-vendas-telecel-" + mode + ".xlsx");
   }
@@ -1161,7 +1239,7 @@
     }
     const report = Report.buildTwoSourceReport({ results: state.results, duplicateRecords: state.duplicateRecords,
       ignoredList: state.ignoredList, sourceSummary: state.sourceSummary, cbcfByGsm: state.cbcfByGsm,
-      previousById: state.previous, auditCreatedAt: state.auditCreatedAt });
+      previousById: state.previous, auditCreatedAt: state.auditCreatedAt, reimbursement: state.reimbursement });
     const workbook = XLSX.utils.book_new();
     report.sheets.forEach(item => {
       const sheet = item.kind === "summary"
@@ -1975,6 +2053,10 @@
   document.addEventListener("keydown", event => { if (event.key === "Tab") keyboardMode(true); }, true);
   document.addEventListener("pointerdown", () => keyboardMode(false), true);
   window.addEventListener("blur", () => keyboardMode(false));
+
+  // Tabelas de preços da TIM já guardadas neste computador.
+  if (auditStore) auditStore.priceTables().then(tables => { state.priceTables = tables; refreshReimbursement(); })
+    .catch(error => console.warn("Não foi possível abrir a tabela de preços guardada.", error));
 
   // Versão instalada (rodapé) e aviso de versão nova baixada com o app aberto. Só o aplicativo Windows tem a ponte.
   if (appVersion) $("#app-version").textContent = " · Versão " + appVersion;

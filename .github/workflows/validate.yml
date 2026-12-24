@@ -51,6 +51,8 @@ jobs:
         run: node tests/test_vendedor_provavel.js
       - name: Rules r24 (cut packages, dependents, ported line, store by seller)
         run: node tests/test_pendentes_r24.js
+      - name: TIM reimbursement by IMEI and saved audit status
+        run: node tests/test_reembolso.js
       - name: Test correction follow-up, comparison and 15-day agenda
         run: node tests/test_acompanhamento.js
 
@@ -64,3 +66,5 @@ jobs:
         run: python tests/ui_import_smoke.py
       - name: UI smoke test of correction follow-up and agenda (CBCF simulated)
         run: python tests/ui_followup_smoke.py
+      - name: UI smoke test (TIM reimbursement)
+        run: python tests/ui_reembolso_smoke.py

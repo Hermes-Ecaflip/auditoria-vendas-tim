@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.6.0.**
+**Versão do instalador: 1.7.0.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -155,6 +155,7 @@ src/                            Código da interface
   audit-products.js               Catálogo de aparelhos e acessórios TIM
   audit-report.js                 Excel exportado
   audit-followup.js               Correção, comparação entre auditorias e agenda
+  audit-reimbursement.js          ADM/Price e Price Back por IMEI (tabela semanal da TIM)
   audit-ranking.js                Ranking, texto da cobrança e resumo da gerência
   audit-pdf.js                    PDF de uma página
   audit-store.js                  Histórico local no navegador
