@@ -1179,6 +1179,7 @@
       }));
   }
   // Família do plano pelo nome, sem versão nem letra do catálogo (decisão de 22/12/2026: número diferente não é erro).
+  // No CBCF o titular aparece como "TIM Black Família Vip" e o dependente como "TIM Black Dependente" (telas de 24/12/2026).
   // [] quando o nome não diz a família (ex.: "Super Desc Fidel").
   function planKinds(value) {
     const text = plainText(value);
@@ -1188,7 +1189,8 @@
     if (/\bmulti\b/.test(text)) return ["black", "familia"];
     if (/familia/.test(text)) return ["familia"];
     if (/black/.test(text)) return ["black"];
-    return /\bmais\b/.test(text) ? ["mais"] : [];
+    // TIM Mais A, B, C e D também têm linhas dependentes: contam como plano família.
+    return /\bmais\b/.test(text) ? ["mais", "familia"] : [];
   }
   // A fidelização "Multa TIM Black" pode ser de qualquer plano Black, inclusive o Família.
   const reasonPlanKinds = reason => { const kinds = planKinds(reason); return kinds.includes("black") ? ["black", "familia", "mais"] : kinds; };
@@ -1204,7 +1206,7 @@
   // O Plano Tarifário é o de hoje: se o cliente mudou de plano depois da compra, o plano da venda fica em Terminadas.
   // waiting (sem consulta), confirmed, different (outro plano no dia da venda), changed (mudou depois da venda e o plano
   // da venda não aparece), recent (a venda mexeu no plano e o prazo de 15 dias está aberto: o CBCF pode não ter
-  // atualizado), similar (Black x Black Família, sem prova de qual era) ou unknown (consultou e não deu para ler tudo).
+  // atualizado) ou unknown (consultou e não deu para ler tudo).
   function linePlanCheck(row, batch = row?.cbcfBatch) {
     if (!row || !PRODUCT_KINDS.includes(row.eligibleKind) || row.fiberLine === true || row.cbcfRequired !== true && row.confirmPlan !== true) return null;
     if (!batch || batch.status === "error") return { status: "waiting", plan: "" };
@@ -1231,15 +1233,12 @@
     // Plano comum com fidelização que não diz a família ("Super Desc Fidel") não prova qual era o plano.
     const proves = atSale && (atSale.tab === "current" || atSale.finished) && (row.confirmPlan === true || reasonPlanKinds(atSale.reason).length > 0);
     if (changedLater && !proves) return { status: "changed", plan };
-    // Black x Black Família sem fidelização que diga o plano: pode ser só o jeito de o CBCF escrever. Conferir, não é erro provado.
-    const blackGroup = kinds => kinds.some(kind => ["black", "familia"].includes(kind));
-    if (blackGroup(current) && blackGroup(sold) && !(atSale && reasonPlanKinds(atSale.reason).length)) return { status: "similar", plan };
     return { status: "different", plan, proof: atSale ? atSale.reason + " de " + atSale.start.split("-").reverse().join("/") : "" };
   }
   function linePlanText(row) {
     const check = linePlanCheck(row);
     if (!check || row.confirmPlan !== true && ["waiting", "unknown"].includes(check.status)) return "";
-    return { similar: "Conferir se é Black ou Black Família; no CBCF: " + check.plan, recent: "Plano ainda diferente no CBCF: " + check.plan, waiting: "Aguardando o CBCF confirmar o plano da linha", confirmed: "Plano confirmado no CBCF: " + check.plan,
+    return { recent: "Plano ainda diferente no CBCF: " + check.plan, waiting: "Aguardando o CBCF confirmar o plano da linha", confirmed: "Plano confirmado no CBCF: " + check.plan,
       different: "Plano diferente no CBCF: " + check.plan, changed: "Mudou de plano depois da venda; hoje: " + check.plan, unknown: "Plano da linha não conferido no CBCF" }[check.status];
   }
   // Vai ao CBCF para conferir o plano da linha.
@@ -1652,12 +1651,6 @@
       return {
         reason: appendLineInfo("A venda foi lançada como " + (item.plan || "outro plano") + ", mas o CBCF ainda mostra a linha como " + linePlan.plan + ". O prazo de 15 dias está aberto e o CBCF pode atualizar." + duplicateNote),
         action: "Consultar o CBCF de novo depois do prazo. Se o plano continuar diferente, a venda vira erro."
-      };
-    }
-    if (linePlan?.status === "similar") {
-      return {
-        reason: appendLineInfo("A venda foi lançada como " + item.plan + " e no CBCF a linha aparece como " + linePlan.plan + ". Falta confirmar se é o mesmo plano." + duplicateNote),
-        action: "Abrir a linha no CBCF e conferir se ela é titular do Black Família ou do Black individual."
       };
     }
     if (linePlan && item.confirmPlan && linePlan.status !== "confirmed") {

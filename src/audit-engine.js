@@ -1169,7 +1169,6 @@
       return pending(CBCF_PENDING_LABELS[saleCheckStatus] || "Aguardando CBCF");
     }
     if (linePlan?.status === "recent") return pending("Plano ainda diferente no CBCF — consultar de novo depois dos 15 dias");
-    if (linePlan?.status === "similar") return pending("Black ou Black Família? Conferir o plano no CBCF");
     // Produto lançado em linha Dependente/Express/Fit: só aprova depois que o CBCF confirma esse plano.
     if (linePlan && row.confirmPlan && linePlan.status !== "confirmed") {
       if (!M.cbcfLookupIdentifier(row)) return pending("GSM ausente — sem ele o plano não é conferido no CBCF");

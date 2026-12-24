@@ -61,7 +61,7 @@ CLIENTS = {
     "1.170001": [contract("Fiber", "70000171", (*LIVE, "10/12/2026"))],
     "1.180001": [contract("Pós-Pago", "70000181", (*PLAN, "10/12/2026"), phone="(61) 90000-0018")],
     "1.190001": [contract("Pós-Pago", "70000191", phone="(61) 90000-0019", plan="TIM Black Dependente")],
-    "1.200019": [contract("Pós-Pago", "70000201", (*PLAN, "10/12/2026"), phone="(61) 90000-0020", plan="TIM Black Familia 9 0")],
+    "1.200019": [contract("Pós-Pago", "70000201", (*PLAN, "10/12/2026"), phone="(61) 90000-0020", plan="TIM Black Família Vip")],
     "1.100010": [contract("Pós-Pago", "70000101", phone="(61) 90000-0010")],
     "1.100011": [contract("Pós-Pago", "70000111", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0011")],
 }
@@ -192,7 +192,7 @@ async def run() -> None:
     assert found == EXPECTED, "\n".join(f"{key}: {found.get(key)} esperado {EXPECTED[key]} · {checks.get(key, {}).get('label')}" for key in EXPECTED if found.get(key) != EXPECTED[key])
     assert checks["v2"]["evidence"]["associationMethod"] == "unique_fiber_fidelity_in_window", checks["v2"]
     plans = {sale_id: item.get("tariffPlan") for result in response["results"] for item in result.get("contracts", []) for sale_id in item["matchedSaleIds"]}
-    assert (plans["v18"], plans["v19"], plans["v20"]) == ("TIM Black A 9 0", "TIM Black Dependente", "TIM Black Familia 9 0"), plans
+    assert (plans["v18"], plans["v19"], plans["v20"]) == ("TIM Black A 9 0", "TIM Black Dependente", "TIM Black Família Vip"), plans
     assert "Multa TIM Controle de 10/12/2026" in checks["v9"]["label"], checks["v9"]
     print("Robô do CBCF: lista de cadastros, Fibra, número portado e cliente sem a linha passaram.")
 
