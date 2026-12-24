@@ -123,7 +123,8 @@
       if (!M.cbcfNeedsQuery(row) || row.cbcfSaleCheck?.status && row.cbcfSaleCheck.status !== "pending") return;
       if (!evidence || !M.isCbcfApprovalStatus(check.status)) return;
       if (["gsm", "cpfCnpj", "contract"].some(key => digits(row[key]) !== sale[key])) return;
-      if (["saleDate", "packageDate", "eligibleKind"].some(key => String(row[key] || "") !== sale[key])) return;
+      // Fibra: a data do pacote só amplia o começo do prazo; a data da fidelização é conferida logo abaixo.
+      if (["saleDate", "packageDate", "eligibleKind"].some(key => !(key === "packageDate" && row.eligibleKind === "fibra") && String(row[key] || "") !== sale[key])) return;
       const start = row.packageDate || row.saleDate;
       if (![start, evidence.fidelityStart].every(isIso) || evidence.fidelityStart < start || evidence.fidelityStart > windowEndOf(row)) return;
       if (M.fidelityReasonCompatible(row.eligibleKind, evidence.fidelityReason) !== true) return;
@@ -180,7 +181,7 @@
   function windowEndOf(row) {
     const saved = row.cbcfSaleCheck?.evidence?.windowEnd;
     if (isIso(saved)) return saved;
-    const start = row.packageDate || row.saleDate;
+    const start = row.eligibleKind === "fibra" ? row.saleDate : row.packageDate || row.saleDate;
     return isIso(start) ? addDays(start, WINDOW_DAYS - 1) : "";
   }
   // Vendas já consultadas que ainda esperam a fidelização certa aparecer no CBCF.

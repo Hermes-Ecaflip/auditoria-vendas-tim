@@ -123,6 +123,16 @@ test("situação no histórico: esperar o prazo de 15 dias não deixa a auditori
   assert.equal(label([]), "concluída");
 });
 
+test("Fibra: o pacote até 15 dias antes da venda abre o prazo da fidelização; nas outras vendas, até 3 dias", () => {
+  const TH = ["ID DO PACOTE", "Protocolo", "MSISDN", "CPF", "Operação", "Plano", "IMEI", "Status", "Loja", "Data da transação"];
+  const packageDate = (kind, plan, modality, day) => Engine.runAudit({
+    datasysSheet: { sheetName: "RELTOTALATIVACOES", matrix: [DS, sale(7, "", plan, { date: "10/12/2026", modality, imei: " " })] },
+    thallesSheets: [{ sheetName: "pacotes", matrix: [TH, ["770007", "1-907", gsm(7), cpf(7), kind, plan, "", "green", "LOJA TESTE", day]] }] }).results[0].packageDate;
+  assert.equal(packageDate("ativ_fibra_pf", "TIM FIBRA 1GB P 24", "ATIVAÇÃO LIVE TIM", "2026-12-04"), "2026-12-04");
+  assert.equal(packageDate("ativ_pos_fat", "TIM BLACK A", "ATIVAÇÃO PÓS PURO", "2026-12-04"), undefined);
+  assert.equal(packageDate("ativ_pos_fat", "TIM BLACK A", "ATIVAÇÃO PÓS PURO", "2026-12-08"), "2026-12-08");
+});
+
 let failed = 0;
 cases.forEach(([title, fn]) => { try { fn(); console.log("ok - " + title); } catch (error) { failed += 1; console.log("FALHOU - " + title + "\n" + error.stack.split("\n").slice(0, 16).join("\n")); } });
 console.log((cases.length - failed) + "/" + cases.length + " testes de reembolso e situação passaram.");

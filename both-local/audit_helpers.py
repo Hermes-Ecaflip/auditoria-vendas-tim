@@ -197,13 +197,13 @@ def row_kind_compatible(sale_kind: Any, cells: list[Any]) -> bool:
     return True
 
 
-# Status "Cancelado" na lista de contratos do CBCF (Telefone | Código do Contrato | Status).
+# Status "Cancelado" ou "Desativado" na lista de contratos do CBCF (Telefone | Código do Contrato | Status).
 # Regra 18: cancelamento ainda não tem regra da gerência — nunca vira erro nem aprovação.
-_CANCELLED_STATUS = re.compile(r"^cancelad[oa]s?\b")
+_CANCELLED_STATUS = re.compile(r"^(?:cancelad|desativad)[oa]s?\b")
 
 
 def contract_row_cancelled(cells: list[Any]) -> bool:
-    """True quando alguma célula da linha do contrato é um status de cancelamento ("Cancelado")."""
+    """True quando alguma célula da linha do contrato é um status de linha encerrada ("Cancelado" ou "Desativado")."""
     return any(_CANCELLED_STATUS.match(_plain(cell)) for cell in (cells or []))
 
 
@@ -256,6 +256,14 @@ def classify_contract_headings(headings: list[Any]) -> str:
         if any(term in text for term in ("pos-pago", "pre-pago", "cliente movel", "dados do cliente movel", "cliente controle")):
             return "mobile"
     return "unknown"
+
+
+def classify_contract_page(headings: list[Any], text: Any = "") -> str:
+    """Tipo do contrato pelos títulos; sem título reconhecido, pela linha "Dados do Cliente Fiber/Pós-Pago" da tela."""
+    found = classify_contract_headings(headings)
+    if found != "unknown":
+        return found
+    return classify_contract_headings([line for line in str(text or "").splitlines() if "dados do cliente" in _plain(line)])
 
 
 # Telefone escrito na página do contrato (com ou sem parênteses, hífen ou espaço).
@@ -326,6 +334,31 @@ def associate_client_pages(
         if target is not None:
             method = "unique_phone_row" if len(mobile_sales) == 1 else "unique_line_contract"
             links.append((target["rowIndex"], sorted(sale["saleId"] for sale in mobile_sales), method))
+    return links
+
+
+def associate_accounts_by_line(
+    pages: list[dict[str, Any]], sales: list[dict[str, Any]], gsm: Any
+) -> list[tuple[int, list[str], str]]:
+    """Associação pelos cadastros do CPF/CNPJ, quando a busca pelo GSM não achou a linha.
+
+    Igual a associate_client_pages, mas a linha móvel só vale com o telefone da venda (ou o número portado) na
+    tela: o cadastro pode ter outra linha, que não é a vendida.
+    """
+    shown = {page["rowIndex"]: page.get("text") for page in pages or []}
+    links = [link for link in associate_client_pages(pages, sales, gsm)
+             if link[2] in {"exact_contract_in_page", "unique_fiber_row"} or page_shows_gsm(shown.get(link[0]), gsm)]
+    if any(page.get("error") for page in pages or []):
+        return links
+    linked = {sale_id for _, ids, _ in links for sale_id in ids}
+    for sale in sales or []:
+        if sale["saleId"] in linked or sale.get("saleKind") not in MOBILE_SALE_KINDS or not linkable_sale(sale):
+            continue
+        if sale.get("portability") is not True or not sale.get("portedGsm"):
+            continue
+        hits = [page for page in pages if page.get("contractType") == "mobile" and page_shows_gsm(page.get("text"), sale["portedGsm"])]
+        if len(hits) == 1:
+            links.append((hits[0]["rowIndex"], [sale["saleId"]], "unique_phone_row"))
     return links
 
 
@@ -417,6 +450,18 @@ def fidelity_window_bounds(sale_date: date) -> tuple[date, date]:
     return sale_date, sale_date + timedelta(days=FIDELITY_WINDOW_DAYS - 1)
 
 
+def fidelity_window(sale: dict[str, Any], sale_date: date) -> tuple[date, date]:
+    """Primeiro e último dia aceitos para o início da fidelização desta venda.
+
+    Fibra: a fidelização nasce na instalação, que pode vir antes da baixa no Datasys. Vale da data do pacote
+    (até 15 dias antes da venda) até 15 dias contando da venda.
+    """
+    package_date = parse_audit_date(sale.get("packageDate"))
+    if sale.get("saleKind") in FIBER_SALE_KINDS and package_date and 1 <= (sale_date - package_date).days <= FIDELITY_WINDOW_DAYS:
+        return package_date, fidelity_window_bounds(sale_date)[1]
+    return fidelity_window_bounds(fidelity_window_base(sale, sale_date))
+
+
 def fidelity_reason_text(row: dict[str, Any]) -> str:
     """Motivo e categoria da linha de fidelização, juntos, para classificar a compatibilidade."""
     parts = []
@@ -463,7 +508,7 @@ def _evaluate_fidelity_rows(
     sale: dict[str, Any], sale_date: date, rows: list[dict[str, Any]], consulted_on: date, base_evidence: dict[str, Any]
 ) -> tuple[str, str, dict[str, Any]]:
     """Aplica a janela de 15 dias e a compatibilidade do motivo às linhas de fidelização de um contrato comprovado."""
-    window_start, window_end = fidelity_window_bounds(fidelity_window_base(sale, sale_date))
+    window_start, window_end = fidelity_window(sale, sale_date)
     window_closed = consulted_on > window_end
     evidence = {
         **base_evidence,
@@ -482,6 +527,8 @@ def _evaluate_fidelity_rows(
         active = [(row, start) for row, start in compatible if not fidelity_row_cancelled(row)]
         row, start = min(active or compatible, key=lambda item: item[1])
         day = (start - window_start).days + 1
+        if day > FIDELITY_WINDOW_DAYS:  # Fibra com pacote anterior: conta da venda
+            day = (start - sale_date).days + 1
         reason = fidelity_reason(row) or fidelity_reason_text(row)
         evidence.update(fidelityStart=start.isoformat(), fidelityReason=reason, fidelityDay=day)
         if not active:
@@ -541,6 +588,13 @@ def _evaluate_fidelity_rows(
     )
 
 
+def _fidelity_tables(contract: dict[str, Any]) -> list[dict[str, Any]]:
+    """Tabelas de fidelização lidas nas abas Correntes e Terminadas."""
+    data = contract.get("fidelities")
+    tabs = [data.get(tab) for tab in ("current", "terminated")] if isinstance(data, dict) else []
+    return [table for tab in tabs if isinstance(tab, list) for table in tab if isinstance(table, dict) and isinstance(table.get("rows"), list)]
+
+
 def evaluate_sale_checks(
     expected_sales_by_gsm: dict[str, list[dict[str, Any]]],
     results_by_gsm: dict[str, dict[str, Any]],
@@ -584,17 +638,23 @@ def evaluate_sale_checks(
                 continue
             sale_matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
             if gsm_result.get("lookup") == "document" and not sale_matches:
-                # Venda de Fibra sem GSM, consultada só pelo CPF/CNPJ (regra 15). A regra 8 exige GSM + CPF para
-                # concluir ausência, e a instalação da Fibra pode demorar a aparecer no CBCF: nunca vira erro aqui.
+                # Venda de Fibra: a busca pelo CPF/CNPJ é a busca completa (regra 15). Sem nenhum cadastro, a venda com
+                # telefone continua como erro (decisão de 17/12/2026); a venda sem telefone continua pendente (G9).
                 person_searches = gsm_result.get("personSearches") or []
+                confirmed = all(search.get("noResultConfirmed") is True for search in person_searches)
                 if not person_searches or any(search.get("status") != "completed" for search in person_searches):
-                    sale_checks.append(_check(sale, "person_search_incomplete", "Fibra sem GSM: a pesquisa pelo CPF/CNPJ não foi concluída"))
+                    sale_checks.append(_check(sale, "person_search_incomplete", "Fibra: a pesquisa pelo CPF/CNPJ não foi concluída"))
                 elif any(int(search.get("clientCount") or 0) > 0 for search in person_searches):
-                    sale_checks.append(_check(sale, "person_records_unlinked", "Fibra sem GSM: o CPF/CNPJ tem cadastro no CBCF, mas nenhuma conta de Fibra pôde ser associada com segurança à venda; conferir manualmente"))
-                elif all(search.get("noResultConfirmed") is True for search in person_searches):
-                    sale_checks.append(_check(sale, "fiber_document_not_found", "Nenhum contrato de Fibra pelo CPF/CNPJ; a venda não tem GSM para a busca complementar — consultar de novo ou conferir"))
+                    sale_checks.append(_check(sale, "person_records_unlinked", "Fibra: o CPF/CNPJ tem cadastro no CBCF, mas nenhuma conta de Fibra pôde ser associada com segurança à venda; conferir manualmente"))
+                elif sale.get("gsm"):
+                    sale_checks.append(_check(sale, "no_contract_found" if confirmed else "line_not_found", "Nenhum cadastro no CBCF pelo CPF/CNPJ do cliente da Fibra" + (" (ausência confirmada)" if confirmed else " (busca concluída, sem mensagem explícita de ausência)")))
+                elif confirmed:
+                    sale_checks.append(_check(sale, "fiber_document_not_found", "Nenhum contrato de Fibra pelo CPF/CNPJ — consultar de novo ou conferir"))
                 else:
-                    sale_checks.append(_check(sale, "search_result_unrecognized", "Fibra sem GSM: a busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                    sale_checks.append(_check(sale, "search_result_unrecognized", "Fibra: a busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                continue
+            if gsm_result.get("status") == "no_contract_found" and not sale_matches and gsm_result.get("clientList") is True:
+                sale_checks.append(_check(sale, "contract_not_found_in_client_pages", "O CBCF listou cadastros para esta venda e nenhum contrato pôde ser associado com segurança; conferir manualmente"))
                 continue
             if gsm_result.get("status") == "no_contract_found" and not sale_matches:
                 person_searches = gsm_result.get("personSearches") or []
@@ -619,7 +679,7 @@ def evaluate_sale_checks(
             if not expected_contract:
                 if not (len(matches) == 1 and matches[0].get("associationMethod") in {
                     "unique_gsm_single_sale", "unique_portability_gsm_single_sale", "unique_phone_row", "unique_fiber_row",
-                    "unique_line_contract", "unique_fiber_row_by_document",
+                    "unique_line_contract", "unique_fiber_row_by_document", "unique_fiber_fidelity_in_window",
                 }):
                     sale_checks.append(_check(sale, "sale_contract_missing", "Número do contrato não veio no relatório e não foi possível provar um contrato CBCF único para a venda"))
                     continue
@@ -651,7 +711,12 @@ def evaluate_sale_checks(
                 sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); contrato móvel não comprova Fibra", base_evidence))
                 continue
             if contract.get("contractCancelled") is True:
-                sale_checks.append(_check(sale, "contract_cancelled", "Contrato associado à venda consta como cancelado no CBCF — regra de cancelamento aguardando a gerência", {**base_evidence, "contractCancelled": True}))
+                # A fidelização lida acompanha a explicação, mas não aprova: a linha já foi encerrada (regra 18).
+                rows = [row for table in _fidelity_tables(contract) for row in table["rows"] if isinstance(row, dict)]
+                created = [f"{fidelity_reason(row) or fidelity_reason_text(row) or 'sem motivo'} de {_format_date(fidelity_period(row)[0])}"
+                           for row in rows if fidelity_period(row)[0]]
+                detail = "; fidelização no contrato: " + ", ".join(created[:3]) if created else ""
+                sale_checks.append(_check(sale, "contract_cancelled", "A linha da venda foi localizada, mas o contrato consta como desativado ou cancelado no CBCF" + detail, {**base_evidence, "contractCancelled": True}))
                 continue
             if contract.get("status") != "completed":
                 sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta", base_evidence))
@@ -659,17 +724,10 @@ def evaluate_sale_checks(
             if not sale_date:
                 sale_checks.append(_check(sale, "sale_date_missing", "Contrato identificado; data da venda não foi reconhecida", base_evidence))
                 continue
-            fidelity_data = contract.get("fidelities", {})
-            fidelity_rows: list[dict[str, Any]] = []
-            for tab in ("current", "terminated"):
-                tables = fidelity_data.get(tab, []) if isinstance(fidelity_data, dict) else []
-                if isinstance(tables, list):
-                    for table in tables:
-                        if isinstance(table, dict) and isinstance(table.get("rows"), list):
-                            fidelity_rows.extend(row for row in table["rows"] if isinstance(row, dict))
+            fidelity_rows = [row for table in _fidelity_tables(contract) for row in table["rows"] if isinstance(row, dict)]
             if not fidelity_rows:
                 empty = contract.get("fidelityTabsEmptyConfirmed") or {}
-                window_start, window_end = fidelity_window_bounds(fidelity_window_base(sale, sale_date))
+                window_start, window_end = fidelity_window(sale, sale_date)
                 if not (empty.get("current") is True and empty.get("terminated") is True):
                     sale_checks.append(_check(sale, "fidelity_read_incomplete", "Abas de fidelização sem linhas e sem mensagem explícita de vazio", base_evidence))
                 elif consulted_on <= window_end:

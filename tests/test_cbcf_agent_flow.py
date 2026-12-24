@@ -182,16 +182,25 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(self.checks(response)["f3"]["status"], "person_records_unlinked")
 
     def test_mobile_and_fiber_sales_on_the_same_gsm_are_linked_separately(self):
-        cbcf = FakeCBCF(by_gsm={GSM: [
+        accounts = [
             mobile_account(fidelities=[fidelity("11/11/2026", "Fidelização de plano")]),
             fiber_account(fidelities=[fidelity("13/11/2026", "Multa Fibra")]),
-        ]})
+        ]
+        cbcf = FakeCBCF(by_gsm={GSM: accounts}, by_document={CPF: accounts})
         response = self.run_batch(cbcf, {"gsms": [GSM], "sales": [sale("p1", "plano"), sale("f4", "fibra")]})
         checks = self.checks(response)
         self.assertEqual(checks["p1"]["status"], "fidelity_in_window", checks["p1"])
         self.assertEqual(checks["p1"]["evidence"]["associationMethod"], "unique_phone_row")
         self.assertEqual(checks["f4"]["status"], "fidelity_in_window", checks["f4"])
-        self.assertEqual(checks["f4"]["evidence"]["associationMethod"], "unique_fiber_row")
+        self.assertEqual(checks["f4"]["evidence"]["associationMethod"], "unique_fiber_row_by_document")
+
+    def test_fiber_with_a_phone_is_searched_only_by_document(self):
+        cbcf = FakeCBCF(by_document={CPF: [fiber_account(fidelities=[fidelity("12/11/2026", "Multa Fibra")])]})
+        response = self.run_batch(cbcf, {"gsms": [], "sales": [sale("f6", "fibra"), sale("f7", "fibra", document=CPF_NO_RECORD)]})
+        checks = self.checks(response)
+        self.assertEqual(checks["f6"]["status"], "fidelity_in_window", checks["f6"])
+        self.assertEqual(checks["f7"]["status"], "no_contract_found", "com telefone e sem nenhum cadastro, continua como erro")
+        self.assertNotIn("gsm", cbcf.searches, "a linha da Fibra não é pesquisada")
 
     def test_package_date_before_the_sale_starts_the_window(self):
         # Pacote do Thalles um dia antes do Datasys: a fidelização criada no dia do pacote comprova a venda.

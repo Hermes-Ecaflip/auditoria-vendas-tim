@@ -68,3 +68,5 @@ jobs:
         run: python tests/ui_followup_smoke.py
       - name: UI smoke test (TIM reimbursement)
         run: python tests/ui_reembolso_smoke.py
+      - name: CBCF robot against simulated pages
+        run: python tests/cbcf_telas_smoke.py

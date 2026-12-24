@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.1";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -866,7 +866,9 @@
       const byLine = contract.associationMethod === "unique_line_contract";
       const byPage = contract.associationMethod === "exact_contract_in_page";
       const byDocument = contract.associationMethod === "unique_fiber_row_by_document";
-      const linkMessage = linked && byDocument
+      const linkMessage = linked && contract.associationMethod === "unique_fiber_fidelity_in_window"
+        ? "Associação pela fidelização: o cliente tem mais de um contrato de Fibra e somente este tem a fidelização da venda no prazo."
+        : linked && byDocument
         ? "Associação pelo CPF/CNPJ: a busca pelo documento do cliente encontrou uma única conta de Fibra no CBCF. Contrato móvel não comprova Fibra."
         : linked && inferred
         ? "Associação conservadora: o lote contém uma venda para este GSM e o CBCF retornou um único contrato. O número do contrato não constava nos relatórios."
@@ -1436,9 +1438,10 @@
     // o vínculo considerar o GSM inteiro, mas a resposta só altera as vendas que precisavam de consulta.
     const validGsm = value => { const number = digits(value); return number.length >= 10 && number.length <= 13 ? number : ""; };
     const needingQuery = eligible.filter(row => M.cbcfNeedsQuery(row));
-    const gsms = [...new Set(needingQuery.map(row => validGsm(row.gsm)).filter(Boolean))];
-    // Regra 15: venda de Fibra sem GSM vai ao CBCF só pelo CPF/CNPJ, em lotes próprios (sem GSM).
-    const documentRows = needingQuery.filter(row => !validGsm(row.gsm) && M.cbcfLookupIdentifier(row) === "cpf");
+    // Regra 15: Fibra só é encontrada no CBCF pelo CPF/CNPJ: vai em lotes próprios, sem pesquisar o telefone.
+    const byDocument = row => M.cbcfLookupIdentifier(row) === "cpf";
+    const gsms = [...new Set(needingQuery.filter(row => !byDocument(row)).map(row => validGsm(row.gsm)).filter(Boolean))];
+    const documentRows = needingQuery.filter(byDocument);
     if (!gsms.length && !documentRows.length) {
       const counts = auditProgressCounts();
       const message = eligible.length
@@ -1468,12 +1471,12 @@
     let discarded = "";
     let loginStopped = false;
     try {
-      // Lotes de até 5 consultas: GSMs (com todas as vendas elegíveis do GSM) e, depois, Fibras sem GSM pelo CPF/CNPJ.
+      // Lotes de até 5 consultas: GSMs (com todas as vendas elegíveis do GSM) e, depois, Fibras pelo CPF/CNPJ.
       const chunks = [];
       const chunkSize = 5;
       for (let i = 0; i < gsms.length; i += chunkSize) {
         const chunkGsms = gsms.slice(i, i + chunkSize);
-        chunks.push({ gsms: chunkGsms, rows: eligible.filter(row => chunkGsms.includes(validGsm(row.gsm))) });
+        chunks.push({ gsms: chunkGsms, rows: eligible.filter(row => !byDocument(row) && chunkGsms.includes(validGsm(row.gsm))) });
       }
       for (let i = 0; i < documentRows.length; i += chunkSize) chunks.push({ gsms: [], rows: documentRows.slice(i, i + chunkSize) });
       const pendingQueryCount = chunks.reduce((sum, chunk) => sum + chunk.rows.length, 0);

@@ -41,6 +41,21 @@ def write_reports(folder: Path, sales: list[tuple]) -> tuple[str, str]:
     return str(folder / "datasys.xlsx"), str(folder / "thalles.csv")
 
 
+def write_fiber_reports(folder: Path) -> tuple[str, str]:
+    """Um plano e uma Fibra, os dois com telefone: a Fibra só pode ser procurada pelo CPF."""
+    folder.mkdir()
+    rows = [("61900007711", "90000071100", "Cliente Movel", "PV-7711", "TIM Black", "Ativação"),
+            ("61900007713", "90000071200", "Cliente Fibra", "PV-7712", "TIM Fibra 600M", "VENDA_FIBRA")]
+    _write_xlsx(folder / "datasys.xlsx", [["GSM", "CPF", "Nome Cliente", "Loja", "Vendedor", "Pedido", "Número Ordem Siebel", "Data Venda", "Plano", "Status", "Operação"]] + [
+        [gsm, document, name, "Loja Teste", "Ana Teste", order, order, "09/12/2026", plan, "Green", operation] for gsm, document, name, order, plan, operation in rows], "RelTotalAtivacoesExport")
+    with (folder / "thalles.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["GSM", "CPF", "Nome Cliente", "Loja", "Vendedor", "Protocolo", "Data Venda", "Plano", "Status", "Operação", "Histórico de Alterações"])
+        for gsm, document, name, order, plan, operation in rows:
+            writer.writerow([gsm, document, name, "Loja Teste", "Ana Teste", order, "09/12/2026", plan, "Green", operation, "alterado por Analista Ficticio em 09/12/2026 10:05 Documento liberado"])
+    return str(folder / "datasys.xlsx"), str(folder / "thalles.csv")
+
+
 async def run() -> None:
     sys.path.insert(0, str(ROOT / "desktop"))
     from static_server import LocalUiHandler
@@ -56,6 +71,7 @@ async def run() -> None:
                 page = await browser.new_page(viewport={"width": 1360, "height": 900}, reduced_motion="reduce")
                 errors: list[str] = []
                 sent: list[str] = []
+                lookups: list[tuple] = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))
 
@@ -67,6 +83,7 @@ async def run() -> None:
                         return await route.fulfill(json={"ok": True, "results": [], "saleChecks": [], "summary": {}})
                     body = json.loads(route.request.post_data or "{}")
                     checks = []
+                    lookups.append((body["gsms"], [sale["saleKind"] for sale in body["sales"]]))
                     for sale in body["sales"]:
                         sent.append(sale["gsm"][-1])
                         if sale["gsm"][-1] in "26":
@@ -98,6 +115,18 @@ async def run() -> None:
                 await page.wait_for_timeout(200)
                 assert "PENDÊNCIA" in await text("#bot-status"), "a checagem do CBCF apagou o resultado: " + await text("#bot-status")
                 assert sorted(sent) == ["1", "2", "6"], sent
+                # Fibra com telefone vai ao CBCF só pelo CPF, em lote próprio; o plano continua pela linha.
+                fiber_page, main_page = await browser.new_page(), page
+                await fiber_page.route("http://127.0.0.1:8765/**", cbcf)
+                await fiber_page.route("https://fonts.*/**", lambda route: route.abort())
+                await fiber_page.goto(main_page.url, wait_until="domcontentloaded")
+                lookups.clear()
+                page = fiber_page
+                await audit(write_fiber_reports(Path(directory) / "fibra"), 12)
+                assert lookups == [(["61900007711"], ["plano"]), ([], ["fibra"])], lookups
+                assert await text("#category-released-count") == "2", await text("#category-released-count")
+                page = main_page
+                await fiber_page.close()
                 # Primeira auditoria: não há com o que comparar.
                 await page.locator('.side-link[data-view="overview"]').click()
                 assert await page.locator("#followup-panel").is_visible() and not await page.locator("#comparison-block").is_visible()

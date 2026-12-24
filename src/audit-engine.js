@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.24-r24";
+  const RULES_VERSION = "2026.12.24-r25";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
@@ -1013,8 +1013,8 @@
     fidelity_active_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     no_fidelity_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     fidelity_cancelled: "Fidelização criada no prazo e depois cancelada — regra aguardando a gerência",
-    contract_cancelled: "Contrato cancelado no CBCF — regra de cancelamento aguardando a gerência",
-    fiber_document_not_found: "Fibra sem GSM: nenhum contrato pelo CPF — consultar de novo"
+    contract_cancelled: "Linha desativada ou cancelada no CBCF",
+    fiber_document_not_found: "Fibra: nenhum contrato pelo CPF — consultar de novo"
   };
   // Venda exigida no CBCF que ainda não pode ser enviada (motivo explícito em vez de "aguardando" sem fim).
   const CBCF_BLOCKED_LABELS = {
@@ -1397,7 +1397,8 @@
     if (row.transactionMatched !== true || !(row.sourceRows?.datasys || []).length || !row.saleDate) return "";
     return thRows.filter(isGreen).map(item => String(item.saleDateISO || item.createdDateISO || "").slice(0, 10)).filter(date => {
       const lead = day(row.saleDate) - day(date);
-      return lead >= 1 && lead <= PACKAGE_LEAD_DAYS;
+      // Fibra: a fidelização nasce na instalação, que pode vir antes da baixa no Datasys (até 15 dias).
+      return lead >= 1 && lead <= (row.eligibleKind === "fibra" ? 15 : PACKAGE_LEAD_DAYS);
     }).sort()[0] || "";
   }
 
@@ -2499,7 +2500,7 @@
       results.forEach(row => { if (digits(row.gsm) === gsm && saleIds.has(String(row.id))) row.cbcfBatch = evidence; });
       evidenceApplied += 1;
     });
-    // Fibra consultada só pelo CPF/CNPJ (sem GSM): a evidência fica na própria venda, não em cbcfByGsm.
+    // Fibra consultada só pelo CPF/CNPJ: a evidência fica na própria venda, não em cbcfByGsm.
     (Array.isArray(response.documentResults) ? response.documentResults : []).forEach(item => {
       const ids = (Array.isArray(item.saleIds) ? item.saleIds : []).map(String).filter(id => saleIds.has(id));
       if (!ids.length) return;

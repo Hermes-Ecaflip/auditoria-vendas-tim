@@ -90,7 +90,8 @@
     exact_contract: "número do contrato exato", exact_contract_in_page: "número do contrato na conta aberta",
     unique_gsm_single_sale: "único contrato do GSM", unique_portability_gsm_single_sale: "único contrato do GSM portado",
     unique_phone_row: "única linha do telefone", unique_line_contract: "contrato único da linha",
-    unique_fiber_row: "única conta de Fibra", unique_fiber_row_by_document: "única conta de Fibra do CPF/CNPJ"
+    unique_fiber_row: "única conta de Fibra", unique_fiber_row_by_document: "única conta de Fibra do CPF/CNPJ",
+    unique_fiber_fidelity_in_window: "único contrato de Fibra do cliente com a fidelização no prazo"
   };
   // Evidência usada na decisão CBCF: tipo e forma de associação do contrato, início e motivo da fidelização.
   function cbcfDecisionEvidence(result) {
