@@ -18,7 +18,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, contract_kind, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -29,7 +29,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.7.3")
+app = FastAPI(title="Both Local Agent", version="1.7.4")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -1072,7 +1072,7 @@ async def _link_sales_by_accounts(
     fiber = [account for account in accounts if account["contractType"] == "fiber"]
     if len(fiber) > 1 and not any(account.get("error") for account in accounts):
         for sale in sales:
-            if sale.get("saleKind") != "fibra" or sale["saleId"] in linked or not linkable_sale(sale):
+            if contract_kind(sale) != "fibra" or sale["saleId"] in linked or not linkable_sale(sale):
                 continue
             proven = []
             for account in fiber:
@@ -1238,9 +1238,11 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             "packageDate": str(item.get("packageDate", "") or "").strip()[:20],
             # Tipo da venda (plano, aparelho, acessorio_tim, fibra) para não associar Fibra a contrato móvel.
             "saleKind": str(item.get("saleKind", "")) if str(item.get("saleKind", "")) in {"plano", "aparelho", "acessorio_tim", "fibra"} else "",
+            # Aparelho/acessório vendido pela Fibra: o contrato é o da Fibra, achado só pelo CPF/CNPJ.
+            "fiberLine": item.get("fiberLine") is True,
         }
         has_line = 10 <= len(sale_gsm) <= 13
-        if (sale_record["saleKind"] == "fibra" and len(sale_record["cpfCnpj"]) in (11, 14)
+        if (contract_kind(sale_record) == "fibra" and len(sale_record["cpfCnpj"]) in (11, 14)
                 and not sale_record["cpfCnpjAmbiguous"] and len(document_sales) < 200):
             document_sales.append({**sale_record, "gsm": sale_gsm if has_line else ""})
         elif has_line:
@@ -1394,7 +1396,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                         break
                     # Linha não achada pelo GSM, mas o cliente tem cadastro: procura a linha nos contratos dele.
                     mobile_left = [sale for sale in sales_without_account()
-                                   if sale.get("saleKind") != "fibra" and sale.get("cpfCnpj") == document and linkable_sale(sale)]
+                                   if contract_kind(sale) != "fibra" and sale.get("cpfCnpj") == document and linkable_sale(sale)]
                     if mobile_left and int(summary.get("clientCount", 0) or 0):
                         async def search_document(document: str = document) -> Any:
                             return await search_person_document({"cpfCnpj": document})
@@ -1440,7 +1442,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                     and (lookup_gsm == sale.get("portedGsm") or related_gsm_is_unique)
                 )
                 if (same_gsm or portability_gsm) and visible_contract_rows and row_kind_compatible(
-                    sale.get("saleKind"), visible_contract_rows[0]
+                    contract_kind(sale), visible_contract_rows[0]
                 ) and linkable_sale(sale):
                     matched_sales_by_row[1] = [sale["saleId"]]
                     association_methods_by_row[1] = (
@@ -1459,15 +1461,15 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
 
             # Vendas móveis e de Fibra do mesmo GSM são associadas separadamente: uma venda de Fibra no GSM
             # não impede o vínculo da linha móvel, e a Fibra nunca usa a linha móvel (regra 15).
-            mobile_open = [sale for sale in open_sales if sale.get("saleKind") != "fibra"]
-            fiber_open = [sale for sale in open_sales if sale.get("saleKind") == "fibra"]
+            mobile_open = [sale for sale in open_sales if contract_kind(sale) != "fibra"]
+            fiber_open = [sale for sale in open_sales if contract_kind(sale) == "fibra"]
             # Uma venda móvel: a única linha da lista cujo telefone é o GSM da venda (ver phone_contract_row).
             # Nunca a linha de Fibra para plano, aparelho ou acessório.
             if len(mobile_open) == 1 and contract_count >= 1 and lookup_gsm == gsm and (contract_count > 1 or fiber_open):
                 sale = mobile_open[0]
                 phone_row = phone_contract_row(visible_contract_rows, gsm)
                 if phone_row is not None and row_kind_compatible(
-                    sale.get("saleKind"), visible_contract_rows[phone_row - 1]
+                    contract_kind(sale), visible_contract_rows[phone_row - 1]
                 ) and linkable_sale(sale):
                     link_open_sales(phone_row, [sale], "unique_phone_row")
             # Várias vendas móveis do mesmo GSM sem número de contrato: todas pertencem ao contrato da linha.
@@ -1515,7 +1517,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             linked_ids = {sale_id for ids in matched_sales_by_row.values() for sale_id in ids}
             fiber_unlinked = [
                 sale for sale in sales_without_account()
-                if sale.get("saleKind") == "fibra" and sale["saleId"] not in linked_ids and linkable_sale(sale)
+                if contract_kind(sale) == "fibra" and sale["saleId"] not in linked_ids and linkable_sale(sale)
             ]
             fiber_contracts: list[dict[str, Any]] = []
             if fiber_unlinked:

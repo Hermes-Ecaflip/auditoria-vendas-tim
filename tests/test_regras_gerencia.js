@@ -347,16 +347,45 @@ test("T19", "Troca de plano conta como venda e exige CBCF", () => {
 // ---------------------------------------------------------------------------
 // 2.12–2.15 Produtos e Fibra
 // ---------------------------------------------------------------------------
-test("T20", "Aparelho vendido na base: sem CBCF; com pacote green aprova; sem pacote é erro (decisão de 17/12/2026)", () => {
+test("T20", "Aparelho vendido na base: sem fidelização do aparelho é erro (decisão de 24/12/2026); sem pacote é erro (17/12/2026)", () => {
   const withPackage = sale({ datasys: [DEVICE(20)], thalles: [TH_DEVICE(20)] });
-  const audit = run([withPackage], { cbcf: neverCbcf });
-  assert.equal(only(audit, withPackage).cbcfRequired, false);
+  const audit = run([withPackage], { cbcf: IN_WINDOW });
+  assert.equal(only(audit, withPackage).cbcfRequired, true);
   assert.equal(category(only(audit, withPackage)), "released");
+  assert.equal(state(only(run([withPackage]), withPackage)).label, "Aguardando consulta CBCF");
+  ["no_fidelity_rows", "no_fidelity_in_window", "fidelity_reason_incompatible"].forEach(status => {
+    const row = only(run([withPackage], { cbcf: status }), withPackage);
+    assert.deepEqual([category(row), state(row).label], ["error", "Produto sem fidelidade"], status);
+    assert.match(Match.describeAuditResult(row).reason, /^Produto sem fidelidade — /);
+  });
+  assert.equal(category(only(run([withPackage], { cbcf: "fidelity_window_open" }), withPackage)), "pending", "prazo de 15 dias aberto");
+  // Linha Dependente, Express e pré-pago não geram fidelização: continuam só com o Thalles.
+  ["TIM BLACK DEPENDENTE", "TIM BLACK A EXPRESS 5.1"].forEach((plan, index) => {
+    const exempt = sale({ datasys: [{ ...DEVICE(60 + index), plan }], thalles: [TH_DEVICE(60 + index)] });
+    const row = only(run([exempt], { cbcf: neverCbcf }), exempt);
+    assert.deepEqual([row.cbcfRequired, state(row).label], [false, "Aprovada na auditoria"], plan);
+    assert.ok(Match.isDeviceLookup(row), "a data continua sendo procurada, só como informação");
+  });
   const noPackage = sale({ datasys: [DEVICE(21)], thalles: [] });
   const audit2 = run([noPackage]);
   assert.equal(category(only(audit2, noPackage)), "error");
   assert.equal(state(only(audit2, noPackage)).label, "Sem pacote no Thalles");
   assert.equal(only(audit2, noPackage).missingRecordFrom, "sem_pacote_produto_base");
+});
+test("T20b", "Aparelho ou acessório vendido pela Fibra (Ultra Fibra): consulta pelo CPF, no contrato da Fibra", () => {
+  const FIBER = { operation: "TROCA DE APARELHO ULTRA FIBRA", modality: "TROCA DE APARELHO ULTRA FIBRA", plan: "TIM FIBRA 1GB P 24" };
+  const device = sale({ gsm: "", contract: "", datasys: [{ ...DEVICE(70), ...FIBER }], thalles: [{ ...TH_DEVICE(70), gsm: "" }] });
+  const accessory = sale({ gsm: "", contract: "", datasys: [{ ...ACCESSORY, ...FIBER, operation: "TROCA DE ACESSORIO ULTRA FIBRA", modality: "TROCA DE ACESSORIO ULTRA FIBRA" }], thalles: [{ ...TH_ACCESSORY, gsm: "" }] });
+  [device, accessory].forEach(item => {
+    const row = only(run([item]), item);
+    assert.deepEqual([row.fiberLine, row.cbcfRequired, Match.cbcfLookupIdentifier(row)], [true, true, "cpf"]);
+    assert.equal(state(row).label, "Aguardando consulta CBCF", "sem telefone não trava: a busca é pelo CPF");
+    assert.equal(Match.filterEligibleCbcfSales([row]).length, 1);
+    assert.equal(state(only(run([item], { cbcf: "no_contract_found" }), item)).label, "Fibra não localizada no CBCF");
+    assert.equal(state(only(run([item], { cbcf: "fidelity_reason_incompatible" }), item)).label, "Produto sem fidelidade");
+  });
+  const fiberCover = sale({ datasys: [{ ...ACCESSORY, description: "CAPA FIBRA DE CARBONO" }], thalles: [TH_ACCESSORY] });
+  assert.equal(only(run([fiberCover]), fiberCover).fiberLine, undefined, "fibra na descrição do produto não é venda pela Fibra");
 });
 test("T21", "Acessório TIM exige fidelização compatível: na janela aprova; motivo não comprovado fica pendente", () => {
   const s = sale({ datasys: [ACCESSORY], thalles: [TH_ACCESSORY] });
@@ -669,13 +698,13 @@ test("M09", "Item F: só o aparelho pré-pago da aba Diversos é exceção; sem 
   const noEvidence = sale({ datasys: [diversos], thalles: [] });
   const postpaid = sale({ datasys: [{ ...diversos, serial: imeiOf(42), plan: "TIM Black" }], thalles: [] });
   const withPackage = sale({ datasys: [{ ...diversos, serial: imeiOf(43) }], thalles: [TH_DEVICE(43)] });
-  const audit = run([noEvidence, postpaid, withPackage], { cbcf: neverCbcf });
+  const audit = run([noEvidence, postpaid, withPackage], { cbcf: IN_WINDOW });
   assert.notEqual(only(audit, noEvidence).auditPath, "datasys_only");
   assert.equal(only(audit, noEvidence).diversosWithoutPrepaid, true);
   assert.equal(state(only(audit, noEvidence)).label, "Aparelho da aba Diversos sem indicação de pré-pago e sem pacote no Thalles — conferir");
   assert.equal(category(only(audit, postpaid)), "pending", "pós-pago sem pacote: nunca aprovado sem evidência");
   assert.deepEqual(only(audit, postpaid).errors, []);
-  assert.equal(category(only(audit, withPackage)), "released", "com pacote aprovado e documentação, aprova pela regra de aparelho");
+  assert.equal(category(only(audit, withPackage)), "released", "com pacote aprovado e fidelização, aprova pela regra de aparelho");
 });
 test("M10", "Pacote liberado a mais: da mesma linha é venda refeita (não conta, 22/12/2026); de outra linha do cliente é Não lançada (17/12/2026)", () => {
   const gsm = gsmOf(9201), document = cpf(9201);
@@ -890,7 +919,13 @@ test("N08", "CBCF: benefício avulso no prazo é erro de fidelidade; resultado a
   assert.equal(fixed.status, "fidelity_reason_incompatible");
   assert.equal(Match.isFidelityNotCreatedStatus(fixed.status), true);
   assert.equal(Match.reinterpretCbcfCheck({ ...old, evidence: { ...old.evidence, fidelityReason: "Fidelização de plano" } }, "acessorio_tim").status,
-    "fidelity_reason_unverified", "motivo de outra família sem ser benefício continua pendente");
+    "fidelity_reason_incompatible", "produto só com a fidelização do plano: produto sem fidelidade (24/12/2026)");
+  assert.equal(Match.reinterpretCbcfCheck({ ...old, evidence: { ...old.evidence, fidelityReason: "Multa Desc Aparelho" } }, "acessorio_tim").status,
+    "fidelity_reason_unverified", "acessório com fidelização de aparelho: conferir");
+  assert.equal(Match.fidelityReasonCompatible("aparelho", "Fidelização de plano"), false);
+  assert.equal(Match.fidelityReasonCompatible("aparelho", "Fidelizacao Aparelho TIM Controle Loja"), true);
+  assert.equal(Match.fidelityReasonCompatible("aparelho", "Multa Aparelho Ultra Fibra"), false);
+  assert.equal(Match.fidelityReasonCompatible("aparelho", "Multa Aparelho Ultra Fibra", true), true, "venda pela Fibra");
   const open = Match.reinterpretCbcfCheck({ ...old, evidence: { ...old.evidence, consultedOn: "2026-11-12" } }, "plano");
   assert.equal(open.status, "fidelity_reason_incompatible");
   assert.equal(Match.cbcfNeedsQuery({ cbcfSaleCheck: open }), true, "janela aberta: consulta de novo");

@@ -1,5 +1,7 @@
 # Regras oficiais da auditoria de vendas (respostas da gerência)
 
+> **Atualização de 24/12/2026 (responsável, versão 1.7.4):** aparelho e acessório TIM exigem a própria fidelização no CBCF, inclusive o aparelho vendido na base (regra 2.13) e o produto vendido pela Fibra. Sem ela, erro "Produto sem fidelidade"; a fidelização do plano não comprova o produto. Onde as tabelas abaixo forem diferentes, vale esta nota.
+
 Este documento é a matriz oficial das regras da auditoria Telecel. Ele registra as respostas da gerência (atualização de 16/12/2026) e as regras anteriores que continuam valendo. Onde a resposta da gerência está incompleta ou conflita com o código, o conflito está documentado e a pergunta segue para a gerência (seção 8). Nenhuma regra foi inventada para preencher lacuna.
 
 - Versão das regras no código: `RULES_VERSION = 2026.12.16-r11` (`src/audit-engine.js`).

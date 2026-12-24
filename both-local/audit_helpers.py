@@ -175,6 +175,12 @@ def phone_contract_row(rows: list[list[Any]], gsm: Any) -> int | None:
 _FIBER_WORD = re.compile(r"\b(?:fiber|fibra|ultrafibra)\b")
 FIBER_SALE_KINDS = {"fibra"}
 MOBILE_SALE_KINDS = {"plano", "aparelho", "acessorio_tim"}
+PRODUCT_SALE_KINDS = {"aparelho", "acessorio_tim"}
+
+
+def contract_kind(sale: dict[str, Any]) -> Any:
+    """Tipo do contrato a procurar: aparelho/acessório vendido pela Fibra ("Ultra Fibra") fica no contrato da Fibra."""
+    return "fibra" if sale.get("fiberLine") is True else sale.get("saleKind")
 
 
 def is_fiber_contract_row(cells: list[Any]) -> bool:
@@ -249,7 +255,7 @@ def line_contract_row(rows: list[list[Any]], sales: list[dict[str, Any]], gsm: A
     Nada disso: None (fica pendente).
     """
     sales = sales or []
-    if len(sales) < 2 or any(sale.get("saleKind") not in MOBILE_SALE_KINDS for sale in sales):
+    if len(sales) < 2 or any(contract_kind(sale) not in MOBILE_SALE_KINDS for sale in sales):
         return None
     if not all(linkable_sale(sale) for sale in sales):
         return None
@@ -334,8 +340,8 @@ def associate_client_pages(
     if not complete:
         return links
     rest = [sale for sale in sales or [] if sale["saleId"] not in linked and linkable_sale(sale)]
-    fiber_sales = [sale for sale in rest if sale.get("saleKind") in FIBER_SALE_KINDS]
-    mobile_sales = [sale for sale in rest if sale.get("saleKind") in MOBILE_SALE_KINDS]
+    fiber_sales = [sale for sale in rest if contract_kind(sale) in FIBER_SALE_KINDS]
+    mobile_sales = [sale for sale in rest if contract_kind(sale) in MOBILE_SALE_KINDS]
     fiber_pages = [page for page in readable if page.get("contractType") == "fiber"]
     mobile_pages = [page for page in readable if page.get("contractType") == "mobile"]
     if len(fiber_sales) == 1 and len(fiber_pages) == 1:
@@ -364,7 +370,7 @@ def associate_accounts_by_line(
         return links
     linked = {sale_id for _, ids, _ in links for sale_id in ids}
     for sale in sales or []:
-        if sale["saleId"] in linked or sale.get("saleKind") not in MOBILE_SALE_KINDS or not linkable_sale(sale):
+        if sale["saleId"] in linked or contract_kind(sale) not in MOBILE_SALE_KINDS or not linkable_sale(sale):
             continue
         if sale.get("portability") is not True or not sale.get("portedGsm"):
             continue
@@ -438,7 +444,8 @@ _BENEFIT_PATTERN = re.compile(r"beneficio|super\s*desc|desconto")
 # Motivos aceitos por tipo de venda. Para venda móvel, motivo de Fibra nunca é compatível.
 _COMPATIBLE_FAMILIES = {
     "plano": {"plano", "desconto_plano"},
-    "aparelho": {"aparelho", "plano"},
+    # Produto precisa da própria fidelização; a do plano não comprova (decisão do responsável, 24/12/2026).
+    "aparelho": {"aparelho"},
     "acessorio_tim": {"acessorio"},
     "fibra": {"fibra"},
 }
@@ -505,6 +512,23 @@ def reason_compatible(sale_kind: Any, row: dict[str, Any]) -> bool | None:
     return bool(families & allowed)
 
 
+def sale_reason_compatible(sale: dict[str, Any], row: dict[str, Any]) -> bool | None:
+    """reason_compatible para a venda; no produto vendido pela Fibra, a palavra "Fibra" no motivo não atrapalha."""
+    kind = sale.get("saleKind")
+    if kind in PRODUCT_SALE_KINDS and sale.get("fiberLine") is True and reason_families(fidelity_reason_text(row)) & _COMPATIBLE_FAMILIES[kind]:
+        return True
+    return reason_compatible(kind, row)
+
+
+def reason_of_other_sale(sale: dict[str, Any], row: dict[str, Any]) -> bool:
+    """Motivo que com certeza não é o do produto vendido: benefício/desconto ou, no produto, só a fidelização do plano ou da Fibra."""
+    if sale_reason_compatible(sale, row) is not False:
+        return False
+    text = fidelity_reason_text(row)
+    return bool(_BENEFIT_PATTERN.search(_plain(text))) or (
+        sale.get("saleKind") in PRODUCT_SALE_KINDS and not reason_families(text) & {"aparelho", "acessorio"})
+
+
 def _format_date(value: date | None) -> str:
     return value.strftime("%d/%m/%Y") if value else "data não reconhecida"
 
@@ -534,7 +558,7 @@ def _evaluate_fidelity_rows(
     window_text = f"{_format_date(window_start)} a {_format_date(window_end)}"
     starts = [fidelity_period(row)[0] for row in rows]
     in_window = [(row, start) for row, start in zip(rows, starts) if start and window_start <= start <= window_end]
-    compatible = [(row, start) for row, start in in_window if reason_compatible(sale.get("saleKind"), row) is True]
+    compatible = [(row, start) for row, start in in_window if sale_reason_compatible(sale, row) is True]
     if compatible:
         active = [(row, start) for row, start in compatible if not fidelity_row_cancelled(row)]
         row, start = min(active or compatible, key=lambda item: item[1])
@@ -560,8 +584,7 @@ def _evaluate_fidelity_rows(
     if in_window:
         reasons = list(dict.fromkeys(fidelity_reason_text(row) or "motivo vazio" for row, _ in in_window))
         evidence.update(fidelityStart=in_window[0][1].isoformat(), fidelityReason="; ".join(reasons[:3]))
-        if all(_BENEFIT_PATTERN.search(_plain(fidelity_reason_text(row))) and reason_compatible(sale.get("saleKind"), row) is False
-               for row, _ in in_window):
+        if all(reason_of_other_sale(sale, row) for row, _ in in_window):
             # Só fidelizações de motivo incompatível (ex.: benefício/desconto) no prazo: a fidelização criada na venda
             # não é a do produto vendido → erro (decisão do responsável, 17/12/2026). Com a janela ainda aberta a
             # venda volta a ser consultada (o app reconsulta) e passa a aprovada se a fidelização correta surgir.
@@ -717,7 +740,7 @@ def evaluate_sale_checks(
                 contract_code = found.group(0) if found else ""
             if contract_code:
                 base_evidence["contractCode"] = contract_code[:20]
-            if contract_type_mismatch(sale.get("saleKind"), contract.get("contractType")):
+            if contract_type_mismatch(contract_kind(sale), contract.get("contractType")):
                 sale_checks.append(_check(sale, "contract_type_mismatch", "Contrato associado é de outro tipo (Fibra × linha móvel); contrato móvel não comprova Fibra", base_evidence))
                 continue
             if contract.get("contractCancelled") is True:

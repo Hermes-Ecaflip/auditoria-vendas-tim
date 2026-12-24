@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.3";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.4";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -1436,7 +1436,8 @@
         // Pacote do Thalles até 3 dias antes do Datasys: a janela de 15 dias conta da data do pacote.
         packageDate: String(row.packageDate || ""),
         saleDateAmbiguous: row.saleDateAmbiguous === true,
-        saleKind: String(row.eligibleKind || "")
+        saleKind: String(row.eligibleKind || ""),
+        fiberLine: row.fiberLine === true
       });
     // GSMs com alguma venda sem decisão CBCF final (nunca consultada, falha técnica, leitura incompleta,
     // janela aberta ou resultado de versão anterior). Todas as vendas elegíveis do GSM vão ao agente, para
@@ -1447,7 +1448,7 @@
     const byDocument = row => M.cbcfLookupIdentifier(row) === "cpf";
     const gsms = [...new Set(needingQuery.filter(row => !byDocument(row)).map(row => validGsm(row.gsm)).filter(Boolean))];
     const documentRows = needingQuery.filter(byDocument);
-    // Por último, aparelho da base: só traz a data da fidelização, em lotes separados, sem mudar a decisão.
+    // Por último, aparelho em linha Dependente, Express ou pré-pago: só traz a data da fidelização, em lotes separados, sem mudar a decisão.
     const deviceRows = state.results.filter(M.deviceLookupNeeded);
     const deviceGsms = [...new Set(deviceRows.map(row => validGsm(row.gsm)))];
     if (!gsms.length && !documentRows.length && !deviceGsms.length) {
@@ -1499,7 +1500,7 @@
         const chunk = chunks[i];
         sentLookups += chunk.gsms.length || chunk.rows.length;
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + sentLookups + " de " + totalLookups +
-          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " Fibra(s) pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " aparelho(s) só pela data da fidelização" : "") + ").";
+          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " venda(s) de Fibra pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " aparelho(s) só pela data da fidelização" : "") + ").";
         const chunkSales = chunk.rows.map(saleFor);
         const saleIds = chunk.rows.filter(row => M.cbcfNeedsQuery(row) || M.deviceLookupNeeded(row)).map(row => String(row.id));
         const response = await bothRequest("/api/cbcf/batch-fidelities", {

@@ -294,7 +294,7 @@ assert.equal(requiresCbcfForSale({
   operation: "fid_base",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
   imeiKey: "350000048334508"
-}), false, "A device sold in the base (fid_base) needs only the Thalles contract (manager rule of 15/12/2026).");
+}), true, "A device sold in the base (fid_base) needs its own CBCF fidelity (decision of 24/12/2026).");
 assert.equal(requiresCbcfForSale({
   operation: "PF N/A Ativação Sem Venda de Aparelho/Acessório Fidelidade de Plano",
   raw: { "Grupo Estoque": "Aparelho", "Tipo Produto": "AP" },
@@ -307,7 +307,7 @@ assert.equal(requiresCbcfForSale({
 }), true, "A device sold with a plan activation requires CBCF fidelity (manager rule of 15/12/2026).");
 // Regras da gerência (15/12/2026).
 const baseDevice = { operation: "TROCA DE APARELHO", plan: "TIM CONTROLE 2.0", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "350000048334508" };
-assert.equal(requiresCbcfForSale(baseDevice), false, "Aparelho vendido na base: só contrato Thalles.");
+assert.equal(requiresCbcfForSale(baseDevice), true, "Aparelho vendido na base: contrato Thalles e fidelização do aparelho (24/12/2026).");
 assert.equal(requiresCbcfForSale({ ...baseDevice, associatedPlanRequiresCbcf: true }), true,
   "Aparelho no protocolo de uma troca de plano: contrato Thalles e fidelização CBCF.");
 for (const op of ["UPGRADE PÓS-PÓS", "MIGRAÇÃO PRÉ-PÓS", "ATIVAÇÃO CONTROLE"]) {
@@ -322,8 +322,8 @@ const deviceProtocol = filterNonAuditableOperations([
   { transactionKey: "9042", operation: "TROCA DE APARELHO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "357066766589339" },
   { transactionKey: "9042", operation: "UPGRADE PÓS-PÓS", plan: "TIM CONTROLE FIT MENSAL 1.0" }
 ], []);
-assert.deepEqual(deviceProtocol.datasys.map(row => [row.transactionKey, requiresCbcfForSale(row)]), [["9040", true], ["9041", false], ["9042", false]],
-  "Troca de plano com aparelho exige CBCF; aparelho na base ou com plano Controle Fit, não.");
+assert.deepEqual(deviceProtocol.datasys.map(row => [row.transactionKey, requiresCbcfForSale(row)]), [["9040", true], ["9041", true], ["9042", false]],
+  "Troca de plano com aparelho exige CBCF; e o aparelho na base também (24/12/2026); com plano Controle Fit, não.");
 const prepaidDevice = { operation: "ATIVAÇÃO PRÉ-PAGO", plan: "TIM PRÉ TOP", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "350000048334508" };
 const diversosDevice = { modality: "APARELHO | ACESSÓRIOS  | GARANTIA/SEGURO", raw: { "Grupo Estoque": "APARELHO", "Tipo Produto": "AP" }, imeiKey: "350000048334508" };
 // Regra 2.3 / item F: só o aparelho com evidência de pré-pago (plano, operação ou grade de preços) é exceção.
@@ -338,7 +338,7 @@ for (const row of [diversosDevice, { ...baseDevice, operation: "Venda Diversos" 
   assert.equal(scopeExclusionReason(row), "", "aparelho da aba Diversos sem prova de pré-pago não é exceção: " + JSON.stringify(row.operation || row.modality));
   assert.equal(Match.isDiversosDeviceRow(row), true);
   assert.equal(Match.isPrepaidDiversosDevice(row), false);
-  assert.equal(requiresCbcfForSale(row), false, "aparelho sem operação de plano é produto da base: sem CBCF");
+  assert.equal(requiresCbcfForSale(row), true, "aparelho sem operação de plano é produto da base: exige a fidelização do aparelho (24/12/2026)");
 }
 assert.equal(Match.hasPrepaidEvidence({ raw: { "Grade Preços": "TIM BLACK PREMIUM" } }), false, "PREMIUM não é pré-pago");
 assert.equal(scopeExclusionReason(baseDevice), "", "aparelho da base continua na auditoria");
