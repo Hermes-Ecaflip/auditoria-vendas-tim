@@ -1044,8 +1044,8 @@ test("N19", "Mesmo cliente com troca de plano e aparelho no mesmo dia (protocolo
 });
 test("N20", "Venda sem pacote e pacote sem venda são erro (decisão de 17/12/2026); dependente no pacote do titular e Fibra seguem as exceções", () => {
   const document = cpf(9531);
-  // Titular com pacote próprio e dependente do mesmo CPF, no mesmo dia, sem pacote: o pacote do cliente pode ser o
-  // da linha titular — continua pendente para conferência.
+  // Titular com pacote próprio e dependente do mesmo CPF, no mesmo dia, sem pacote: a linha do dependente está junto
+  // com a do titular (decisão de 24/12/2026).
   const titular = sale({ gsm: gsmOf(9531), cpf: document, datasys: [{ operation: "ATIV_POS_FAT", modality: "ATIVAÇÃO PÓS PURO", plan: "TIM Black Família" }],
     thalles: [{ operation: "Ativação", plan: "TIM Black Família" }] });
   const dependent = sale({ gsm: gsmOf(9532), cpf: document, datasys: [{ operation: "ATIV_POS_FAT", modality: "DEPENDENTE FAMILIA + CHIP", plan: "TIM Black Dependente" }], thalles: [] });
@@ -1056,7 +1056,8 @@ test("N20", "Venda sem pacote e pacote sem venda são erro (decisão de 17/12/20
   const fiber = sale({ gsm: gsmOf(9535), cpf: cpf(9535), datasys: [FIBER], thalles: [] });
   const audit = run([titular, dependent, noPackage, noSale, fiber], { cbcf: IN_WINDOW });
   assert.equal(category(only(audit, titular)), "released");
-  assert.equal(state(only(audit, dependent)).label, "Pacote do cliente vinculado a outra venda");
+  assert.equal(state(only(audit, dependent)).label, "Aprovada — dependente no pacote do titular");
+  assert.match(Match.describeAuditResult(only(audit, dependent)).reason, /vendido junto com o titular/);
   assert.deepEqual(only(audit, dependent).errors, []);
   assert.equal(state(only(audit, noPackage)).label, "Sem pacote no Thalles");
   const noSaleRows = audit.results.filter(row => row.gsm === noSale.gsm);

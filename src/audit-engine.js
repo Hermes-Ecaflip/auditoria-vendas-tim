@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.22-r23";
+  const RULES_VERSION = "2026.12.24-r24";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
@@ -35,7 +35,7 @@
   // ------------------------------------------------------------
   const aliases = {
     gsm: ["gsm", "msisdn", "numerodagms", "numerogsm", "numerodalinha", "linha", "telefone", "numerodetelefone", "numerocelular", "celular", "numero"],
-    portedGsm: ["gsmportado", "numerogsmportado", "msisdnportado", "numeroportado"],
+    portedGsm: ["portado", "gsmportado", "numerogsmportado", "msisdnportado", "numeroportado"],
     phone: ["telefone", "numerodetelefone", "numerocelular", "celular", "fone"],
     imei: ["imei", "imeiaparelho", "serial", "serialnumber", "numerodeserie", "serialaparelho"],
     // "Plano Operadora" (RelTotalAtivacoes) é o plano vendido; "Plano Antigo" é o plano anterior da linha e nunca o substitui.
@@ -269,9 +269,31 @@
       }
       item.planKey = normalize(item.plan);
       classifyItemSerial(item, source);
+      // Linha cortada pelo Excel: a operação com ";" ("migr_pre_cont_fat;trc_chip") quebra a linha em colunas e tudo
+      // depois dela se perde (plano, datas, status e protocolo). O pacote existe, mas não dá para saber se foi aprovado.
+      if (source === "Thalles" && values.length < headers.length && item.operation && !item.status && !item.saleDateISO && !item.createdDateISO) item.truncated = true;
       parsed.push(item);
     });
     return { rows: parsed, columns, headers, headerRow: rowOffset + headerMatrixIndex + 1, totalRead: parsed.length };
+  }
+
+  // Data do pacote cortado: o ID do pacote é sequencial, então vale a data do pacote anterior quando o seguinte confirma
+  // a ordem. Serve só para achar a venda; o status continua desconhecido.
+  function inferTruncatedDates(rows) {
+    if (!rows.some(row => row.truncated)) return;
+    const ordered = rows.map(row => ({ row, id: Number(digits(Thales().valueByHeader(row, "ID DO PACOTE"))) }))
+      .filter(entry => entry.id > 0).sort((a, b) => a.id - b.id);
+    const dateOf = entry => entry && !entry.row.truncated ? entry.row.createdDateISO || "" : "";
+    ordered.forEach((entry, index) => {
+      if (!entry.row.truncated) return;
+      let before = index - 1, after = index + 1;
+      while (before >= 0 && !dateOf(ordered[before])) before -= 1;
+      while (after < ordered.length && !dateOf(ordered[after])) after += 1;
+      const start = dateOf(ordered[before]), end = dateOf(ordered[after]);
+      if (!start || !end || start > end) return;
+      entry.row.createdDateISO = entry.row.saleDateISO = start;
+      entry.row.dateInferred = true;
+    });
   }
 
   // Classifica o item e separa IMEI (aparelho), ICCID (chip) e serial de acessório.
@@ -457,9 +479,11 @@
       value: isPortability(item) ? item.portedGsmKey : item.gsmKey,
       kind: isPortability(item) ? "GSM Portado" : "GSM"
     })).filter(item => item.value);
-    const thallesGsms = [...new Set(thallesRows.map(item => item.gsmKey).filter(Boolean))];
-    const dsGsms = [...new Set(gsmEntries.map(item => item.value))];
-    // O número provisório da venda e o número portado do contrato não são divergência.
+    // Na portabilidade o pacote pode trazer o número portado ou o provisório da venda: os dois são a mesma linha.
+    const provisionalToPorted = new Map(portabilityRows.filter(item => item.gsmKey && item.portedGsmKey).map(item => [item.gsmKey, item.portedGsmKey]));
+    const lineOf = value => provisionalToPorted.get(value) || value;
+    const dsGsms = [...new Set(gsmEntries.map(item => lineOf(item.value)))];
+    const thallesGsms = [...new Set(thallesRows.map(item => item.gsmKey).filter(Boolean).map(lineOf))];
     const gsmStatus = portabilityMissingPortedGsm
       ? "não aplicável"
       : (!thallesRows.length || !dsGsms.length || !thallesGsms.length
@@ -586,7 +610,14 @@
     const allThRows = thallesRows || [];
     // Reenvio do mesmo pacote no mesmo protocolo: só o mais recente decide (os anteriores ficam como evidência).
     const packageSelection = allThRows.length > 1 ? selectEffectivePackages(allThRows, dsRows) : { effective: allThRows, superseded: [], undetermined: false };
-    const thRows = packageSelection.effective;
+    // Dependentes no mesmo protocolo da venda, sem lançamento próprio no Datasys: contam junto com ela (decisão do
+    // responsável, 24/12/2026). O pacote da linha lançada decide; os outros ficam registrados na venda.
+    const saleLines = new Set(dsRows.flatMap(row => [row.gsmKey, row.portedGsmKey]).filter(Boolean));
+    const ownLine = packageSelection.effective.filter(row => !row.gsmKey || saleLines.has(row.gsmKey));
+    const companions = saleLines.size && ownLine.some(row => row.gsmKey)
+      ? packageSelection.effective.filter(row => !ownLine.includes(row) && M.isDependentPlan(row) &&
+        dsRows.some(sale => sale.cpfCnpjKey && sale.cpfCnpjKey === row.cpfCnpjKey)) : [];
+    const thRows = packageSelection.effective.filter(row => !companions.includes(row));
     const primaryRows = dsRows.length ? dsRows : thRows;
     const linkedRows = dsRows.concat(thRows);
     const transactionMatched = Boolean(dsRows.length && thRows.length && mergeMethod !== "unmatched");
@@ -692,6 +723,8 @@
       fullMatchType += "; pacote reenviado no mesmo protocolo: vale o liberado que bate com a venda ou, sem liberado, o mais recente (" + thRows.map(packageIdOf).join(", ") +
         "); outro(s) preservado(s) como evidência: " + packageSelection.superseded.map(row => packageIdOf(row) + " (" + (clean(row.status) || "sem status") + ")").join(", ");
     }
+    if (companions.length) fullMatchType += "; vendido junto com " + companions.length + " dependente(s), no mesmo protocolo e sem lançamento próprio no Datasys: " +
+      companions.map(row => packageIdOf(row) + " (" + (clean(row.status) || "sem status") + ")").join(", ");
     if (packageSelection.undetermined) fullMatchType += "; vários pacotes do mesmo item no protocolo sem data/hora para definir o mais recente — conferir";
     // Regra 4: evidência de documentação nos pacotes que decidem a venda.
     const documentationRows = thRows.filter(row => !row.productEvidenceOnly);
@@ -726,7 +759,8 @@
       gsm: displayRow.gsmKey || clean(displayRow.gsm) || "Não informado",
       gsmMissing: !gsmRows.length,
       contract: contractValues.length === 1 ? contractValues[0] : "",
-      contractAmbiguous: contractValues.length > 1,
+      // Fibra é consultada no CBCF pelo CPF: número de contrato diferente entre as fontes não impede a consulta.
+      contractAmbiguous: contractValues.length > 1 && eligibleKind !== "fibra",
       contractReportedAsLine: uniqueValues(dsRows, item => item.contractNotContract ? digits(item.contractReported) : ""),
       cpfCnpj: documentValues.length === 1 ? documentValues[0] : "",
       cpfCnpjAmbiguous: documentValues.length > 1 || linkedRows.some(item => item.cpfCnpjAmbiguous),
@@ -763,6 +797,8 @@
       documentationPolicy: DEFAULT_DOCUMENTATION_POLICY,
       thallesCancelled: statusClasses.includes("cancelado") || undefined,
       thallesTechnicalFailure: statusClasses.includes("falha_tecnica") || undefined,
+      companionPackages: companions.length ? companions.map(row => ({ packageId: packageIdOf(row), status: clean(row.status), sourceRow: row.sourceRow })) : undefined,
+      thallesTruncated: thRows.some(row => row.truncated) || undefined,
       diversosWithoutPrepaid: diversosWithoutPrepaid || undefined,
       pendingCommercialRule: pendingCommercialRule || undefined,
       thallesRowCount: thRows.length,
@@ -780,7 +816,7 @@
       errors,
       matchType: fullMatchType,
       groupItemCount: dsRows.length || thRows.length,
-      groupTransaction: (dsRows[0] || thRows[0] || {}).transactionKey && (dsRows.length + thRows.length) > 1 ? (dsRows[0] || thRows[0]).transactionKey : "",
+      groupTransaction: (dsRows[0] || thRows[0] || {}).transactionKey && (dsRows.length + thRows.length) > 1 ? (dsRows[0] || thRows[0]).transactionKey.replace(/^linha:(\d+):.*$/, "$1") : "",
       cbcfRequired,
       greenConfirmed: thRows.length > 0 && thallesGreenCount === thRows.length,
       // Regra 4: pacote green cujo registro de documentação mais recente é "não enviado" contradiz a aprovação;
@@ -796,11 +832,46 @@
     return result;
   }
 
+  // Titular e dependentes vendidos juntos: no Thalles as linhas vão no mesmo protocolo; no Datasys cada linha tem o próprio
+  // pedido (e só uma fica com o protocolo). Cada venda do Datasys recebe o pacote da sua linha (GSM ou número portado).
+  // Pacote de linha sem venda própria continua no protocolo (ver companions em buildResult).
+  function splitProtocolByLine(datasys, thalles) {
+    const M = Match();
+    const linesOf = row => [row.gsmKey, row.portedGsmKey].filter(Boolean);
+    // O pacote do titular pode trazer aparelho ou acessório; só muda de grupo o pacote de plano puro ou de dependente.
+    const canMove = row => M.isDependentPlan(row) || (!row.imeiKey && !row.accessorySerialKey && eligibleKindOf([row]) === "plano");
+    const byProtocol = new Map();
+    thalles.filter(row => row.transactionKey && row.gsmKey && row.cpfCnpjKey && clean(row.plan) && !row.productEvidenceOnly && !M.isFiberSale(row)).forEach(row => {
+      if (!byProtocol.has(row.transactionKey)) byProtocol.set(row.transactionKey, []);
+      byProtocol.get(row.transactionKey).push(row);
+    });
+    const shared = [...byProtocol].filter(([, rows]) => new Set(rows.map(row => row.gsmKey)).size > 1);
+    if (!shared.length) return;
+    const salesByLine = new Map();
+    datasys.filter(row => !row.chipSwapEvidence && M.isPlanSaleOperation(row)).forEach(row => new Set(linesOf(row)).forEach(line => {
+      if (!salesByLine.has(line)) salesByLine.set(line, []);
+      salesByLine.get(line).push(row);
+    }));
+    const protocols = new Set(thalles.map(row => row.transactionKey).filter(Boolean));
+    shared.forEach(([protocol, rows]) => {
+      new Set(rows.map(row => row.gsmKey)).forEach(line => {
+        const packages = rows.filter(row => row.gsmKey === line);
+        if (!packages.every(canMove)) return;
+        const days = row => (Date.parse(row.saleDateISO) - Date.parse(packages[0].saleDateISO || packages[0].createdDateISO)) / 86400000;
+        const sales = (salesByLine.get(line) || []).filter(row => row.cpfCnpjKey === packages[0].cpfCnpjKey && Math.abs(days(row)) <= PACKAGE_LEAD_DAYS);
+        if (sales.length !== 1 || sales[0].transactionKey === protocol || protocols.has(sales[0].transactionKey)) return;
+        const key = "linha:" + protocol + ":" + line;
+        [sales[0], ...packages].forEach(row => { row.transactionKey = key; });
+      });
+    });
+  }
+
   // Cruza os registros Datasys e Thalles. Cada protocolo/Siebel vira uma única venda.
   function compareReports(datasysRows, thallesRows) {
     const M = Match();
     const datasys = Array.isArray(datasysRows) ? datasysRows : [];
     const thalles = Array.isArray(thallesRows) ? thallesRows : [];
+    splitProtocolByLine(datasys, thalles);
     const thallesByTransaction = new Map();
     thalles.forEach((row, index) => {
       if (!row.transactionKey) return;
@@ -969,9 +1040,11 @@
   // Não é escolha do sistema: muda só por ação do usuário, fica gravada na auditoria e aparece no relatório.
   const DOCUMENTATION_POLICIES = ["estrita", "green_comprova"];
   const DEFAULT_DOCUMENTATION_POLICY = "green_comprova";
+  const TRUNCATED_LABEL = "Pacote cortado no arquivo do Thalles — importar o arquivo original";
   const UNMATCHED_PENDING_LABELS = {
     fora_periodo_thalles: "Fora do período do Thalles",
     pacote_vinculado_outra_venda: "Pacote do cliente vinculado a outra venda",
+    pacote_cortado_arquivo: TRUNCATED_LABEL,
     nao_classificada_sem_pacote: "Operação não classificada — análise manual",
     possivel_pacote_repetido: "Possível pacote repetido de venda já vinculada — conferir",
     pacote_candidato: "Pendente de vínculo — pacote candidato no Thalles (conferir)",
@@ -1031,6 +1104,9 @@
     // (decisão do responsável, 17/12/2026: as duplicidades conferidas eram vendas legítimas).
     if (row.packageOrderUndetermined) return pending("Pacotes repetidos no Thalles sem data/hora para definir o mais recente — conferir");
     const thallesWaived = row.thallesWaived === "fibra_sem_pacote";
+    if (row.transactionMatched !== true && row.unmatchedConclusion === "dependente_no_titular") {
+      return { label: "Aprovada — dependente no pacote do titular", className: "ok", released: true, category: "released" };
+    }
     if (row.transactionMatched !== true && !thallesWaived) {
       if (row.unmatchedConclusion === "sem_pacote_produto_base") {
         return pending(row.diversosWithoutPrepaid
@@ -1058,6 +1134,7 @@
     }
     // Regra 2.4 / regra 4: o pacote localizado só comprova a venda com status green.
     if (row.greenConfirmed !== true) {
+      if (row.thallesTruncated) return pending(TRUNCATED_LABEL);
       return pending(row.thallesTechnicalFailure ? "Falha técnica no Thalles — reprocessar e conferir" : "Pacote não aprovado no Thalles");
     }
     if (row.documentNotSentGreen || row.documentationEvidence === "nao_enviada") {
@@ -1455,6 +1532,13 @@
       if (!ds.length && th.length) {
         const followReason = th.map(item => ignoredByTransaction.get(item.transactionKey) ||
           ignoredByGsmDate.get(item.gsmKey + "|" + item.saleDateISO)).find(Boolean);
+        // Troca de chip da mesma linha no mesmo dia não descarta o pacote de plano aprovado se há venda da mesma linha sem
+        // pacote: tenta o vínculo primeiro e só segue a exclusão se ele não for o pacote da venda.
+        if (followReason === "troca_chip" && row.eligibleKind === "plano" && th.every(isGreen) &&
+          th.some(item => item.gsmKey && freeDatasys.has(currentGroup + "g" + item.gsmKey))) {
+          row.excludeIfUnlinked = followReason;
+          return kept.push(row);
+        }
         if (followReason) return exclude(followReason, th);
         if (th.every(item => /abandon/i.test(String(item.status || "")))) return exclude("pacote_abandonado", th);
         if (row.supersededByApproved) return exclude(row.supersededByApproved === "pacote_refeito" && familyUpgradeOfSale(th, row.saleDate)
@@ -1475,6 +1559,8 @@
             row.unmatchedConclusion = "pacote_cancelado_sem_venda";
           } else if (classes.every(value => value === "falha_tecnica")) {
             row.unmatchedConclusion = "pacote_falha_tecnica_sem_venda";
+          } else if (th.every(item => item.truncated)) {
+            row.unmatchedConclusion = "pacote_cortado_arquivo";
           } else if (classes.every(value => ["nao_aprovado", "vazio", "desconhecido", "falha_tecnica", "cancelado"].includes(value))) {
             // Pacote não aprovado (Pending, Disabled, vazio) de cliente que tem outra venda já vinculada até 15 dias:
             // é tentativa substituída pelo pacote que comprova a venda; não é venda nem erro (sai da auditoria).
@@ -1583,11 +1669,21 @@
     openDatasys.filter(row => row.unmatchedConclusionCandidate).forEach(row => {
       delete row.unmatchedConclusionCandidate;
       // Mesma linha: com GSM nas duas fontes, o GSM precisa ser o mesmo (o mesmo CPF pode ter outras linhas, ex.: dependentes).
-      const saleGsms = new Set(row.__dsRows.map(item => item.gsmKey).filter(Boolean));
+      // Na portabilidade o pacote pode trazer o número portado: é a mesma linha.
+      const saleGsms = new Set(row.__dsRows.flatMap(item => [item.gsmKey, item.portedGsmKey]).filter(Boolean));
       const sameLine = item => !item.gsmKey || !saleGsms.size || saleGsms.has(item.gsmKey);
-      const candidates = (candidateRowsOf.get(row) || []).filter(item => samePlanName(row.plan, item.plan) && sameLine(item));
-      if (!candidates.length) { row.unmatchedConclusion = "pacote_candidato"; return; }
       const distance = item => Math.abs(dayOf(item.saleDateISO || item.createdDateISO) - dayOf(row.saleDate));
+      const samePlan = (candidateRowsOf.get(row) || []).filter(item => samePlanName(row.plan, item.plan));
+      let candidates = samePlan.filter(sameLine);
+      // Número da linha diferente entre os sistemas (24/12/2026): o único pacote aprovado e livre do mesmo cliente (CPF),
+      // com o mesmo plano e até 3 dias, é o da venda. Conta a linha do pacote liberado e o motivo pede para conferir a baixa.
+      const otherLine = samePlan.filter(item => isGreen(item) && item.cpfCnpjKey && distance(item) <= PACKAGE_LEAD_DAYS);
+      // Não vale quando a linha do Datasys tem outro pacote aprovado de plano ou a linha do pacote já está em outra venda.
+      const lineDiffers = !candidates.length && row.eligibleKind === "plano" && otherLine.length === 1 &&
+        !allThallesRows.some(item => isGreen(item) && clean(item.plan) && saleGsms.has(item.gsmKey)) &&
+        !allDatasysRows.some(item => !row.__dsRows.includes(item) && [item.gsmKey, item.portedGsmKey].includes(otherLine[0].gsmKey));
+      if (lineDiffers) candidates = otherLine;
+      if (!candidates.length) { row.unmatchedConclusion = "pacote_candidato"; return; }
       const best = [...candidates].sort((a, b) => (isGreen(b) - isGreen(a)) || (distance(a) - distance(b)) ||
         stampOf(b).localeCompare(stampOf(a)) || (Number(b.sourceRow) - Number(a.sourceRow)))[0];
       const extras = (candidateRowsOf.get(row) || []).filter(item => item !== best);
@@ -1602,6 +1698,13 @@
       if (extras.length) {
         linked.supersededPackages = extras.map(item => ({ packageId: packageIdOf(item), status: clean(item.status), sourceRow: item.sourceRow }));
         linked.sourceRows.thallesSuperseded = extras.map(item => item.sourceRow).filter(Number.isInteger);
+      }
+      if (lineDiffers) {
+        linked.errors = linked.errors.filter(error => !normalize(error).startsWith("gsmdiverge"));
+        linked.lineDiffersDetail = [linked.gsm, best.gsmKey];
+        linked.gsm = best.gsmKey;
+        linked.mergeMethod = "customer_plan_other_line";
+        linked.matchType = linked.matchType.replace("Mesmo cliente, mesmo tipo", "Mesmo cliente (CPF) com número de linha diferente, mesmo tipo");
       }
       const position = kept.indexOf(row);
       if (position >= 0) kept[position] = linked;
@@ -1663,8 +1766,48 @@
       delete row.unmatchedConclusion;
       row.thallesWaived = "fibra_sem_pacote";
     });
-    const keptFinal = kept.filter(row => !folded.has(row));
+    const keptFinal = kept.filter(row => {
+      if (folded.has(row)) return false;
+      if (!row.excludeIfUnlinked || row.transactionMatched === true) return true;
+      exclude(row.excludeIfUnlinked, row.__thRows);
+      return false;
+    });
     markMissingRecordErrors(keptFinal);
+    // Venda feita direto com os dependentes (decisão do responsável, 24/12/2026): a linha do dependente fica junto com a do
+    // titular. Dependente lançado no Datasys sem pacote próprio, com pacote de plano Família aprovado do mesmo CPF, até 3
+    // dias e já ligado à venda do titular, está no pacote do titular: não é pendência nem erro.
+    const familyPackages = new Map();
+    keptFinal.filter(row => row.transactionMatched === true && row.eligibleKind === "plano" && row.__dsRows.length).forEach(row => row.__thRows.forEach(item => {
+      if (!isGreen(item) || !item.cpfCnpjKey || !normalize(item.plan).includes("familia") || Match().isDependentPlan(item)) return;
+      if (!familyPackages.has(item.cpfCnpjKey)) familyPackages.set(item.cpfCnpjKey, []);
+      familyPackages.get(item.cpfCnpjKey).push(item);
+    }));
+    keptFinal.forEach(row => {
+      if (row.transactionMatched === true || row.eligibleKind !== "plano" || row.__thRows.length || !row.saleDate || row.duplicateConflict || row.cnpjSale ||
+        !["sem_pacote_thalles", "pacote_vinculado_outra_venda"].includes(row.unmatchedConclusion) || !row.__dsRows.length || !row.__dsRows.every(item => Match().isDependentPlan(item))) return;
+      const holder = (familyPackages.get(row.cpfCnpj) || []).find(item => Math.abs(dayOf(item.saleDateISO || item.createdDateISO) - dayOf(row.saleDate)) <= PACKAGE_LEAD_DAYS);
+      if (!holder) return;
+      row.errors = [];
+      delete row.sharedPackageOfOtherSale;
+      row.unmatchedConclusion = "dependente_no_titular";
+      row.holderPackageId = packageIdOf(holder);
+    });
+    // Venda "sem pacote" cujo pacote (mesmo CPF e linha, até 15 dias) está no arquivo, mas com a linha cortada: não é erro.
+    const truncatedByCustomer = new Map();
+    allThallesRows.filter(item => item.truncated && item.gsmKey && item.cpfCnpjKey).forEach(item => {
+      const key = item.gsmKey + "|" + item.cpfCnpjKey;
+      if (!truncatedByCustomer.has(key)) truncatedByCustomer.set(key, []);
+      truncatedByCustomer.get(key).push(item);
+    });
+    if (truncatedByCustomer.size) keptFinal.forEach(row => {
+      if (row.transactionMatched === true || row.unmatchedConclusion !== "sem_pacote_thalles" || row.errors.length !== 1) return;
+      const cut = row.__dsRows.flatMap(item => truncatedByCustomer.get(item.gsmKey + "|" + item.cpfCnpjKey) || [])
+        .find(item => !item.saleDateISO || !row.saleDate || withinWindow(item.saleDateISO, row.saleDate));
+      if (!cut) return;
+      row.errors = [];
+      row.unmatchedConclusion = "pacote_cortado_arquivo";
+      row.truncatedPackageId = clean(Thales().valueByHeader(cut, "ID DO PACOTE"));
+    });
     results.forEach(row => {
       const packageDate = packageLeadDate(row, row.__thRows || []);
       if (packageDate) row.packageDate = packageDate;
@@ -1880,13 +2023,36 @@
   // vendedor em 90% dos casos. É uma sugestão para a cobrança: não muda o vendedor da venda nem o resultado.
   const SELLER_MIN_SALES = 3, SELLER_MIN_SHARE = 0.9, UNKNOWN_SELLER = "Não identificado";
   const hasSeller = row => Boolean(clean(row.seller)) && row.seller !== UNKNOWN_SELLER;
+  function packageCreatorOf(row, thallesBySource) {
+    const rows = [...(row.sourceRows?.thalles || []), ...(row.sourceRows?.thallesSuperseded || [])];
+    const creators = uniqueValues(rows.map(id => thallesBySource.get(Number(id))).filter(Boolean),
+      item => clean(Thales().valueByHeader(item, "Usuário criador do pacote")).toLowerCase());
+    return creators.length === 1 ? creators[0] : "";
+  }
+  // Loja pelo vendedor (pedido do responsável, 24/12/2026): o Thalles só traz o código da loja. Quando nenhuma venda liga o
+  // código a uma loja, vale a loja em que quem criou o pacote faz 90% ou mais das vendas do Datasys nesta auditoria.
+  function nameStoresBySeller(results, thallesBySource) {
+    const M = Match();
+    const unnamed = results.filter(row => !M.isNamedStore(row.store));
+    if (!unnamed.length) return;
+    const storesByCreator = new Map();
+    results.filter(row => row.sourceRows.datasys.length && row.sourceRows.thalles.length && M.isNamedStore(row.store)).forEach(row => {
+      const creator = packageCreatorOf(row, thallesBySource);
+      if (!creator) return;
+      if (!storesByCreator.has(creator)) storesByCreator.set(creator, new Map());
+      const stores = storesByCreator.get(creator);
+      stores.set(row.store, (stores.get(row.store) || 0) + 1);
+    });
+    unnamed.forEach(row => {
+      const stores = [...(storesByCreator.get(packageCreatorOf(row, thallesBySource)) || new Map()).entries()].sort((a, b) => b[1] - a[1]);
+      const total = stores.reduce((sum, entry) => sum + entry[1], 0);
+      if (!total || stores[0][1] / total < SELLER_MIN_SHARE) return;
+      row.store = stores[0][0];
+      row.storeFromSeller = true;
+    });
+  }
   function suggestSellers(results, thallesBySource) {
-    const creatorOf = row => {
-      const rows = [...(row.sourceRows?.thalles || []), ...(row.sourceRows?.thallesSuperseded || [])];
-      const creators = uniqueValues(rows.map(id => thallesBySource.get(Number(id))).filter(Boolean),
-        item => clean(Thales().valueByHeader(item, "Usuário criador do pacote")).toLowerCase());
-      return creators.length === 1 ? creators[0] : "";
-    };
+    const creatorOf = row => packageCreatorOf(row, thallesBySource);
     const salesByCreator = new Map();
     const unknown = [];
     results.forEach(row => {
@@ -1902,13 +2068,20 @@
       const sellers = [...(salesByCreator.get(creator) || new Map()).entries()].sort((a, b) => b[1] - a[1]);
       const total = sellers.reduce((sum, entry) => sum + entry[1], 0);
       if (total >= SELLER_MIN_SALES && sellers[0][1] / total >= SELLER_MIN_SHARE) row.sellerSuggestion = sellers[0][0];
+      else if (total) row.sellerCandidates = sellers.slice(0, 2).map(entry => entry[0]);
     });
   }
-  // Texto do vendedor na tela: o nome dos relatórios, o provável (sempre identificado como tal) ou a matrícula.
+  // Texto do vendedor na tela: o nome dos relatórios, o provável ou os possíveis (sempre identificados como tal). A
+  // matrícula do Thalles não aparece como vendedor (pedido do responsável, 24/12/2026); fica na coluna própria do Excel.
+  // "LIVE TIM"/"TIM Live" é o nome antigo da TIM Fibra no Datasys: a tela e o Excel mostram "TIM FIBRA".
+  function operationLabel(value) {
+    return clean(value).replace(/\b(live\s+tim|tim\s+live)\b/gi, "TIM FIBRA");
+  }
   function sellerLabel(row) {
     if (hasSeller(row)) return row.seller;
     if (row.sellerSuggestion) return row.sellerSuggestion + " (provável)";
-    return row.packageCreator ? "Matrícula " + row.packageCreator + " (Thalles)" : row.seller || UNKNOWN_SELLER;
+    if ((row.sellerCandidates || []).length) return row.sellerCandidates.join(" ou ") + " (conferir)";
+    return row.seller || UNKNOWN_SELLER;
   }
 
   function runAudit({ datasysSheet, thallesSheets, policy }) {
@@ -1918,6 +2091,7 @@
     const datasys = convertSheet(datasysSheet.matrix, "Datasys", datasysSheet.sheetName || "", 0, datasysSheet.rowOffset || 0);
     const thallesParsed = thallesSheets.map((sheet, index) => convertSheet(sheet.matrix, "Thalles", sheet.sheetName || "", (index + 1) * 1000000, sheet.rowOffset || 0));
     const thallesAllRows = thallesParsed.flatMap(sheet => sheet.rows);
+    inferTruncatedDates(thallesAllRows);
     const thallesDeduped = Thales().deduplicateThallesRows(thallesAllRows);
     const datasysCopies = collectDatasysCopies(datasys.rows);
     const copyRows = new Set(datasysCopies.map(item => item.original));
@@ -1947,6 +2121,7 @@
       row.customer = nameByDocument.get(row.cpfCnpj) || nameByGsm.get(digits(row.gsm)) ||
         (row.cpfCnpj ? "Nome não consta no Thalles (CPF/CNPJ " + row.cpfCnpj + ")" : "Nome não consta no Thalles");
     });
+    nameStoresBySeller(comparison, new Map(thallesDeduped.rows.map(row => [Number(row.sourceRow), row])));
     const unnamed = comparison.filter(row => !M.isNamedStore(row.store));
     const results = comparison.filter(row => M.isNamedStore(row.store));
     const datasysBySource = new Map(datasys.rows.map(row => [Number(row.sourceRow), row]));
@@ -2020,7 +2195,8 @@
       supersededPackages: results.reduce((sum, row) => sum + (row.supersededPackages || []).length, 0),
       documentationPolicy,
       documentationWithoutEvidence: results.filter(row => row.greenConfirmed === true && row.documentationEvidence && row.documentationEvidence !== "enviada").length,
-      ignoredListed: ignoredList.length
+      ignoredListed: ignoredList.length,
+      thallesTruncated: thallesDeduped.rows.filter(row => row.truncated).length
     };
     return {
       results,
@@ -2105,6 +2281,8 @@
       } else field += char;
     }
     if (field !== "" || row.length) { row.push(field); rows.push(row); }
+    // CSV do Thalles (separado por "|") aberto e salvo no Excel: toda linha ganha ";;" no fim.
+    if (separator === "|") rows.forEach(cells => { cells[cells.length - 1] = cells[cells.length - 1].replace(/;+\s*$/, ""); });
     return rows.filter(cells => cells.some(cell => String(cell).trim() !== ""));
   }
   const DATASYS_PREFERRED = ["RELTOTALATIVACOESExport", "RELTOTALATIVACOES", "BASEDEVENDAS"];
@@ -2349,6 +2527,6 @@
     CBCF_ERROR_LABELS, CBCF_BLOCKED_LABELS, freezeResultStates, applyCbcfBatchResponse, cbcfEvidenceFromItem, markPossibleDuplicates, buildDatasysOnlyResults,
     DOCUMENTATION_POLICIES, DEFAULT_DOCUMENTATION_POLICY, setDocumentationPolicy, annotateCbcfEligibility, REPEAT_WINDOW_DAYS,
     thallesDocumentationEvidence, documentationEvidenceOf, thallesStatusClass, selectEffectivePackages, concludeUnmatched,
-    validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, detectReportSource, sellerLabel, MAX_UPLOAD_BYTES
+    validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, detectReportSource, sellerLabel, operationLabel, MAX_UPLOAD_BYTES
   };
 });

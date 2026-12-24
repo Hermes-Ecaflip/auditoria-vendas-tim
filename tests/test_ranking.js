@@ -37,7 +37,8 @@ const tests = {
   "vendedor provável conta para a pessoa, mas fica marcado"() {
     const row = sale(1, "error", { seller: "Não identificado", sellerSuggestion: "ANA TESTE", packageCreator: "t0000001" });
     assert.deepEqual(R.personOf(row), { person: "ANA TESTE", probable: true });
-    assert.deepEqual(R.personOf({ ...row, sellerSuggestion: "" }), { person: "Matrícula t0000001 (Thalles)", probable: false });
+    assert.deepEqual(R.personOf({ ...row, sellerSuggestion: "" }), { person: "Não identificado", probable: false });
+    assert.deepEqual(R.personOf({ ...row, sellerSuggestion: "", sellerCandidates: ["ANA TESTE", "BIA TESTE"] }), { person: "ANA TESTE ou BIA TESTE (conferir)", probable: false });
     const [line] = R.rank([row, sale(2, "error")].map(item => R.rankingFields(item, {})), "person");
     assert.deepEqual([line.name, line.error, line.probable], ["ANA TESTE", 2, 1]);
   },

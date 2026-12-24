@@ -1143,6 +1143,8 @@
       + (item.possibleDuplicate && item.duplicateOccurrence !== true ? " Existe outro lançamento do mesmo cliente, operação e plano em até 15 dias (protocolo diferente), marcado como venda duplicada; esta é a ocorrência auditada." + repeatNote : "")
       + (item.contractShowsMigration ? " No Thalles a operação consta como migração; como a linha já tinha um plano, é troca de plano/upgrade (não é divergência)." : "")
       + (item.planDiffersAccepted ? " Plano diferente entre as fontes" + (Array.isArray(item.planDiffersDetail) ? " (Datasys: " + (item.planDiffersDetail[0] || "não informado") + "; Thalles: " + (item.planDiffersDetail[1] || "não informado") + ")" : "") + "; não reprova a venda, mas o plano está errado em um dos sistemas: conferir a baixa." : "")
+      + ((item.companionPackages || []).length ? " Vendido junto com " + item.companionPackages.length + " dependente(s), no mesmo protocolo do Thalles: contam na mesma venda." : "")
+      + (item.lineDiffersDetail ? " Número da linha diferente entre as fontes (Datasys: " + item.lineDiffersDetail[0] + "; Thalles: " + item.lineDiffersDetail[1] + "), com o mesmo cliente, plano e data; vale a linha do pacote liberado: conferir o número na baixa do Datasys." : "")
       + (item.chipSwapEvidence === "thalles" ? " Venda feita com troca de chip: o pacote de troca de chip do Thalles, da mesma linha, comprova a venda." : "")
       + (item.chipSwapEvidence === "datasys" ? " Venda feita com troca de chip: o lançamento de troca de chip no Datasys, da mesma linha, conta como o lançamento da venda." : "");
 
@@ -1168,6 +1170,7 @@
         action: "Conferir a operação e aguardar a regra da gerência para " + (item.pendingCommercialRule === "cancelamento" ? "cancelamentos" : "reativações") + ". Nada foi descartado."
       };
     }
+    const TRUNCATED_ACTION = "Baixar o relatório de pacotes do Thalles de novo e importar direto, sem abrir no Excel. Até lá, conferir o status do pacote na tela do Thalles.";
     if (item.auditPath === "datasys_only") {
       const kind = item.datasysOnlyReason === "aparelho_pre_diversos"
         ? "Aparelho pré-pago vendido na aba Diversos (regra 2.3)"
@@ -1241,6 +1244,12 @@
     }
 
     const transactionMatched = item.transactionMatched === true;
+    if (!transactionMatched && item.unmatchedConclusion === "dependente_no_titular") {
+      return {
+        reason: appendLineInfo("Dependente vendido junto com o titular: a linha está lançada no Datasys e o pacote do plano Família do titular" + (item.holderPackageId ? " (" + item.holderPackageId + ")" : "") + ", do mesmo CPF e da mesma data (até 3 dias), está aprovado no Thalles." + duplicateNote),
+        action: "Nenhuma ação pendente."
+      };
+    }
     if (!transactionMatched && item.thallesWaived === "fibra_sem_pacote") {
       const approved = isCbcfApprovalStatus(checkStatus);
       return {
@@ -1285,6 +1294,7 @@
         "); ele não é contado como outra venda.", "Conferir protocolo/Siebel, GSM e CPF do pacote candidato e confirmar o vínculo manualmente."],
       pacote_nao_aprovado_sem_venda: ["Pacote do Thalles ainda não aprovado (status: " + (statuses || "não informado") + ") e sem venda no Datasys. A venda pode não ter sido concluída; não há erro comprovado.",
         "Conferir no Thalles a situação do pacote e se a venda foi concluída e lançada no Datasys."],
+      pacote_cortado_arquivo: ["O pacote desta venda" + (item.truncatedPackageId ? " (" + item.truncatedPackageId + ")" : "") + " está no arquivo do Thalles, mas a linha veio cortada: o status, o plano e a data se perderam. Isso acontece quando o arquivo é aberto e salvo no Excel. Não é erro da venda.", TRUNCATED_ACTION],
       pacote_falha_tecnica_sem_venda: ["Pacote do Thalles com falha técnica (status: " + (statuses || "não informado") + ") e sem venda no Datasys. Falha técnica não é decisão comercial.",
         "Reprocessar o pacote no Thalles e conferir se a venda foi concluída."]
     };
@@ -1334,6 +1344,12 @@
       return {
         reason: appendLineInfo("Pacote localizado com falha técnica no Thalles (status: " + (statuses || "não informado") + "). Falha técnica não é reprovação comercial." + duplicateNote),
         action: "Reprocessar ou conferir o pacote no Thalles; depois reprocessar a auditoria."
+      };
+    }
+    if (item.greenConfirmed !== true && item.thallesTruncated) {
+      return {
+        reason: appendLineInfo("O pacote desta venda está no arquivo do Thalles, mas a linha veio cortada: o status, o plano e a data se perderam. Isso acontece quando o arquivo é aberto e salvo no Excel. Não é erro da venda." + duplicateNote),
+        action: TRUNCATED_ACTION
       };
     }
     if (item.greenConfirmed !== true) {

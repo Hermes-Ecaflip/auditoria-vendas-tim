@@ -32,14 +32,14 @@ const column = report.headers.indexOf("Vendedor provável (matrícula no Thalles
 assert.equal(column, report.headers.indexOf("Vendedor") + 1);
 assert.equal(report.rows[report.source.indexOf(row)][column], "Vendedor A · matrícula t9000001");
 
-// Poucas vendas ou matrícula usada por vendedores diferentes: mostra só a matrícula, nunca um nome.
-for (const sales of [
-  [launched("Vendedor A", "t9000002"), launched("Vendedor A", "t9000002"), missing("t9000002")],
-  [launched("Vendedor A", "t9000002"), launched("Vendedor A", "t9000002"), launched("Vendedor A", "t9000002"), launched("Vendedor B", "t9000002"), missing("t9000002")]
+// Poucas vendas ou matrícula usada por vendedores diferentes: mostra os nomes possíveis para conferir, nunca a matrícula, e não sugere ninguém.
+for (const [names, sales] of [
+  ["Vendedor A", [launched("Vendedor A", "t9000002"), launched("Vendedor A", "t9000002"), missing("t9000002")]],
+  ["Vendedor A ou Vendedor B", [launched("Vendedor A", "t9000002"), launched("Vendedor A", "t9000002"), launched("Vendedor A", "t9000002"), launched("Vendedor B", "t9000002"), missing("t9000002")]]
 ]) {
   [row] = notLaunched(audit(sales));
   assert.equal(row.sellerSuggestion, undefined);
-  assert.equal(Engine.sellerLabel(row), "Matrícula t9000002 (Thalles)");
+  assert.equal(Engine.sellerLabel(row), names + " (conferir)");
 }
 // Relatório sem a coluna: tudo como antes.
 [row] = notLaunched(audit([launched("Vendedor A", ""), missing("")]));

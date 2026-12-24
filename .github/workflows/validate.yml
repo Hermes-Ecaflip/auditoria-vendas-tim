@@ -49,6 +49,8 @@ jobs:
         run: node tests/test_audit_pipeline.js
       - name: Test likely seller and report detection
         run: node tests/test_vendedor_provavel.js
+      - name: Rules r24 (cut packages, dependents, ported line, store by seller)
+        run: node tests/test_pendentes_r24.js
       - name: Test correction follow-up, comparison and 15-day agenda
         run: node tests/test_acompanhamento.js
 

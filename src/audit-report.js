@@ -167,9 +167,9 @@
       result.cpfCnpj || (result.cpfCnpjAmbiguous ? "Ambíguo" : ""),
       result.contract || (result.contractAmbiguous ? "Ambíguo" : ""),
       result.store || "",
-      result.seller || "",
+      Engine().sellerLabel(result),
       result.packageCreator ? [result.sellerSuggestion, "matrícula " + result.packageCreator].filter(Boolean).join(" · ") : "",
-      result.operation || "",
+      Engine().operationLabel(result.operation),
       result.primaryOperation || "",
       result.plan || "",
       (result.products || []).join(" | "),
@@ -212,7 +212,7 @@
     const row = item.original || item;
     return [
       item.source || "", item.sourceSheet || "", item.sourceRow || "", item.packageKey || "",
-      row.gsm || "", row.transactionId || row.saleId || row.protocol || "", row.operation || row.modality || "",
+      row.gsm || "", row.transactionId || row.saleId || row.protocol || "", Engine().operationLabel(row.operation || row.modality),
       statusLabel(row.status), (item.conflictFields || []).join(", "),
       item.reason || "Chave repetida; conferir sem descartar a linha.", "Manter", ""
     ];
@@ -225,7 +225,7 @@
     "Status Thalles", "Motivo", "Descrição do motivo"];
   function ignoredRow(item) {
     return [item.source || "", item.sheet || "", item.row || "", item.order || "", item.protocol || "", item.packageId || "",
-      BR_DATE(item.date) || item.date || "", item.operation || "", item.product || "", item.status ? statusLabel(item.status) : "",
+      BR_DATE(item.date) || item.date || "", Engine().operationLabel(item.operation), item.product || "", item.status ? statusLabel(item.status) : "",
       item.reason || "", item.reasonLabel || ""];
   }
 
