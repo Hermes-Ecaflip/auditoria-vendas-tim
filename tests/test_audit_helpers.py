@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "both-local"))
 from audit_helpers import (
     associate_client_pages, classify_contract_headings, page_shows_gsm,
     can_infer_unique_gsm_contract, contract_number_matches, contract_type_mismatch, evaluate_sale_checks, fiber_contract_row,
-    fidelity_period, is_fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible,
+    fidelity_period, is_fiber_contract_row, no_fiber_account, line_contract_row, phone_contract_row, row_kind_compatible,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -217,6 +217,14 @@ class SaleCheckTests(unittest.TestCase):
         self.assertEqual(self.check(_sale(contract="", saleKind="plano"), result), "fidelity_in_window")
         result["contracts"][0]["associationMethod"] = "algum_outro"
         self.assertEqual(self.check(_sale(contract="", saleKind="plano"), result), "sale_contract_missing")
+
+    def test_missing_fiber_is_only_stated_when_every_account_was_read(self):
+        mobile = {"contractType": "mobile", "cells": ["(61) 90000-0001", "70000001", "Ativo"]}
+        self.assertTrue(no_fiber_account([mobile, {"contractType": "mobile", "cells": []}]))
+        for other in ({"contractType": "fiber"}, {"contractType": "unknown"}, {"contractType": "mobile", "error": True},
+                      {"contractType": "mobile", "cells": ["(00) 00000-0000", "70000002", "Ativo"]}):
+            self.assertFalse(no_fiber_account([mobile, other]), other)
+        self.assertFalse(no_fiber_account([]))
 
     def test_fiber_row_is_the_only_fiber_line_of_the_list(self):
         rows = [

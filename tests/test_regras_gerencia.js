@@ -598,7 +598,8 @@ test("M04", "Item C / regra 18: cancelamento e reativação ficam pendentes, nun
     const s = sale({ datasys: [ATIV], thalles: [TH_ATIV] });
     const cbcf = run([s], { cbcf: status });
     assert.equal(category(only(cbcf, s)), "pending", status + " não é erro nem aprovação");
-    assert.match(state(only(cbcf, s)).label, /cancelad/);
+    assert.match(state(only(cbcf, s)).label, /cancelad|^PROBLEMA: linha desativada no CBCF$/);
+    if (status === "contract_cancelled") assert.match(Match.describeAuditResult(only(cbcf, s)).reason, /^PROBLEMA: linha desativada\./);
   }
 });
 test("M05", "Item C: falha técnica no Thalles não é reprovação comercial", () => {
@@ -738,7 +739,7 @@ test("M12", "Item A / regra 15: Fibra é consultada pelo CPF mesmo sem GSM; vend
   assert.equal(category(only(audit2, dependent)), "released", "dependente vinculado não precisa de GSM (não vai ao CBCF)");
 });
 
-test("M13", "Item A / Fase 4: resposta CBCF da Fibra consultada só pelo CPF vale por venda; sem contrato pelo CPF fica pendente e é reconsultada", () => {
+test("M13", "Item A / Fase 4: resposta CBCF da Fibra consultada só pelo CPF vale por venda; resultado gravado antes sem contrato é reconsultado; no agente atual é erro", () => {
   const FIBER = { operation: "ATIV_FIBRA", modality: "Ativação Ultrafibra", plan: "TIM Ultrafibra 500 Mega" };
   const TH_FIBER = { operation: "Ativação", plan: "TIM Ultrafibra 500 Mega" };
   const fiber = sale({ gsm: "", contract: "", datasys: [FIBER], thalles: [{ ...TH_FIBER, gsm: "" }] });
@@ -764,6 +765,10 @@ test("M13", "Item A / Fase 4: resposta CBCF da Fibra consultada só pelo CPF val
   assert.equal(state(fiberRow).label, "Fibra: nenhum contrato pelo CPF — consultar de novo");
   assert.ok(Match.cbcfNeedsQuery(fiberRow), "volta para a fila na próxima rodada (a instalação pode demorar)");
   assert.match(Match.describeAuditResult(fiberRow).reason, /regra 8/);
+  // Agente atual (decisão de 24/12/2026): Fibra que não aparece pelo CPF é erro.
+  fiberRow.cbcfSaleCheck = { status: "no_contract_found", label: "Nenhum cadastro no CBCF pelo CPF/CNPJ do cliente da Fibra" };
+  assert.deepEqual([category(fiberRow), state(fiberRow).label], ["error", "Fibra não localizada no CBCF"]);
+  assert.match(Match.describeAuditResult(fiberRow).reason, /^Fibra não localizada no CBCF/);
 });
 
 test("M14", "Painel: percentual nunca chega a 100% (nem some em 0%) antes da hora", () => {

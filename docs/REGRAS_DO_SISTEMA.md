@@ -6,14 +6,16 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.7.3 (decisões do responsável de 24/12/2026):** Fibra que não aparece no CBCF pelo CPF/CNPJ (nenhum cadastro, ou só linhas móveis) é erro, mesmo dentro dos 15 dias. Linha desativada fica pendente com "PROBLEMA: linha desativada no CBCF". Plano e Fibra continuam exigindo a fidelização no CBCF, com ou sem aparelho.
+>
 > **Versão 1.7.2 (mesmas regras `r25`):** mostra a data da fidelização do aparelho/acessório lida no CBCF. É só informação: não aprova, não reprova e não deixa a venda pendente. O aparelho da base é consultado por último, só por essa data. Vale a fidelização com motivo de aparelho ou acessório, no contrato da venda, dentro dos 15 dias.
 >
 > **Versão 1.7.1 (regras `2026.12.24-r25`):** correção do robô do CBCF. Onde o texto abaixo for diferente, vale este resumo:
 > - a lista "Buscar Clientes" do CBCF (cliente com mais de um cadastro) é aberta cadastro por cadastro; "Linha não localizada" só quando nenhuma busca mostra cadastro;
 > - pelo CPF/CNPJ, a linha móvel só é associada com o telefone da venda (ou o portado) ou o número do contrato na tela;
 > - Fibra: a fidelização vale da data do pacote (até 15 dias antes da venda) até 15 dias contando da venda;
-> - Fibra: a busca no CBCF é só pelo CPF/CNPJ (confirmado pelo responsável em 24/12/2026); o telefone não é pesquisado. Sem nenhum cadastro: com telefone na venda, erro; sem telefone, pendente (G9);
-> - contrato "Desativado" segue a mesma regra provisória do "Cancelado" (regra 18): pendente, com a explicação;
+> - Fibra: a busca no CBCF é só pelo CPF/CNPJ (confirmado pelo responsável em 24/12/2026); o telefone não é pesquisado. Fibra que não aparece: ver a versão 1.7.3;
+> - contrato "Desativado" fica pendente, como o "Cancelado", com o problema explícito;
 > - aba de fidelizações só com o cabeçalho é aba vazia;
 > - vários contratos de Fibra: vale o único com a fidelização da venda no prazo; senão, pendente.
 >

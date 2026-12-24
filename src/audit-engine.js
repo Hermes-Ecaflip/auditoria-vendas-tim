@@ -1013,7 +1013,7 @@
     fidelity_active_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     no_fidelity_on_sale_date: "Resultado CBCF de versão anterior — reconsultar",
     fidelity_cancelled: "Fidelização criada no prazo e depois cancelada — regra aguardando a gerência",
-    contract_cancelled: "Linha desativada ou cancelada no CBCF",
+    contract_cancelled: "PROBLEMA: linha desativada no CBCF",
     fiber_document_not_found: "Fibra: nenhum contrato pelo CPF — consultar de novo"
   };
   // Venda exigida no CBCF que ainda não pode ser enviada (motivo explícito em vez de "aguardando" sem fim).
@@ -1096,7 +1096,8 @@
     // Ausência de fidelização comprovada (consulta completa). Aparelho + acessório no mesmo pedido não
     // recebe erro de fidelidade enquanto a gerência não definir o produto principal (regra 2.12).
     if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus) && !row.productBundle) {
-      return { label: CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
+      const missingFiber = row.eligibleKind === "fibra" && ["no_contract_found", "line_not_found"].includes(saleCheckStatus);
+      return { label: (missingFiber && "Fibra não localizada no CBCF") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
     }
     if (row.duplicateConflict) return pending("Revisão manual de duplicidade");
     // Possível venda repetida (mesmo cliente, operação e plano em até 15 dias, protocolos diferentes): cada

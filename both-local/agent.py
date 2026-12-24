@@ -18,7 +18,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -29,7 +29,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.7.2")
+app = FastAPI(title="Both Local Agent", version="1.7.3")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -1005,9 +1005,7 @@ async def _read_client_accounts(search: Callable[[], Awaitable[Any]]) -> list[di
                 continue
             # Cadastro de contrato único pode abrir direto no contrato.
             text = await _visible_page_text()
-            kind = classify_contract_page([], text)
-            if kind != "unknown":
-                accounts.append({"client": client, "row": 0, "cells": [], "text": text, "contractType": kind})
+            accounts.append({"client": client, "row": 0, "cells": [], "text": text, "contractType": classify_contract_page([], text)})
         except HTTPException:
             if await _session_lost():
                 raise
@@ -1062,6 +1060,7 @@ async def _link_sales_by_accounts(
     """
     accounts = await _read_client_accounts(search)
     result["clientList"] = True
+    result["fiberAbsent"] = no_fiber_account(accounts)
     result["clientPagesRead"] = len({account["client"] for account in accounts if not account.get("error")})
     associate = associate_accounts_by_line if by_document else associate_client_pages
     contracts = []
@@ -1143,6 +1142,7 @@ async def _link_fiber_sales_by_document(
             if count > MAX_CLIENT_PAGES_PER_GSM:
                 pages.append({"rowIndex": 0, "contractType": "unknown", "text": "", "error": True})
             search["accountsListed"] = count
+            search["fiberAbsent"] = no_fiber_account(pages)
             search["accountsRead"] = sum(1 for page in pages if not page.get("error"))
             links = [link for link in associate_client_pages(pages, [sale], gsm) if sale["saleId"] in link[1]]
             if len(links) == 1:

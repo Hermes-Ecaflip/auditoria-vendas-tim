@@ -171,15 +171,17 @@ class AgentFlowTests(unittest.TestCase):
         self.assertEqual(response["summary"]["documents"], 1)
         self.assertNotIn("gsm", cbcf.searches, "sem GSM, nenhuma busca por linha")
 
-    def test_fiber_without_gsm_and_no_record_is_pending_not_error(self):
+    def test_fiber_not_found_by_document_is_an_error(self):
         cbcf = FakeCBCF(by_document={})
         response = self.run_batch(cbcf, {"gsms": [], "sales": [sale("f2", "fibra", gsm="", document=CPF_NO_RECORD)]})
-        self.assertEqual(self.checks(response)["f2"]["status"], "fiber_document_not_found")
+        self.assertEqual(self.checks(response)["f2"]["status"], "no_contract_found")
 
     def test_fiber_without_gsm_never_uses_a_mobile_account(self):
         cbcf = FakeCBCF(by_document={CPF_MOBILE_ONLY: [mobile_account(fidelities=[fidelity("12/11/2026", "Fidelização de plano")])]})
         response = self.run_batch(cbcf, {"gsms": [], "sales": [sale("f3", "fibra", gsm="", document=CPF_MOBILE_ONLY)]})
-        self.assertEqual(self.checks(response)["f3"]["status"], "person_records_unlinked")
+        check = self.checks(response)["f3"]
+        self.assertEqual(check["status"], "no_contract_found", "cliente só com linha móvel: a Fibra não está no CBCF")
+        self.assertIn("só com linha móvel", check["label"])
 
     def test_mobile_and_fiber_sales_on_the_same_gsm_are_linked_separately(self):
         accounts = [
