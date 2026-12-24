@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.7.2
+# Decisões pendentes da gerência — versão 1.7.3
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 
@@ -59,6 +59,8 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 ---
 
 ## G2 — Cancelamentos e reativações (regra 18)
+
+> **Decidido em parte em 24/12/2026 (responsável, 1.7.3):** linha desativada no CBCF fica **pendente, com o problema explícito** ("PROBLEMA: linha desativada no CBCF"). Continuam sem decisão o cancelamento no Thalles, a fidelização cancelada e a reativação.
 
 **Problema.** A regra 18 está indefinida, e o cancelamento aparece em três lugares:
 
@@ -175,6 +177,8 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 ---
 
 ## G9 — Fibra sem GSM e sem contrato encontrado pelo CPF (regras 8 e 15)
+
+> **Decidido em 24/12/2026 (responsável, 1.7.3):** alternativa (a), erro, "mesmo dentro dos 15 dias". Vale com ou sem telefone na venda. O texto abaixo fica como histórico. Testes: `test_cbcf_agent_flow.py` (`test_fiber_not_found_by_document_is_an_error`) e `cbcf_telas_smoke.py`.
 
 **Problema.** A Fibra é procurada no CBCF pelo CPF. Se a busca completa não encontra conta de Fibra, pode ser falta de venda ou só demora da instalação ou do cadastro.
 

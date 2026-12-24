@@ -182,6 +182,18 @@ def is_fiber_contract_row(cells: list[Any]) -> bool:
     return any(_FIBER_WORD.search(_plain(cell)) for cell in (cells or []))
 
 
+def no_fiber_account(accounts: list[dict[str, Any]]) -> bool:
+    """True quando todos os contratos do cliente foram lidos e todos são de linha móvel: a Fibra não está no CBCF.
+
+    Tela não lida, tipo não reconhecido ou linha sem telefone de verdade: não dá para afirmar (False).
+    """
+    def mobile(account: dict[str, Any]) -> bool:
+        cells = account.get("cells")
+        phone = not cells or any(re.fullmatch(r"\(?[1-9]\d\)?\s*9?\d{4}-?\d{4}", str(cell).strip()) for cell in cells)
+        return not account.get("error") and account.get("contractType") == "mobile" and phone
+    return bool(accounts) and all(mobile(account) for account in accounts)
+
+
 def fiber_contract_row(rows: list[list[Any]]) -> int | None:
     """Número (1-based) da única linha de Fibra na lista de contratos; nenhuma ou várias: None."""
     hits = [index for index, cells in enumerate(rows or [], start=1) if is_fiber_contract_row(cells)]
@@ -638,20 +650,18 @@ def evaluate_sale_checks(
                 continue
             sale_matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
             if gsm_result.get("lookup") == "document" and not sale_matches:
-                # Venda de Fibra: a busca pelo CPF/CNPJ é a busca completa (regra 15). Sem nenhum cadastro, a venda com
-                # telefone continua como erro (decisão de 17/12/2026); a venda sem telefone continua pendente (G9).
+                # Venda de Fibra: a busca pelo CPF/CNPJ é a busca completa (regra 15). Fibra que não aparece por ela é erro,
+                # mesmo dentro dos 15 dias (decisão do responsável, 24/12/2026). Dúvida ou falha de leitura: pendente.
                 person_searches = gsm_result.get("personSearches") or []
                 confirmed = all(search.get("noResultConfirmed") is True for search in person_searches)
                 if not person_searches or any(search.get("status") != "completed" for search in person_searches):
                     sale_checks.append(_check(sale, "person_search_incomplete", "Fibra: a pesquisa pelo CPF/CNPJ não foi concluída"))
+                elif any(search.get("fiberAbsent") is True for search in person_searches):
+                    sale_checks.append(_check(sale, "no_contract_found", "O cliente tem cadastro no CBCF, mas só com linha móvel: nenhum contrato de Fibra"))
                 elif any(int(search.get("clientCount") or 0) > 0 for search in person_searches):
                     sale_checks.append(_check(sale, "person_records_unlinked", "Fibra: o CPF/CNPJ tem cadastro no CBCF, mas nenhuma conta de Fibra pôde ser associada com segurança à venda; conferir manualmente"))
-                elif sale.get("gsm"):
-                    sale_checks.append(_check(sale, "no_contract_found" if confirmed else "line_not_found", "Nenhum cadastro no CBCF pelo CPF/CNPJ do cliente da Fibra" + (" (ausência confirmada)" if confirmed else " (busca concluída, sem mensagem explícita de ausência)")))
-                elif confirmed:
-                    sale_checks.append(_check(sale, "fiber_document_not_found", "Nenhum contrato de Fibra pelo CPF/CNPJ — consultar de novo ou conferir"))
                 else:
-                    sale_checks.append(_check(sale, "search_result_unrecognized", "Fibra: a busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                    sale_checks.append(_check(sale, "no_contract_found" if confirmed else "line_not_found", "Nenhum cadastro no CBCF pelo CPF/CNPJ do cliente da Fibra" + (" (ausência confirmada)" if confirmed else " (busca concluída, sem mensagem explícita de ausência)")))
                 continue
             if gsm_result.get("status") == "no_contract_found" and not sale_matches and gsm_result.get("clientList") is True:
                 sale_checks.append(_check(sale, "contract_not_found_in_client_pages", "O CBCF listou cadastros para esta venda e nenhum contrato pôde ser associado com segurança; conferir manualmente"))
@@ -715,8 +725,8 @@ def evaluate_sale_checks(
                 rows = [row for table in _fidelity_tables(contract) for row in table["rows"] if isinstance(row, dict)]
                 created = [f"{fidelity_reason(row) or fidelity_reason_text(row) or 'sem motivo'} de {_format_date(fidelity_period(row)[0])}"
                            for row in rows if fidelity_period(row)[0]]
-                detail = "; fidelização no contrato: " + ", ".join(created[:3]) if created else ""
-                sale_checks.append(_check(sale, "contract_cancelled", "A linha da venda foi localizada, mas o contrato consta como desativado ou cancelado no CBCF" + detail, {**base_evidence, "contractCancelled": True}))
+                detail = ". Fidelização que o contrato teve: " + ", ".join(created[:3]) if created else ". Nenhuma fidelização foi encontrada no contrato"
+                sale_checks.append(_check(sale, "contract_cancelled", "A linha desta venda está desativada no CBCF" + detail, {**base_evidence, "contractCancelled": True}))
                 continue
             if contract.get("status") != "completed":
                 sale_checks.append(_check(sale, "fidelity_read_incomplete", "Contrato identificado, mas a leitura das fidelizações ficou incompleta", base_evidence))

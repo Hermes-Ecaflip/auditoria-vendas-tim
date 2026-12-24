@@ -1277,7 +1277,7 @@
     if (item.cbcfRequired && isFidelityNotCreatedStatus(checkStatus) && !item.productBundle) {
       const detail = checkLabel || "Nenhuma fidelização foi localizada para o contrato da venda.";
       const fiber = item.eligibleKind === "fibra";
-      const headline = (fiber && ["no_contract_found", "line_not_found"].includes(checkStatus) && "Fibra não localizada no CBCF — nenhum cadastro pelo CPF/CNPJ do cliente") || {
+      const headline = (fiber && ["no_contract_found", "line_not_found"].includes(checkStatus) && "Fibra não localizada no CBCF — nenhum contrato de Fibra pelo CPF/CNPJ do cliente") || {
         no_contract_found: "Erro de fidelidade — sem contrato no CBCF depois da busca completa por GSM e CPF",
         no_fidelity_rows: "Erro de fidelidade — Fidelidade não criada no contrato da venda",
         no_fidelity_in_window: "Erro de fidelidade — Fidelidade não criada em até 15 dias da venda (dia da venda = dia 1)",
@@ -1484,7 +1484,7 @@
         fidelity_read_incomplete: "Abrir e conferir as abas de fidelizações correntes e terminadas no CBCF.",
         period_indeterminate: "Conferir no CBCF a data de início e o motivo de cada fidelização do contrato.",
         fidelity_cancelled: "Conferir no CBCF o cancelamento da fidelização e aguardar a regra da gerência para vendas canceladas (regra 18).",
-        contract_cancelled: "Conferir com a loja por que a linha foi desativada ou cancelada depois da venda. A regra para esses casos aguarda a gerência (regra 18).",
+        contract_cancelled: "Cobrar da loja o motivo da desativação da linha. Se a linha foi reativada ou trocada, corrigir a venda e consultar o CBCF de novo.",
         fiber_document_not_found: "Conferir no CBCF, pelo CPF/CNPJ, se a Fibra já foi cadastrada ou instalada; a consulta é repetida na próxima rodada."
       };
       const statusReasons = {
@@ -1510,7 +1510,6 @@
         fidelity_read_incomplete: "A leitura das abas de fidelização do CBCF não foi concluída.",
         period_indeterminate: "A data de início de alguma fidelização não foi reconhecida; não é possível confirmar a janela de 15 dias.",
         fidelity_cancelled: "A fidelização compatível foi criada no prazo e depois cancelada; a regra para cancelamentos ainda não foi definida pela gerência.",
-        contract_cancelled: "O contrato da venda existe no CBCF, mas consta como desativado ou cancelado. Isso não é erro de fidelização; a regra para esses casos aguarda a gerência.",
         fiber_document_not_found: "A busca pelo CPF/CNPJ não encontrou contrato de Fibra. O cadastro pode demorar a aparecer, por isso a venda fica pendente e é consultada de novo (regra 8)."
       };
       const blocked = (!checkStatus || checkStatus === "pending") && {
@@ -1519,6 +1518,8 @@
       }[item.cbcfBlockedReason];
       const reason = blocked || statusReasons[checkStatus] || checkLabel || "A consulta CBCF ainda não confirmou fidelização compatível iniciada em até 15 dias da venda.";
       const action = statusActions[checkStatus] || "Consultar o CBCF com operador autorizado e conferir contrato, GSM, CPF, data de início e motivo da fidelização.";
+      // Linha desativada: pendente, com o problema escrito com todas as letras (decisão do responsável, 24/12/2026).
+      if (checkStatus === "contract_cancelled") return { reason: appendLineInfo("PROBLEMA: linha desativada. " + (checkLabel || "A linha desta venda está desativada no CBCF") + ". A venda não é aprovada enquanto isso não for resolvido." + duplicateNote), action };
       return { reason: appendLineInfo("Validação CBCF pendente: " + reason + duplicateNote), action };
     }
 

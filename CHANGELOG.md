@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 1.7.3 — 24/12/2026
+
+Duas decisões do responsável (24/12/2026). Auditorias da 1.7.1 e da 1.7.2 continuam abertas para uso.
+
+- **Fibra que não aparece no CBCF pelo CPF/CNPJ é erro**, mesmo dentro dos 15 dias da venda e com ou sem telefone: "Fibra não localizada no CBCF". Vale também para o cliente que só tem linha móvel. Falha de leitura ou dúvida entre duas Fibras continua pendente.
+- **Linha desativada** fica pendente com o problema explícito: "PROBLEMA: linha desativada no CBCF", com a fidelização que o contrato teve.
+
 ## 1.7.2 — 24/12/2026
 
 Data da fidelização do aparelho. As regras não mudaram: auditorias da 1.7.1 continuam abertas para uso.
