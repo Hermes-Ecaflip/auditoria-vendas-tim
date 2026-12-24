@@ -26,8 +26,8 @@ DEVICE = ("Benefício", "Multa Desc Aparelho")
 PLAN = ("Fidelização de Plano", "Fidelização de Plano")
 
 
-def contract(kind: str, code: str, *fidelities: tuple, phone: str = "", status: str = "Ativo") -> dict:
-    return {"kind": kind, "code": code, "phone": phone, "status": status, "fidelities": fidelities}
+def contract(kind: str, code: str, *fidelities: tuple, phone: str = "", status: str = "Ativo", plan: str = "TIM Black A 9 0") -> dict:
+    return {"kind": kind, "code": code, "phone": phone, "status": status, "plan": plan, "fidelities": fidelities}
 
 
 def cpf(n: int) -> str:
@@ -60,12 +60,14 @@ CLIENTS = {
     "1.160001": [contract("Pós-Pago", "70000161", (*DEVICE, "10/12/2026"), phone="(61) 90000-0161"), contract("Fiber", "70000162", (*LIVE, "05/03/2026"), (*DEVICE, "12/12/2026"))],
     "1.170001": [contract("Fiber", "70000171", (*LIVE, "10/12/2026"))],
     "1.180001": [contract("Pós-Pago", "70000181", (*PLAN, "10/12/2026"), phone="(61) 90000-0018")],
+    "1.190001": [contract("Pós-Pago", "70000191", phone="(61) 90000-0019", plan="TIM Black Dependente")],
+    "1.200019": [contract("Pós-Pago", "70000201", (*PLAN, "10/12/2026"), phone="(61) 90000-0020", plan="TIM Black Familia 9 0")],
     "1.100010": [contract("Pós-Pago", "70000101", phone="(61) 90000-0010")],
     "1.100011": [contract("Pós-Pago", "70000111", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0011")],
 }
 BY_CPF = {cpf(1): ["1.100001", "1.100002"], cpf(2): ["1.200001"], cpf(3): ["1.300001", "1.300002"], cpf(4): ["1.400001"],
           cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"], cpf(12): ["1.120001"], cpf(13): ["1.120001"], cpf(14): ["1.140001"],
-          cpf(16): ["1.160001"], cpf(17): ["1.170001"], cpf(18): ["1.180001"]}
+          cpf(16): ["1.160001"], cpf(17): ["1.170001"], cpf(18): ["1.180001"], cpf(19): ["1.190001"], cpf(20): ["1.200019"]}
 BY_GSM = {gsm(3): ["1.300001", "1.300002"]}
 
 
@@ -101,7 +103,8 @@ def contract_page(code: str, index: int, tab: str) -> str:
         f"<tr><td>{category}</td><td>{reason}</td><td>{start}</td><td>09/11/2027</td><td>R$ 440,00</td></tr>" for category, reason, start in rows) + "</table>"
     return page("Dados do Cliente > " + title, f"""<div>{html.escape(title)}</div><table><tr><td>Código do Cliente</td><td>{code}</td></tr>
       <tr><td>Telefone</td><td>{item['phone'] or '(00) 0000-0000'}</td></tr><tr><td>Código do Contrato</td><td>{item['code']}</td></tr>
-      <tr><td>Status do Contrato</td><td>{item['status']}</td></tr></table>
+      <tr><td>Status do Contrato</td><td>{item['status']}</td></tr><tr><td>Plano Tarifário</td><td>{item['plan']}</td></tr>
+      <tr><td>Serviços</td><td>Lista de Serviços</td></tr></table>
       {tabs}{table}<button type=button>Criar Fidelização</button>""")
 
 
@@ -152,6 +155,8 @@ SALES = [
     sale(16, "aparelho", gsm="", fiberLine=True),  # aparelho vendido pela Fibra: vale o contrato da Fibra, não o do celular
     sale(17, "acessorio_tim", gsm="", fiberLine=True),  # só a fidelização da Fibra: produto sem fidelidade
     sale(18, "aparelho"),  # só a fidelização do plano: produto sem fidelidade
+    sale(19, "aparelho", "2026-11-10"),  # lançado como Dependente e a linha é Dependente
+    sale(20, "aparelho"),  # lançado como Dependente, mas a linha é titular do Família
     sale(13, "plano"),  # mesmo cliente: vale a linha vendida, entre as quatro
 ]
 EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_window", "2026-12-11"), "v3": ("fidelity_in_window", "2026-12-10"),
@@ -160,7 +165,8 @@ EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_wind
             "v9": ("contract_cancelled", None), "v10": ("no_fidelity_rows", None), "v11": ("fidelity_in_window", "2026-12-10"),
             "v12": ("fidelity_in_window", "2026-12-09"), "v13": ("fidelity_in_window", "2026-12-11"),
             "v14": ("no_contract_found", None), "v15": ("line_not_found", None),
-            "v16": ("fidelity_in_window", "2026-12-12"), "v17": ("fidelity_reason_incompatible", "2026-12-10"), "v18": ("fidelity_reason_incompatible", "2026-12-10")}
+            "v16": ("fidelity_in_window", "2026-12-12"), "v17": ("fidelity_reason_incompatible", "2026-12-10"), "v18": ("fidelity_reason_incompatible", "2026-12-10"),
+            "v19": ("no_fidelity_rows", None), "v20": ("fidelity_reason_incompatible", "2026-12-10")}
 
 
 async def run() -> None:
@@ -185,6 +191,8 @@ async def run() -> None:
     found = {key: (check["status"], (check.get("evidence") or {}).get("fidelityStart")) for key, check in checks.items()}
     assert found == EXPECTED, "\n".join(f"{key}: {found.get(key)} esperado {EXPECTED[key]} · {checks.get(key, {}).get('label')}" for key in EXPECTED if found.get(key) != EXPECTED[key])
     assert checks["v2"]["evidence"]["associationMethod"] == "unique_fiber_fidelity_in_window", checks["v2"]
+    plans = {sale_id: item.get("tariffPlan") for result in response["results"] for item in result.get("contracts", []) for sale_id in item["matchedSaleIds"]}
+    assert (plans["v18"], plans["v19"], plans["v20"]) == ("TIM Black A 9 0", "TIM Black Dependente", "TIM Black Familia 9 0"), plans
     assert "Multa TIM Controle de 10/12/2026" in checks["v9"]["label"], checks["v9"]
     print("Robô do CBCF: lista de cadastros, Fibra, número portado e cliente sem a linha passaram.")
 

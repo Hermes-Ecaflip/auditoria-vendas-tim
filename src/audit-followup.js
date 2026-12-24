@@ -145,7 +145,8 @@
       const sale = previousById.get(String(row.id))?.sale;
       if (!sale?.cbcfBatch || ["gsm", "cpfCnpj", "contract"].some(key => digits(row[key]) !== sale[key]) || String(row.saleDate || "") !== sale.saleDate) return;
       const batch = batchFor(row, sale);
-      if (M.deviceFidelity(row, batch)?.inWindow) row.cbcfBatch = batch;
+      // Linha lançada como Dependente/Express/Fit: só reaproveita se o CBCF já confirmou o plano.
+      if (row.confirmPlan ? M.linePlanCheck(row, batch).status === "confirmed" : M.deviceFidelity(row, batch)?.inWindow) row.cbcfBatch = batch;
     });
     return reused;
   }

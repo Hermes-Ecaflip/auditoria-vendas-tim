@@ -180,6 +180,13 @@ test("aparelho da base é consultado só pela data: a decisão não muda e a dat
   const saved = Followup.summarizeAudit({ id: "a", createdAt: "2026-12-12T10:00:00Z", results: [row] }, Engine.categoryOf), again = deviceSale({ id: 9 });
   assert.equal(Followup.reuseApprovals([again], Followup.previousStates([again], [saved], "2026-12-20T10:00:00Z")), 0, "não conta como aprovação reaproveitada");
   assert.equal(Match.deviceFidelityText(again, again.cbcfBatch), "11/12/2026");
+  // Linha lançada como Dependente: o plano já confirmado no CBCF vem junto; outro plano é consultado de novo.
+  [["TIM Black Dependente", "confirmed"], ["TIM Black A 9 0", "waiting"]].forEach(([tariffPlan, status]) => {
+    const batch = cbcfBatch(1, []); batch.contracts[0].tariffPlan = tariffPlan;
+    const old = deviceSale({ confirmPlan: true, cbcfBatch: batch }), now = deviceSale({ id: 9, confirmPlan: true });
+    Followup.reuseApprovals([now], Followup.previousStates([now], [Followup.summarizeAudit({ id: "a", createdAt: "2026-12-12T10:00:00Z", results: [old] }, Engine.categoryOf)], "2026-12-20T10:00:00Z"));
+    assert.equal(Match.linePlanCheck(now).status, status);
+  });
   ["errors", "transactionMatched", "greenConfirmed", "gsm"].forEach(key => assert.ok(!Match.isDeviceLookup(deviceSale({ [key]: { errors: ["x"], gsm: "" }[key] ?? false })), key));
 });
 

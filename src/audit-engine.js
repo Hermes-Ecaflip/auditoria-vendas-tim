@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.24-r27";
+  const RULES_VERSION = "2026.12.24-r28";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
@@ -694,6 +694,7 @@
       [row.itemCategory || M.itemCategory(row), clean(row.productDescription) || clean(row.productCode)].filter(Boolean).join(": "));
     const eligibleKind = eligibleKindOf(classRows);
     const cbcfRequired = M.groupRequiresCbcf(classRows);
+    const confirmPlan = M.groupPlanToConfirm(classRows);
     // Produto vendido pela Fibra: a fidelização fica no contrato da Fibra, que só é achado pelo CPF/CNPJ.
     const fiberLine = products.some(M.isFiberLineProduct);
     const thallesStatuses = thRows.reduce((acc, row) => {
@@ -821,6 +822,7 @@
       groupItemCount: dsRows.length || thRows.length,
       groupTransaction: (dsRows[0] || thRows[0] || {}).transactionKey && (dsRows.length + thRows.length) > 1 ? (dsRows[0] || thRows[0]).transactionKey.replace(/^linha:(\d+):.*$/, "$1") : "",
       cbcfRequired,
+      ...(confirmPlan && !fiberLine ? { confirmPlan: true } : {}),
       greenConfirmed: thRows.length > 0 && thallesGreenCount === thRows.length,
       // Regra 4: pacote green cujo registro de documentação mais recente é "não enviado" contradiz a aprovação;
       // fica pendente para conferência (não é aprovado nem reprovado). Pacote reprovado com o mesmo registro é erro.
@@ -1102,7 +1104,7 @@
       const missing = ["no_contract_found", "line_not_found"].includes(saleCheckStatus);
       const missingFiber = missing && (row.eligibleKind === "fibra" || row.fiberLine === true);
       const productOnly = !missing && ["aparelho", "acessorio_tim"].includes(row.eligibleKind);
-      return { label: (missingFiber && "Fibra não localizada no CBCF") || (productOnly && "Produto sem fidelidade") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
+      return { label: (missingFiber && "Fibra não localizada no CBCF") || (productOnly && M.linePlanCheck(row)?.status === "different" && "Plano lançado errado e produto sem fidelidade") || (productOnly && "Produto sem fidelidade") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
     }
     if (row.duplicateConflict) return pending("Revisão manual de duplicidade");
     // Possível venda repetida (mesmo cliente, operação e plano em até 15 dias, protocolos diferentes): cada
@@ -1159,6 +1161,13 @@
     if (row.cbcfRequired && !M.isCbcfApprovalStatus(saleCheckStatus)) {
       if ((!saleCheckStatus || saleCheckStatus === "pending") && CBCF_BLOCKED_LABELS[row.cbcfBlockedReason]) return pending(CBCF_BLOCKED_LABELS[row.cbcfBlockedReason]);
       return pending(CBCF_PENDING_LABELS[saleCheckStatus] || "Aguardando CBCF");
+    }
+    // Produto lançado em linha Dependente/Express/Fit: só aprova depois que o CBCF confirma esse plano.
+    const linePlan = M.linePlanCheck(row);
+    if (linePlan && linePlan.status !== "confirmed") {
+      if (linePlan.status === "different" && row.cbcfRequired) return pending("PROBLEMA: plano lançado errado");
+      if (!M.cbcfLookupIdentifier(row)) return pending("GSM ausente — sem ele o plano não é conferido no CBCF");
+      return pending(linePlan.status === "unknown" ? "Plano da linha não encontrado no CBCF — conferir" : "Aguardando o CBCF confirmar o plano da linha");
     }
     const batch = row.cbcfBatch || cbcfByGsm[digits(row.gsm)];
     if (row.cbcfRequired && Array.isArray(batch?.personSearches) && batch.personSearches.some(search => search.status !== "completed")) {
@@ -2378,8 +2387,8 @@
   // acabar não deixa a auditoria incompleta: ela está na Agenda.
   function auditSituation(results, cbcfByGsm) {
     const M = Match(), rows = Array.isArray(results) ? results : [];
-    const consultable = M.filterEligibleCbcfSales(rows);
-    const missing = consultable.filter(row => M.cbcfNeedsQuery(row) && !["fidelity_window_open", "fidelity_reason_incompatible"].includes(String(row.cbcfSaleCheck?.status || "").toLowerCase()));
+    const consultable = M.filterEligibleCbcfSales(rows).concat(rows.filter(M.isPlanLookup));
+    const missing = consultable.filter(row => (M.isPlanLookup(row) ? M.deviceLookupMissing(row) : M.cbcfNeedsQuery(row)) && !["fidelity_window_open", "fidelity_reason_incompatible"].includes(String(row.cbcfSaleCheck?.status || "").toLowerCase()));
     return { consultable: consultable.length, missing: missing.length, pending: rows.filter(row => categoryOf(row, cbcfByGsm || {}) === "pending").length };
   }
   function situationLabel(situation) {
@@ -2531,7 +2540,13 @@
     (Array.isArray(response.saleChecks) ? response.saleChecks : []).forEach(check => {
       if (!saleIds.has(String(check.saleId))) return;
       const row = results.find(item => String(item.id) === String(check.saleId));
-      // Aparelho da base consultado só pela data da fidelização: a decisão da venda não muda.
+      // Lançada como Dependente/Express/Fit: se no CBCF a linha é de outro plano, a venda passa a exigir a fidelização do produto.
+      if (row?.confirmPlan) {
+        const different = Match().linePlanCheck(row).status === "different";
+        if (row.cbcfRequired && !different) { row.cbcf = "na"; row.cbcfSaleCheck = { status: "not_required", label: "CBCF não exigido para esta venda" }; }
+        row.cbcfRequired = different;
+      }
+      // Produto consultado só pelo plano da linha ou pela data da fidelização: a fidelização não decide a venda.
       if (!row || Match().isDeviceLookup(row)) return;
       row.cbcfSaleCheck = { status: String(check.status || "pending"), label: String(check.label || "Vínculo contratual não confirmado") };
       if (check.evidence && typeof check.evidence === "object") row.cbcfSaleCheck.evidence = check.evidence;

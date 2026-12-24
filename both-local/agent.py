@@ -18,7 +18,7 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from audit_helpers import (
-    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, contract_kind, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
+    can_infer_unique_gsm_contract, linkable_sale, associate_accounts_by_line, associate_client_pages, classify_contract_page, contract_kind, contract_tariff_plan, no_fiber_account, is_fiber_contract_row, contract_number_matches, contract_row_cancelled, fiber_contract_row, line_contract_row, phone_contract_row, row_kind_compatible, digits_only, evaluate_sale_checks, fidelity_period,
     has_explicit_empty_fidelity_state, has_explicit_no_result_message, is_safe_detail_control, parse_audit_date,
 )
 
@@ -29,7 +29,7 @@ MAX_CONTRACTS_PER_GSM = 500
 # Contas abertas, no máximo, quando a busca do GSM cai na lista "Buscar Clientes".
 MAX_CLIENT_PAGES_PER_GSM = 10
 
-app = FastAPI(title="Both Local Agent", version="1.7.5")
+app = FastAPI(title="Both Local Agent", version="1.8.0")
 # Somente a interface local pode acionar o robô. A origem "null" (arquivos locais e
 # iframes isolados de qualquer site) foi removida: permitiria que uma página externa
 # consultasse o CBCF com a sessão do operador. Origens extras só por configuração explícita.
@@ -1027,7 +1027,8 @@ async def _read_account_contract(
     headings: list[str] = []
     if account["row"]:
         headings = (await open_contract({"rowIndex": account["row"]})).get("structure", {}).get("headings", [])
-    opened_type = classify_contract_page(headings, await _visible_page_text())
+    page_text = await _visible_page_text()
+    opened_type = classify_contract_page(headings, page_text)
     fidelity_data, fidelity_read_errors, fidelity_empty_confirmed = await _read_fidelity_tabs()
     totals["contractsRead"] += 1
     totals["fidelityRows"] += _fidelity_row_count(fidelity_data)
@@ -1036,6 +1037,7 @@ async def _read_account_contract(
         "rowIndex": account["rowIndex"],
         "listOrigin": "clients",
         "contractType": opened_type if opened_type != "unknown" else account["contractType"],
+        "tariffPlan": contract_tariff_plan(page_text),
         "heading": headings[0] if headings else "Contrato não identificado",
         "matchesSaleContract": True,
         "matchedSaleIds": sale_ids,
@@ -1548,7 +1550,8 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                     opened = await open_contract({"rowIndex": row_index})
                     headings = opened.get("structure", {}).get("headings", [])
                     heading = headings[0] if headings else "Contrato não identificado"
-                    contract_type = classify_contract_page(headings, await _visible_page_text())
+                    page_text = await _visible_page_text()
+                    contract_type = classify_contract_page(headings, page_text)
 
                     fidelity_data, fidelity_read_errors, fidelity_empty_confirmed = await _read_fidelity_tabs()
                     row_count = _fidelity_row_count(fidelity_data)
@@ -1560,6 +1563,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
                     gsm_result["contracts"].append({
                         "rowIndex": row_index,
                         "contractType": contract_type,
+                        "tariffPlan": contract_tariff_plan(page_text),
                         # Regra 18: "Cancelado" na lista de contratos → pendente (nunca erro nem aprovação).
                         "contractCancelled": contract_row_cancelled(visible_contract_rows[row_index - 1])
                         if not gsm_result.get("clientList") and 0 < row_index <= len(visible_contract_rows) else False,

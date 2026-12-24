@@ -284,6 +284,13 @@ def classify_contract_page(headings: list[Any], text: Any = "") -> str:
     return classify_contract_headings([line for line in str(text or "").splitlines() if "dados do cliente" in _plain(line)])
 
 
+def contract_tariff_plan(text: Any) -> str:
+    """Plano verdadeiro da linha: campo "Plano Tarifário" da página do contrato. "" quando não aparece ou está vazio."""
+    match = re.search(r"plano\s+tarif[aá]rio[ \t]*:?\s*([^\n\t]+)", str(text or ""), re.IGNORECASE)
+    value = match.group(1).strip() if match else ""
+    return "" if _plain(value).rstrip(":") in ("servicos", "lista de servicos", "pacote de minutos", "n/a") else value[:80]
+
+
 # Telefone escrito na página do contrato (com ou sem parênteses, hífen ou espaço).
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?55\s*)?\(?(\d{2})\)?\s*(\d{4,5})[-\s]?(\d{4})(?!\d)")
 
