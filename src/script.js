@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.5.0";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.5.1";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -44,15 +44,33 @@
   let savedTheme = "light";
   try { savedTheme = localStorage.getItem("telecel-theme") || "light"; } catch (_) {}
   applyTheme(savedTheme);
-  let themeTransitionTimer;
+  // Troca de tema: o tema novo se abre em círculo a partir do botão. O navegador anima duas fotos da tela, em vez de
+  // mudar a cor de cada elemento (que travava com a lista cheia). Sem esse recurso, ou com animações desligadas no
+  // Windows, a troca é direta.
+  let themeTransition = null, chosenTheme = savedTheme === "dark" ? "dark" : "light";
   themeButton?.addEventListener("click", () => {
     const root = document.documentElement;
-    const next = root.dataset.theme === "dark" ? "light" : "dark";
-    root.classList.add("theme-animating");
-    applyTheme(next);
+    const next = chosenTheme = chosenTheme === "dark" ? "light" : "dark";
     try { localStorage.setItem("telecel-theme", next); } catch (_) {}
-    window.clearTimeout(themeTransitionTimer);
-    themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-animating"), 700);
+    themeTransition?.skipTransition(); // clique repetido: termina a anterior e começa outra
+    if (typeof document.startViewTransition !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { applyTheme(next); return; }
+    const box = themeButton.getBoundingClientRect(), width = window.innerWidth, height = window.innerHeight;
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    // Em porcentagem, para valer também com o zoom do app.
+    const reach = Math.hypot(Math.max(x, width - x), Math.max(y, height - y)) / (Math.hypot(width, height) / Math.SQRT2) * 100;
+    const at = " at " + x / width * 100 + "% " + y / height * 100 + "%)";
+    root.classList.add("theme-switching");
+    const transition = document.startViewTransition(() => applyTheme(next));
+    themeTransition = transition;
+    transition.ready.then(() => {
+      root.animate({ clipPath: ["circle(0%" + at, "circle(" + reach + "%" + at] }, { duration: 620, easing: "cubic-bezier(.45,0,.15,1)", fill: "both", pseudoElement: "::view-transition-new(root)" });
+      themeButton.querySelector(".theme-toggle-icon")?.animate({ transform: ["rotate(-90deg) scale(.4)", "none"], opacity: [0, 1] }, { duration: 460, easing: "cubic-bezier(.2,.8,.2,1)" });
+    }).catch(() => {}); // interrompida: o tema já foi trocado, só não há animação
+    transition.finished.finally(() => {
+      if (themeTransition !== transition) return;
+      themeTransition = null;
+      root.classList.remove("theme-switching");
+    });
   });
   // Zoom do app: Ctrl + roda do mouse (ou Ctrl + "+", Ctrl + "-", Ctrl + "0" para voltar a 100%). Funciona também no
   // aplicativo desktop, onde o zoom do navegador pode não estar disponível. O nível fica salvo neste computador.
@@ -1213,7 +1231,9 @@
     const authenticated = !!(data && data.authenticated === true);
     const status = $("#bot-status");
     if (status) {
-      status.textContent = authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO");
+      // Durante a consulta e depois do fim, o texto é o da auditoria: a checagem de 10 em 10 segundos não o apaga.
+      const auditText = bothState === "done" || (bothState === "working" && state.cbcfRun?.running);
+      if (!auditText) status.textContent = authenticated ? "CBCF CONECTADO" : (running ? "NAVEGADOR BOTH ABERTO" : "CBCF NÃO CONECTADO");
       status.classList.toggle("connected", authenticated);
     }
     const source = $("#cbcf-source-state");

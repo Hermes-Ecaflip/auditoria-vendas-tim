@@ -203,6 +203,8 @@ async def run() -> None:
                     "() => /1 troca.{0,20}titularidade/i.test(document.querySelector('#mapping-hint')?.textContent || '')",
                     timeout=15000,
                 )
+                # Espera o fim da consulta: as contagens aparecem antes do estado final.
+                await page.wait_for_function("() => document.querySelector('#cbc-bot [data-both-avatar]').dataset.state === 'done' && !document.querySelector('#analyze-files').disabled", timeout=15000)
                 assert (await page.locator("#category-all-count").inner_text()).strip() == "44"
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
