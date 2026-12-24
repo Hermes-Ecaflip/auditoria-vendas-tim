@@ -374,12 +374,15 @@ test("T20", "Aparelho vendido na base: sem fidelização do aparelho é erro (de
 });
 const WAITING_PLAN = "Aguardando o CBCF confirmar o plano da linha";
 // Resposta simulada do CBCF para um produto: o plano da linha (Plano Tarifário) e a conferência da fidelização.
-const answerPlan = (audit, row, tariffPlan, status, extra = {}) => Engine.applyCbcfBatchResponse({ auditId: "a", batchId: "b", results: audit.results, cbcfByGsm: {} },
-  { consultedOn: "2026-12-30", results: [{ item: 1, status: "completed", contracts: tariffPlan === null ? [] : [{ contractType: "mobile", status: "completed", tariffPlan, matchedSaleIds: [String(row.id)] }], ...extra }],
+// fidelities: [aba, motivo, criação, finalização].
+const answerPlan = (audit, row, tariffPlan, status, extra = {}, fidelities = [], contractStatus = "completed") => Engine.applyCbcfBatchResponse({ auditId: "a", batchId: "b", results: audit.results, cbcfByGsm: {} },
+  { consultedOn: "2026-12-30", results: [{ item: 1, status: "completed", contracts: tariffPlan === null ? [] : [{ contractType: "mobile", status: contractStatus, tariffPlan, matchedSaleIds: [String(row.id)],
+      fidelities: Object.fromEntries(["current", "terminated"].map(tab => [tab, [{ rows: fidelities.filter(item => item[0] === tab).map(([, reason, start, finished]) =>
+        ({ Categoria: "Benefício", Motivo: reason, "Criação": start, "Detalhes da fidelização": { "Data de Finalização": finished || "" } })) }]])) }], ...extra }],
     saleChecks: [{ saleId: String(row.id), status, label: "teste" }] }, { auditId: "a", batchId: "b", gsms: [String(row.gsm).replace(/\D/g, "")], saleIds: [String(row.id)] });
 test("T20d", "Produto lançado em Dependente/Express: o CBCF confirma o plano verdadeiro da linha (decisão de 24/12/2026)", () => {
   const launch = (n, plan = "TIM BLACK DEPENDENTE") => { const item = sale({ datasys: [{ ...DEVICE(n), plan }], thalles: [{ ...TH_DEVICE(n), plan }] }), audit = run([item]); return [audit, only(audit, item)]; };
-  const outcome = (plan, status, n = 110, extra) => { const [audit, row] = launch(n); answerPlan(audit, row, plan, status, extra); return row; };
+  const outcome = (plan, status, n = 110, ...more) => { const [audit, row] = launch(n); answerPlan(audit, row, plan, status, ...more); return row; };
   ["TIM Black Dependente", "TIM Mais C 9 0 Dependente", "TIM Black A Express 5 1", "TIM Controle Fit Mensal 1 0"].forEach(plan => {
     const row = outcome(plan, "no_fidelity_rows");
     assert.deepEqual([row.cbcfRequired, state(row).label], [false, "Aprovada na auditoria"], plan);
@@ -389,11 +392,22 @@ test("T20d", "Produto lançado em Dependente/Express: o CBCF confirma o plano ve
   assert.deepEqual([wrong.cbcfRequired, category(wrong), state(wrong).label], [true, "error", "Plano lançado errado e produto sem fidelidade"]);
   assert.match(Match.describeAuditResult(wrong).reason, /lançada como TIM BLACK DEPENDENTE, mas no CBCF a linha é TIM Black Familia 9 0/);
   const loyal = outcome("TIM Black A 9 0", "fidelity_in_window");
-  assert.deepEqual([category(loyal), state(loyal).label], ["pending", "PROBLEMA: plano lançado errado"]);
-  assert.match(Match.describeAuditResult(loyal).reason, /TIM Black A 9 0.*O produto está fidelizado/);
-  assert.equal(category(outcome("TIM Black A 9 0", "fidelity_window_open")), "pending", "prazo de 15 dias aberto");
+  assert.deepEqual([category(loyal), state(loyal).label], ["error", "Plano lançado errado"], "erro mesmo com o produto fidelizado");
+  assert.match(Match.describeAuditResult(loyal).reason, /TIM Black A 9 0 e não há mudança de plano depois da venda/);
+  assert.equal(state(outcome("TIM Black A 9 0", "contract_cancelled")).label, "PROBLEMA: linha desativada no CBCF");
+  // Venda em 10/11/2026. O cliente pode ter mudado de plano depois: vale o plano do dia da venda.
+  const NEW = ["current", "Multa TIM Black", "28/11/2026"];
+  [[[NEW, ["terminated", "Multa TIM Black Express", "10/11/2026", "28/11/2026"]], "Aprovada na auditoria", "o plano da venda está em Terminadas"],
+    [[NEW], "Cliente mudou de plano depois da venda — conferir em Terminadas", "mudou depois e o plano da venda não aparece"],
+    [[NEW, ["terminated", "Multa TIM Controle", "07/07/2026", "27/11/2026"]], "Plano lançado errado", "já era outro plano no dia da venda"],
+    [[NEW, ["terminated", "Multa TIM Controle", "07/07/2025", "01/03/2026"]], "Cliente mudou de plano depois da venda — conferir em Terminadas", "plano encerrado antes da venda não prova"],
+    [[NEW, ["terminated", "Multa TIM Controle", "07/07/2026"]], "Cliente mudou de plano depois da venda — conferir em Terminadas", "sem data de finalização não prova"],
+    [[["current", "Multa TIM Black", "10/11/2026"]], "Plano lançado errado", "plano criado no dia da venda"],
+    [[["current", "Multa Desc Aparelho", "12/11/2026"]], "Plano lançado errado", "fidelização do aparelho não é mudança de plano"]
+  ].forEach(([fidelities, expected, why]) => assert.equal(state(outcome("TIM Black A 9 0", "fidelity_in_window", 110, {}, fidelities)).label, expected, why));
+  assert.equal(state(outcome("TIM Black A 9 0", "fidelity_read_incomplete", 110, {}, [], "partial")).label, "Plano da linha não conferido no CBCF — conferir", "aba não lida: não dá erro");
   // Sem o plano na tela, ou com falha na consulta: nunca aprova nem reprova.
-  [outcome("", "no_fidelity_rows"), outcome(null, "contract_not_matched")].forEach(row => assert.equal(state(row).label, "Plano da linha não encontrado no CBCF — conferir"));
+  [outcome("", "no_fidelity_rows"), outcome(null, "contract_not_matched")].forEach(row => assert.equal(state(row).label, "Plano da linha não conferido no CBCF — conferir"));
   const failed = outcome(null, "cbcf_lookup_error", 111, { status: "error" });
   assert.equal(state(failed).label, WAITING_PLAN);
   assert.ok(Match.deviceLookupMissing(failed), "falha técnica: continua no botão de retomar");

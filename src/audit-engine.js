@@ -1100,11 +1100,17 @@
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     // Ausência de fidelização comprovada (consulta completa). Aparelho + acessório no mesmo pedido não
     // recebe erro de fidelidade enquanto a gerência não definir o produto principal (regra 2.12).
+    // Lançada como Dependente/Express/Fit e a linha era de outro plano no dia da venda: erro, mesmo com o produto
+    // fidelizado (decisão do responsável, 24/12/2026). Linha desativada continua pendente, com o problema escrito.
+    const linePlan = M.linePlanCheck(row);
+    if (row.cbcfRequired && linePlan?.status === "different" && saleCheckStatus !== "contract_cancelled") {
+      return { label: M.isFidelityNotCreatedStatus(saleCheckStatus) ? "Plano lançado errado e produto sem fidelidade" : "Plano lançado errado", className: "error", released: false, category: "error" };
+    }
     if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus) && !row.productBundle) {
       const missing = ["no_contract_found", "line_not_found"].includes(saleCheckStatus);
       const missingFiber = missing && (row.eligibleKind === "fibra" || row.fiberLine === true);
       const productOnly = !missing && ["aparelho", "acessorio_tim"].includes(row.eligibleKind);
-      return { label: (missingFiber && "Fibra não localizada no CBCF") || (productOnly && M.linePlanCheck(row)?.status === "different" && "Plano lançado errado e produto sem fidelidade") || (productOnly && "Produto sem fidelidade") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
+      return { label: (missingFiber && "Fibra não localizada no CBCF") || (productOnly && "Produto sem fidelidade") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
     }
     if (row.duplicateConflict) return pending("Revisão manual de duplicidade");
     // Possível venda repetida (mesmo cliente, operação e plano em até 15 dias, protocolos diferentes): cada
@@ -1163,11 +1169,10 @@
       return pending(CBCF_PENDING_LABELS[saleCheckStatus] || "Aguardando CBCF");
     }
     // Produto lançado em linha Dependente/Express/Fit: só aprova depois que o CBCF confirma esse plano.
-    const linePlan = M.linePlanCheck(row);
     if (linePlan && linePlan.status !== "confirmed") {
-      if (linePlan.status === "different" && row.cbcfRequired) return pending("PROBLEMA: plano lançado errado");
       if (!M.cbcfLookupIdentifier(row)) return pending("GSM ausente — sem ele o plano não é conferido no CBCF");
-      return pending(linePlan.status === "unknown" ? "Plano da linha não encontrado no CBCF — conferir" : "Aguardando o CBCF confirmar o plano da linha");
+      return pending(linePlan.status === "changed" ? "Cliente mudou de plano depois da venda — conferir em Terminadas"
+        : linePlan.status === "unknown" ? "Plano da linha não conferido no CBCF — conferir" : "Aguardando o CBCF confirmar o plano da linha");
     }
     const batch = row.cbcfBatch || cbcfByGsm[digits(row.gsm)];
     if (row.cbcfRequired && Array.isArray(batch?.personSearches) && batch.personSearches.some(search => search.status !== "completed")) {

@@ -6,7 +6,8 @@ Plano verdadeiro da linha conferido no CBCF (decisão do responsável, 24/12/202
 
 - O robô lê o campo "Plano Tarifário" do contrato.
 - Aparelho ou acessório lançado em linha **Dependente, Express ou Controle Fit** só é aprovado depois que o CBCF confirma esse plano. Continua sem exigir fidelização.
-- Se no CBCF a linha for de outro plano, o produto precisa da fidelização: sem ela, erro "Plano lançado errado e produto sem fidelidade"; com ela, pendente "PROBLEMA: plano lançado errado".
+- Se no CBCF a linha já era de outro plano no dia da venda, é erro "Plano lançado errado", mesmo com o produto fidelizado.
+- Cliente que mudou de plano depois da compra: o app procura o plano do dia da venda nas fidelizações Terminadas. Achou o plano lançado, aprova; mudou depois e o plano da venda não aparece, fica pendente.
 - Plano que não aparece no CBCF ou falha na consulta: pendente, nunca erro.
 
 ## 1.7.5 — 24/12/2026
