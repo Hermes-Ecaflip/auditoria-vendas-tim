@@ -418,6 +418,38 @@ test("T20d", "Produto lançado em Dependente/Express: o CBCF confirma o plano ve
   answerPlan(audit, row, "TIM Black Dependente", "no_fidelity_rows");
   assert.deepEqual([row.cbcfRequired, state(row).label, Engine.auditSituation([row]).missing], [false, "Aprovada na auditoria", 0]);
 });
+test("T20e", "Produto de qualquer plano: a linha no CBCF precisa ser do plano lançado (decisão de 24/12/2026)", () => {
+  const launch = (plan, extra = []) => { const item = sale({ datasys: [{ ...DEVICE(120), plan }, ...extra], thalles: [{ ...TH_DEVICE(120), plan }] }), audit = run([item]); return [audit, only(audit, item)]; };
+  const outcome = (plan, tariff, fidelities = [], status = "fidelity_in_window", extra = []) => { const [audit, row] = launch(plan, extra); answerPlan(audit, row, tariff, status, {}, fidelities); return row; };
+  // Mesma família, com nome ou número diferente: certo.
+  [["TIM BLACK A 6.0", "TIM Black A 9 0"], ["TIM CONTROLE", "TIM Controle Redes Sociais 9 0"], ["TIM BLACK FAMÍLIA VIP", "TIM Black Família 2 0"], ["TIM BLACK FAMÍLIA", "TIM Black Multi D 9 0"], ["TIM BLACK C HERO", "TIM Black C Ultra 9 0"]]
+    .forEach(([plan, tariff]) => assert.equal(state(outcome(plan, tariff)).label, "Aprovada na auditoria", plan + " x " + tariff));
+  const wrong = outcome("TIM BLACK A 6.0", "TIM Controle Smart 9 0");
+  assert.deepEqual([category(wrong), state(wrong).label], ["error", "Plano lançado errado"]);
+  assert.match(Match.describeAuditResult(wrong).reason, /lançada como TIM BLACK A 6\.0, mas no CBCF a linha é TIM Controle Smart 9 0/);
+  assert.equal(state(outcome("TIM BLACK A 6.0", "TIM Controle Smart 9 0", [], "no_fidelity_in_window")).label, "Plano lançado errado e produto sem fidelidade");
+  // Black x Black Família sem prova: conferir. Produto sem fidelidade continua erro.
+  const similar = outcome("TIM BLACK FAMÍLIA", "TIM Black A 9 0");
+  assert.deepEqual([category(similar), state(similar).label], ["pending", "Black ou Black Família? Conferir o plano no CBCF"]);
+  assert.equal(category(outcome("TIM BLACK FAMÍLIA", "TIM Black A 9 0", [], "no_fidelity_in_window")), "error");
+  assert.equal(state(outcome("TIM BLACK FAMÍLIA", "TIM Black A 9 0", [["current", "Multa TIM Black", "07/07/2026"]])).label, "Aprovada na auditoria", "multa de Black vale para o Família");
+  // Venda em 10/11/2026; o cliente mudou de Controle para Black em 27/11 e o plano antigo ficou em Terminadas.
+  const NOW = ["current", "Super Desc Fidel", "27/11/2026"], OLD = ["terminated", "Multa TIM Controle", "07/07/2026", "27/11/2026"];
+  assert.equal(state(outcome("TIM CONTROLE SMART", "TIM Black A 9 0", [NOW, OLD])).label, "Aprovada na auditoria", "o plano da venda está em Terminadas");
+  assert.equal(state(outcome("TIM BLACK FAMÍLIA", "TIM Black A 9 0", [NOW, OLD])).label, "Plano lançado errado", "no dia da venda era Controle");
+  const unnamed = outcome("TIM CONTROLE SMART", "TIM Black A 9 0", [NOW, ["terminated", "Super Desc Fidel", "07/07/2026", "27/11/2026"]]);
+  assert.equal(state(unnamed).label, "Aprovada na auditoria", "mudou depois da venda: nada prova erro");
+  assert.match(Match.describeAuditResult(unnamed).reason, /mudou de plano depois da venda/);
+  // Plano que o CBCF não mostra, ou de nome desconhecido, não atrapalha produto já fidelizado.
+  ["", "TIM Beta"].forEach(tariff => assert.equal(state(outcome("TIM BLACK A 6.0", tariff)).label, "Aprovada na auditoria"));
+  // Produto junto com troca de plano: até o fim do prazo o CBCF pode mostrar o plano antigo.
+  const [audit, row] = launch("TIM BLACK A 6.0", [{ operation: "TROCA DE PLANO", modality: "TROCA DE PLANO", plan: "TIM BLACK A 6.0" }]);
+  const answer = consultedOn => { answerPlan(audit, row, "TIM Controle Smart 9 0", "fidelity_in_window"); row.cbcfBatch.consultedOn = consultedOn; return state(row).label; };
+  assert.equal(row.baseProduct, false);
+  assert.equal(answer("2026-11-12"), "Plano ainda diferente no CBCF — consultar de novo depois dos 15 dias");
+  assert.ok(Match.cbcfNeedsQuery(row) && Engine.auditSituation([row]).missing === 0);
+  assert.equal(answer("2026-12-30"), "Plano lançado errado");
+});
 test("T20c", "Aparelho ou acessório em linha Dependente, Express ou Fit: exige Datasys e Thalles, sem fidelização (decisão de 24/12/2026)", () => {
   ["TIM BLACK DEPENDENTE", "TIM BLACK A EXPRESS 5.1", "TIM CONTROLE FIT MENSAL 1.0"].forEach((plan, index) => {
     const both = sale({ datasys: [{ ...DEVICE(80 + index), plan }], thalles: [{ ...TH_DEVICE(80 + index), plan }] });

@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.8.0
+# Decisões pendentes da gerência — versão 1.9.0
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 
@@ -226,7 +226,7 @@ Motivo de Fibra nunca vale para venda móvel.
 
 > **Decidido em 24/12/2026 (responsável), para Dependente e Express:** o aparelho não gera fidelidade, então não vai ao CBCF, mas exige a venda no Datasys e o contrato no Thalles; a falta de um dos dois é erro. O acessório segue a mesma regra. Vendido junto com o plano, conta uma vez, pelo produto. O pré-pago não foi citado e continua como estava. Teste: `test_regras_gerencia.js` T20c.
 >
-> **Complemento de 24/12/2026:** o vendedor pode lançar como Dependente ou Express uma linha que é de outro plano; o app confere o plano no CBCF antes de aprovar (T20d). Plano lançado errado é erro, mesmo com o produto fidelizado. Se o cliente mudou de plano depois da compra, vale o plano do dia da venda, que fica em Terminadas no CBCF.
+> **Complemento de 24/12/2026:** o vendedor pode lançar como Dependente ou Express uma linha que é de outro plano; o app confere o plano no CBCF antes de aprovar (T20d). Plano lançado errado é erro, mesmo com o produto fidelizado. Se o cliente mudou de plano depois da compra, vale o plano do dia da venda, que fica em Terminadas no CBCF. A conferência vale para todos os planos (T20e).
 
 **Problema.** Desde a 1.7.4, produto sem fidelização no CBCF é erro. Na planilha de novembro, porém, nenhum dos 11 aparelhos em linha Dependente e só 1 dos 11 em plano Express têm data de fidelização do aparelho.
 

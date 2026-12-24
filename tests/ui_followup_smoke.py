@@ -97,7 +97,7 @@ async def run() -> None:
                 await page.route("http://127.0.0.1:8765/**", cbcf)
                 await page.route("https://fonts.*/**", lambda route: route.abort())
                 text = lambda selector: page.locator(selector).inner_text()
-                tag = lambda name: page.locator("#sales-rows .sale-item", has_text=name).locator(".sale-tags").inner_text()
+                tag = lambda name: page.locator("#sales-rows .sale-item", has_text=name).locator(".sale-tags").evaluate("e => [...e.children].map(x => x.textContent).join('\\n')")
 
                 async def audit(files, day):
                     await page.clock.set_fixed_time(datetime(2026, 12, day, 12, 0))

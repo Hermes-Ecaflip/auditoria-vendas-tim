@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.24-r28";
+  const RULES_VERSION = "2026.12.24-r29";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
@@ -1100,7 +1100,7 @@
     const saleCheckStatus = row.cbcfSaleCheck?.status;
     // Ausência de fidelização comprovada (consulta completa). Aparelho + acessório no mesmo pedido não
     // recebe erro de fidelidade enquanto a gerência não definir o produto principal (regra 2.12).
-    // Lançada como Dependente/Express/Fit e a linha era de outro plano no dia da venda: erro, mesmo com o produto
+    // Produto lançado num plano e a linha era de outro no dia da venda: erro, mesmo com o produto
     // fidelizado (decisão do responsável, 24/12/2026). Linha desativada continua pendente, com o problema escrito.
     const linePlan = M.linePlanCheck(row);
     if (row.cbcfRequired && linePlan?.status === "different" && saleCheckStatus !== "contract_cancelled") {
@@ -1168,8 +1168,10 @@
       if ((!saleCheckStatus || saleCheckStatus === "pending") && CBCF_BLOCKED_LABELS[row.cbcfBlockedReason]) return pending(CBCF_BLOCKED_LABELS[row.cbcfBlockedReason]);
       return pending(CBCF_PENDING_LABELS[saleCheckStatus] || "Aguardando CBCF");
     }
+    if (linePlan?.status === "recent") return pending("Plano ainda diferente no CBCF — consultar de novo depois dos 15 dias");
+    if (linePlan?.status === "similar") return pending("Black ou Black Família? Conferir o plano no CBCF");
     // Produto lançado em linha Dependente/Express/Fit: só aprova depois que o CBCF confirma esse plano.
-    if (linePlan && linePlan.status !== "confirmed") {
+    if (linePlan && row.confirmPlan && linePlan.status !== "confirmed") {
       if (!M.cbcfLookupIdentifier(row)) return pending("GSM ausente — sem ele o plano não é conferido no CBCF");
       return pending(linePlan.status === "changed" ? "Cliente mudou de plano depois da venda — conferir em Terminadas"
         : linePlan.status === "unknown" ? "Plano da linha não conferido no CBCF — conferir" : "Aguardando o CBCF confirmar o plano da linha");
@@ -2393,7 +2395,7 @@
   function auditSituation(results, cbcfByGsm) {
     const M = Match(), rows = Array.isArray(results) ? results : [];
     const consultable = M.filterEligibleCbcfSales(rows).concat(rows.filter(M.isPlanLookup));
-    const missing = consultable.filter(row => (M.isPlanLookup(row) ? M.deviceLookupMissing(row) : M.cbcfNeedsQuery(row)) && !["fidelity_window_open", "fidelity_reason_incompatible"].includes(String(row.cbcfSaleCheck?.status || "").toLowerCase()));
+    const missing = consultable.filter(row => (M.isPlanLookup(row) ? M.deviceLookupMissing(row) : M.cbcfNeedsQuery(row) && M.linePlanCheck(row)?.status !== "recent") && !["fidelity_window_open", "fidelity_reason_incompatible"].includes(String(row.cbcfSaleCheck?.status || "").toLowerCase()));
     return { consultable: consultable.length, missing: missing.length, pending: rows.filter(row => categoryOf(row, cbcfByGsm || {}) === "pending").length };
   }
   function situationLabel(situation) {

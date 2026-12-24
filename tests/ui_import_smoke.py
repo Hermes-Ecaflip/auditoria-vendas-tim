@@ -278,7 +278,7 @@ async def run() -> None:
                 # Atalhos do teclado; dentro de um campo de texto os números continuam sendo texto.
                 await page.keyboard.press("4")
                 assert await page.locator("#sales-visible-count").inner_text() == "40 vendas"
-                selected = lambda: page.locator("#sales-rows .sale-item.selected b").inner_text()
+                selected = lambda: page.locator("#sales-rows .sale-item.selected b").text_content()
                 assert await selected() == "Cliente Volume 00"
                 for _ in range(12):
                     await page.keyboard.press("ArrowDown")
@@ -336,8 +336,8 @@ async def run() -> None:
                 white_space = await page.evaluate("getComputedStyle(document.querySelector('.sale-item-copy b')).whiteSpace")
                 assert white_space == "normal", white_space
                 await page.set_viewport_size({"width": 1280, "height": 800})
-                assert "Cliente Teste" in await page.locator("#sales-rows").inner_text()
-                assert "Troca de chip ignorada" not in await page.locator("#sales-rows").inner_text()
+                assert "Cliente Teste" in await page.locator("#sales-rows").text_content()
+                assert "Troca de chip ignorada" not in await page.locator("#sales-rows").text_content()
                 await page.reload(wait_until="domcontentloaded")
                 await page.wait_for_function(
                     "() => (document.querySelector('#import-status')?.textContent || '').includes('Auditoria local restaurada')",
