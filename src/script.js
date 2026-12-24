@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.4";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.7.5";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -1500,7 +1500,7 @@
         const chunk = chunks[i];
         sentLookups += chunk.gsms.length || chunk.rows.length;
         if (bothBatchResult) bothBatchResult.textContent = "Consultando lote " + (i + 1) + " de " + chunks.length + " · " + sentLookups + " de " + totalLookups +
-          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " venda(s) de Fibra pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " aparelho(s) só pela data da fidelização" : "") + ").";
+          " consultas enviadas (" + gsms.length + " GSM(s)" + (documentRows.length ? " e " + documentRows.length + " venda(s) de Fibra pelo CPF" : "") + (deviceGsms.length ? " e " + deviceGsms.length + " produto(s) só pela data da fidelização" : "") + ").";
         const chunkSales = chunk.rows.map(saleFor);
         const saleIds = chunk.rows.filter(row => M.cbcfNeedsQuery(row) || M.deviceLookupNeeded(row)).map(row => String(row.id));
         const response = await bothRequest("/api/cbcf/batch-fidelities", {

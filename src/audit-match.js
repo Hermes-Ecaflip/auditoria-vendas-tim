@@ -883,15 +883,14 @@
   // - aparelho vendido na base: contrato no Thalles e fidelização do aparelho (decisão do responsável, 24/12/2026:
   //   "produto sem fidelidade" é erro). Em linha Dependente, Express/Controle Fit ou pré-pago, continua só o Thalles;
   // - Dependente: só contrato Thalles; Express/Controle Fit e aparelho pré da aba Diversos: fora;
-  // - acessório TIM: validação CBCF própria; Fibra: fidelização no CBCF (decisão de 14/12/2026).
+  // - acessório TIM: igual ao aparelho, com a fidelização do acessório; Fibra: fidelização no CBCF (decisão de 14/12/2026).
   function planWithoutFidelity(row) {
     return isDependentPlan(row) || isExpressOrFitPlan(row) || isPrepaidPlanSale(row);
   }
   function requiresCbcfForSale(row) {
     if (isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isThirdPartyAccessorySale(row)) return false;
     if (isPrepaidDiversosDevice(row)) return false;
-    if (isTimAccessorySale(row)) return true;
-    if (isDeviceSale(row)) return row?.associatedPlanRequiresCbcf === true || !(row?.associatedPlanWithoutFidelity === true || planWithoutFidelity(row));
+    if (isDeviceOrAccessorySale(row)) return row?.associatedPlanRequiresCbcf === true || !(row?.associatedPlanWithoutFidelity === true || planWithoutFidelity(row));
     if (isEsimOperation(row) || isPlanOnlyOperation(row) || isPrepaidPlanSale(row)) return false;
     if (isDependentPlan(row)) return false; // Dependente não gera fidelidade: audita, mas não vai ao CBCF.
     if (isFiberSale(row)) return true;
@@ -1146,9 +1145,9 @@
     if (!start) return null;
     return { start, end: new Date(Date.parse(start + "T00:00:00Z") + 14 * 86400000).toISOString().slice(0, 10) };
   }
-  // Aparelho em linha Dependente, Express ou pré-pago: a regra não exige CBCF. É consultado só para trazer a data.
+  // Aparelho ou acessório em linha Dependente, Express ou pré-pago: a regra não exige CBCF. É consultado só para trazer a data.
   function isDeviceLookup(row) {
-    return Boolean(row) && row.eligibleKind === "aparelho" && row.cbcfRequired !== true && row.transactionMatched === true && row.greenConfirmed === true &&
+    return Boolean(row) && PRODUCT_KINDS.includes(row.eligibleKind) && row.cbcfRequired !== true && row.transactionMatched === true && row.greenConfirmed === true &&
       !(row.errors || []).length && row.scopeExclusion === undefined && !isNonAuditableOperation(row) && Boolean(cbcfLookupIdentifier(row)) &&
       row.duplicateConflict !== true && row.contractAmbiguous !== true && row.saleDateAmbiguous !== true && Boolean(deviceWindow(row));
   }

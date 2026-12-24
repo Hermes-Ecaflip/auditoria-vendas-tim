@@ -1,7 +1,11 @@
 # Histórico de versões
 
-## Próxima versão
+## 1.7.5 — 24/12/2026
 
+Produto em linha Dependente ou Express (decisão do responsável, 24/12/2026). Regras `2026.12.24-r27`; auditorias antigas abrem só para consulta.
+
+- **Acessório segue a regra do aparelho:** em linha Dependente, Express/Controle Fit ou pré-pago, exige a venda no Datasys e o contrato no Thalles, sem CBCF. A data da fidelização, se existir, aparece como informação.
+- Produto vendido junto com esses planos conta uma vez, pelo produto.
 - Pacote de aparelho em linha Express ou Fit com a operação "fid_base", sem baixa no Datasys, é "Não lançada no Datasys". Antes ficava fora da auditoria.
 
 ## 1.7.4 — 24/12/2026

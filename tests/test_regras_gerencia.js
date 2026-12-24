@@ -372,7 +372,7 @@ test("T20", "Aparelho vendido na base: sem fidelização do aparelho é erro (de
   assert.equal(state(only(audit2, noPackage)).label, "Sem pacote no Thalles");
   assert.equal(only(audit2, noPackage).missingRecordFrom, "sem_pacote_produto_base");
 });
-test("T20c", "Aparelho em linha Dependente, Express ou Fit: exige Datasys e Thalles, sem CBCF (decisão de 24/12/2026)", () => {
+test("T20c", "Aparelho ou acessório em linha Dependente, Express ou Fit: exige Datasys e Thalles, sem CBCF (decisão de 24/12/2026)", () => {
   ["TIM BLACK DEPENDENTE", "TIM BLACK A EXPRESS 5.1", "TIM CONTROLE FIT MENSAL 1.0"].forEach((plan, index) => {
     const both = sale({ datasys: [{ ...DEVICE(80 + index), plan }], thalles: [{ ...TH_DEVICE(80 + index), plan }] });
     const noPackage = sale({ datasys: [{ ...DEVICE(84 + index), plan }], thalles: [] });
@@ -380,6 +380,16 @@ test("T20c", "Aparelho em linha Dependente, Express ou Fit: exige Datasys e Thal
     const audit = run([both, noPackage, ...notLaunched], { cbcf: neverCbcf });
     const label = item => audit.results.filter(row => row.protocol === item.protocol).map(row => state(row).label);
     assert.deepEqual(label(both), ["Aprovada na auditoria"], plan);
+    // Acessório: igual ao aparelho. Vendido junto com o plano, conta uma vez, pelo produto.
+    const operation = { operation: "Ativação " + plan, modality: "Ativação " + plan, plan };
+    [[{ ...ACCESSORY, ...operation }], [ACCESSORY, operation], [DEVICE(100 + index), operation]].forEach((datasys, n) => {
+      const thalles = n === 2 ? TH_DEVICE(100 + index) : TH_ACCESSORY;
+      const item = sale({ datasys, thalles: [{ ...thalles, plan }] }), row = only(run([item], { cbcf: neverCbcf }), item);
+      assert.deepEqual([row.cbcfRequired, row.products.length, state(row).label], [false, 1, "Aprovada na auditoria"], plan + " " + n);
+      assert.ok(Match.isDeviceLookup(row));
+    });
+    const noAccessoryPackage = sale({ datasys: [{ ...ACCESSORY, plan }], thalles: [] });
+    assert.deepEqual([state(only(run([noAccessoryPackage]), noAccessoryPackage)).label], ["Sem pacote no Thalles"], plan);
     assert.deepEqual(label(noPackage), ["Sem pacote no Thalles"], plan);
     notLaunched.forEach(item => assert.deepEqual(label(item), ["Não lançada no Datasys"], plan));
   });
