@@ -1103,8 +1103,8 @@
     // Produto lançado num plano e a linha era de outro no dia da venda: erro, mesmo com o produto
     // fidelizado (decisão do responsável, 24/12/2026). Linha desativada continua pendente, com o problema escrito.
     const linePlan = M.linePlanCheck(row);
-    if (row.cbcfRequired && linePlan?.status === "different" && saleCheckStatus !== "contract_cancelled") {
-      return { label: M.isFidelityNotCreatedStatus(saleCheckStatus) ? "Plano lançado errado e produto sem fidelidade" : "Plano lançado errado", className: "error", released: false, category: "error" };
+    if (linePlan?.status === "different" && (row.cbcfRequired || linePlan.exempt) && saleCheckStatus !== "contract_cancelled") {
+      return { label: !linePlan.exempt && M.isFidelityNotCreatedStatus(saleCheckStatus) ? "Plano lançado errado e produto sem fidelidade" : "Plano lançado errado", className: "error", released: false, category: "error" };
     }
     if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus) && !row.productBundle) {
       const missing = ["no_contract_found", "line_not_found"].includes(saleCheckStatus);
@@ -2548,7 +2548,7 @@
       const row = results.find(item => String(item.id) === String(check.saleId));
       // Lançada como Dependente/Express/Fit: se no CBCF a linha é de outro plano, a venda passa a exigir a fidelização do produto.
       if (row?.confirmPlan) {
-        const different = Match().linePlanCheck(row).status === "different";
+        const linePlan = Match().linePlanCheck(row), different = linePlan.status === "different" && !linePlan.exempt;
         if (row.cbcfRequired && !different) { row.cbcf = "na"; row.cbcfSaleCheck = { status: "not_required", label: "CBCF não exigido para esta venda" }; }
         row.cbcfRequired = different;
       }

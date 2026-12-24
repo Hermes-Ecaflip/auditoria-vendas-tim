@@ -6,7 +6,7 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
-> **Versão 1.9.0 (regras `2026.12.24-r29`, decisão do responsável de 24/12/2026):** a conferência do plano no CBCF vale para aparelho e acessório de todos os planos móveis, pela família do plano (Controle, Black, Família, Mais, Dependente/Express/Fit). Vale o plano do dia da venda. Pré-pago, Fibra e nome de plano desconhecido ficam fora.
+> **Versão 1.9.0 (regras `2026.12.24-r29`, decisão do responsável de 24/12/2026):** a conferência do plano no CBCF vale para aparelho e acessório de todos os planos móveis, pelo nome completo do plano, sem o número da versão ("tem que bater com o plano certo"). Vale o plano do dia da venda. Pré-pago, Fibra e nome de plano desconhecido ficam fora.
 >
 > **Versão 1.8.0 (regras `2026.12.24-r28`, decisão do responsável de 24/12/2026):** produto lançado em linha Dependente, Express ou Controle Fit tem o plano conferido no CBCF ("Plano Tarifário"). Confirmado, é aprovado sem fidelização. Se a linha já era de outro plano no dia da venda, é erro "Plano lançado errado", mesmo com o produto fidelizado. O Plano Tarifário é o de hoje: se há fidelização de plano criada depois da venda, vale o plano do dia da venda, procurado em Terminadas (data de criação e de finalização); se ele não aparece, a venda fica pendente. Pré-pago não entra nessa conferência.
 >
