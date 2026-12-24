@@ -120,6 +120,8 @@ async def run() -> None:
                 # Segunda auditoria: compara, reaproveita a aprovação e leva a marcação adiante.
                 sent.clear()
                 await audit(reports[1], 21)
+                # A auditoria anterior terminou (duas vendas só esperam os 15 dias): aparece concluída no histórico.
+                assert "concluída · " in await text("#audit-history option:nth-child(2)"), await text("#audit-history")
                 assert sorted(sent) == ["2", "3"], f"a venda já aprovada foi consultada de novo: {sent}"
                 assert "1 já aprovada em auditoria anterior, sem nova consulta" in await text("#progress-processed"), await text("#progress-processed")
                 await page.locator('.side-link[data-view="overview"]').click()

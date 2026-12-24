@@ -1009,6 +1009,20 @@ Essas ações afetam somente o arquivo Excel exportado. Não alteram os arquivos
 - **Cobrança:** só vendas com erro, sem as marcadas como corrigidas depois da auditoria. Leva data, primeiro nome e inicial do cliente, 4 últimos números do telefone, pedido ou pacote, motivo e ação. Nunca leva CPF/CNPJ, telefone completo, contrato, IMEI ou nome completo.
 - **PDF:** só totais, lojas e vendedores.
 
+### 18.0.2 Reembolso da TIM: ADM/Price e Price Back (desde 1.7.0)
+
+Informativo, por IMEI ou serial. Não muda a situação da venda. Módulo `src/audit-reimbursement.js`.
+
+- **Tabela semanal da TIM** (abas de aparelhos e acessórios; a aba Trade In não entra): guardada por data de início no banco local `telecel-tabela-tim`. Vale a última tabela que começou até o dia da venda. Sem tabela da época, usa a mais antiga guardada e avisa na origem do valor.
+- **Tipo:** ADM quando a coluna "Regra Reembolso Pós Fidelizado" diz ADM e o plano não é Controle. Nos outros casos, Price Oferta.
+- **Margem:** 1 − valor de compra ÷ base de faturamento da compra (Datasys).
+- **Valor Price** (só Price Oferta): (preço base de faturamento da tabela − valor vendido) × (1 − margem) × (1 − 9,25%).
+- **Valor Price Back:** (base de faturamento da venda − preço sem fidelidade da tabela) × (1 − margem) × (1 − 9,25%).
+- **Planilha de reembolsos** já calculada: os valores dela valem no lugar do cálculo. Só são lidos serial, pedido, data, loja, produto, tipo e valores.
+- O mesmo IMEI em duas vendas da auditoria conta uma vez só.
+
+Pontos em aberto com a responsável pelos reembolsos: valor esperado para ADM (a planilha não calcula) e margem fixa por produto (a planilha usa valores digitados; o app usa o custo da compra).
+
 ### 18.1 Histórico local
 
 O armazenamento local usa IndexedDB, banco `telecel-auditoria-local`, com:

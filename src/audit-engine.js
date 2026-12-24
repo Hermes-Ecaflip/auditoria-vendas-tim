@@ -2353,6 +2353,21 @@
     return scores.Datasys > scores.Thalles ? "Datasys" : "Thalles";
   }
 
+  // Situação da auditoria para o histórico, pelo que falta fazer. Venda já consultada que só espera o prazo de 15 dias
+  // acabar não deixa a auditoria incompleta: ela está na Agenda.
+  function auditSituation(results, cbcfByGsm) {
+    const M = Match(), rows = Array.isArray(results) ? results : [];
+    const consultable = M.filterEligibleCbcfSales(rows);
+    const missing = consultable.filter(row => M.cbcfNeedsQuery(row) && !["fidelity_window_open", "fidelity_reason_incompatible"].includes(String(row.cbcfSaleCheck?.status || "").toLowerCase()));
+    return { consultable: consultable.length, missing: missing.length, pending: rows.filter(row => categoryOf(row, cbcfByGsm || {}) === "pending").length };
+  }
+  function situationLabel(situation) {
+    if (!situation) return "";
+    if (situation.missing) return situation.missing === situation.consultable ? "CBCF não consultado"
+      : situation.missing === 1 ? "falta 1 consulta no CBCF" : "faltam " + situation.missing + " consultas no CBCF";
+    return "concluída" + (situation.pending ? " · " + situation.pending + (situation.pending === 1 ? " pendente" : " pendentes") : "");
+  }
+
   // Atualiza auditorias salvas por versões anteriores para o esquema atual.
   function migrateAuditRecord(record) {
     if (!record || typeof record !== "object") return record;
@@ -2527,6 +2542,6 @@
     CBCF_ERROR_LABELS, CBCF_BLOCKED_LABELS, freezeResultStates, applyCbcfBatchResponse, cbcfEvidenceFromItem, markPossibleDuplicates, buildDatasysOnlyResults,
     DOCUMENTATION_POLICIES, DEFAULT_DOCUMENTATION_POLICY, setDocumentationPolicy, annotateCbcfEligibility, REPEAT_WINDOW_DAYS,
     thallesDocumentationEvidence, documentationEvidenceOf, thallesStatusClass, selectEffectivePackages, concludeUnmatched,
-    validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, detectReportSource, sellerLabel, operationLabel, MAX_UPLOAD_BYTES
+    validateUploadFile, sniffSpreadsheet, decodeText, splitCsv, normalizeDateCells, readWorkbook, detectReportSource, sellerLabel, operationLabel, auditSituation, situationLabel, MAX_UPLOAD_BYTES
   };
 });

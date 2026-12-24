@@ -16,6 +16,7 @@
   const Match = () => load("TelecelAuditMatch", "./audit-match.js");
   const Engine = () => load("TelecelAuditEngine", "./audit-engine.js");
   const Followup = () => load("TelecelAuditFollowup", "./audit-followup.js");
+  const Reimbursement = () => load("TelecelAuditReimbursement", "./audit-reimbursement.js");
   const normalize = value => String(value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const digits = value => String(value ?? "").replace(/\D/g, "");
 
@@ -62,6 +63,7 @@
     package_resubmitted: "Pacote reenviado: o pacote liberado que bate com a venda (cliente, linha, tipo e plano) substitui o não liberado ou o de plano errado",
     customer_line_plan_differs: "Mesmo cliente, linha e tipo de operação, com plano diferente (até 3 dias): conferir o plano da baixa",
     customer_plan_window: "Mesmo cliente e linha + tipo de operação + nome do plano, sem a numeração (até 15 dias)",
+    customer_plan_other_line: "Mesmo cliente (CPF) e plano, com número de linha diferente (até 3 dias, pacote único): conferir o número na baixa",
     datasys_only: "Somente Datasys (operação que não exige Thalles)",
     unmatched: "Sem vínculo entre Datasys e Thalles"
   };
@@ -206,6 +208,27 @@
     ];
   }
 
+  // Reembolso da TIM: colunas e aba só existem quando há tabela da TIM ou planilha de reembolsos. Entram depois do ICCID.
+  const reimbursementOf = context => (context.reimbursement?.entries || []).length ? context.reimbursement : null;
+  const VALUES_AT = SALE_HEADERS.indexOf("ICCID") + 1;
+  const saleHeaders = context => reimbursementOf(context) ? SALE_HEADERS.toSpliced(VALUES_AT, 0, ...Reimbursement().VALUE_HEADERS) : SALE_HEADERS;
+  function saleCells(row, context) {
+    const cells = saleRow(row, context), reimbursement = reimbursementOf(context);
+    if (!reimbursement) return cells;
+    const values = Reimbursement().valuesOf(reimbursement.bySale.get(String(row.id)));
+    return cells.toSpliced(VALUES_AT, 0, values.type, values.price ?? "", values.priceBack ?? "");
+  }
+  function reimbursementSheet(results, context) {
+    const reimbursement = reimbursementOf(context);
+    if (!reimbursement) return null;
+    const E = Engine(), sales = new Map((results || []).map(row => [String(row.id), row]));
+    return { name: "Reembolsos", headers: Reimbursement().ENTRY_HEADERS, kind: "reimbursement", rows: reimbursement.entries.map(entry => {
+      const sale = sales.get(entry.saleId), state = sale && E.resultState(sale, context.cbcfByGsm || {});
+      return [entry.serial, entry.product, entry.order, BR_DATE(entry.date), entry.store, entry.type, entry.price ?? "", entry.priceBack ?? "", entry.origin,
+        state ? CATEGORY_LABELS[state.category] : "Não está na auditoria", state ? state.label : ""];
+    }) };
+  }
+
   const DUPLICATE_HEADERS = ["Fonte", "Aba", "Linha", "Chave repetida", "GSM", "Pedido/Protocolo", "Operação",
     "Status original", "Campos divergentes", "Observação", "Ação na planilha", "Observação do usuário"];
   function duplicateRow(item) {
@@ -230,12 +253,13 @@
   }
 
   // Relatório de conferência completo: Resumo + 7 abas de auditoria + Instruções.
-  function buildTwoSourceReport({ results, duplicateRecords = [], ignoredList = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt, previousById, auditCreatedAt }) {
+  function buildTwoSourceReport({ results, duplicateRecords = [], ignoredList = [], sourceSummary = {}, cbcfByGsm = {}, generatedAt, previousById, auditCreatedAt, reimbursement }) {
     const E = Engine();
     const rows = Array.isArray(results) ? results : [];
     const summary = E.summarizeResults(rows, cbcfByGsm);
     const category = row => E.categoryOf(row, cbcfByGsm);
-    const context = { cbcfByGsm, previousById, auditCreatedAt };
+    const context = { cbcfByGsm, previousById, auditCreatedAt, reimbursement };
+    const headers = saleHeaders(context), values = reimbursementSheet(rows, context);
     const approved = rows.filter(row => category(row) === "released");
     const errors = rows.filter(row => category(row) === "error");
     const pending = rows.filter(row => category(row) === "pending");
@@ -272,31 +296,33 @@
       ["Linhas fora do escopo (IGNORADO, não entram nos totais)", Object.values(ignoredReasons).reduce((sum, value) => sum + Number(value || 0), 0)],
       ...Object.entries(ignoredReasons).map(([reason, count]) => ["  Ignorado — " + (labels[reason] || reason), count])
     ];
-    const sales = list => list.map(row => saleRow(row, context));
+    const sales = list => list.map(row => saleCells(row, context));
     const sheets = [
       { name: "Resumo", rows: summaryRows, kind: "summary" },
-      { name: "Vendas conferidas", headers: SALE_HEADERS, rows: sales(approved), source: approved, kind: "sales" },
-      { name: "Divergências", headers: SALE_HEADERS, rows: sales(errors), source: errors, kind: "sales" },
-      { name: "Pendências", headers: SALE_HEADERS, rows: sales(pending), source: pending, kind: "sales" },
-      { name: "Registros exclusivos Datasys", headers: SALE_HEADERS, rows: sales(exclusiveDatasys), source: exclusiveDatasys, kind: "sales" },
-      { name: "Registros exclusivos Thalles", headers: SALE_HEADERS, rows: sales(exclusiveThalles), source: exclusiveThalles, kind: "sales" },
+      { name: "Vendas conferidas", headers, rows: sales(approved), source: approved, kind: "sales" },
+      { name: "Divergências", headers, rows: sales(errors), source: errors, kind: "sales" },
+      { name: "Pendências", headers, rows: sales(pending), source: pending, kind: "sales" },
+      { name: "Registros exclusivos Datasys", headers, rows: sales(exclusiveDatasys), source: exclusiveDatasys, kind: "sales" },
+      { name: "Registros exclusivos Thalles", headers, rows: sales(exclusiveThalles), source: exclusiveThalles, kind: "sales" },
       { name: "Duplicidades", headers: DUPLICATE_HEADERS, rows: duplicateRecords.map(duplicateRow), kind: "duplicates" },
-      { name: "Ignorados", headers: IGNORED_HEADERS, rows: (Array.isArray(ignoredList) ? ignoredList : []).map(ignoredRow), kind: "ignored" }
+      { name: "Ignorados", headers: IGNORED_HEADERS, rows: (Array.isArray(ignoredList) ? ignoredList : []).map(ignoredRow), kind: "ignored" },
+      ...(values ? [values] : [])
     ];
     return { sheets, summary, guide: userGuideRows() };
   }
 
   // Relatório "Auditoria completa" / "Somente erros" / "Liberadas" (uma aba).
-  function buildFullReport({ results, mode = "full", cbcfByGsm = {}, previousById, auditCreatedAt }) {
+  function buildFullReport({ results, mode = "full", cbcfByGsm = {}, previousById, auditCreatedAt, reimbursement }) {
     const E = Engine();
     const rows = (Array.isArray(results) ? results : []).filter(row => mode === "errors"
       ? E.categoryOf(row, cbcfByGsm) === "error"
       : mode === "released" ? E.categoryOf(row, cbcfByGsm) === "released" : true);
-    const context = { cbcfByGsm, previousById, auditCreatedAt };
+    const context = { cbcfByGsm, previousById, auditCreatedAt, reimbursement };
+    const saleColumns = saleHeaders(context);
     const extraHeaders = ["Contratos encontrados no GSM", "Contratos consultados", "Fidelizações lidas", "Falhas de leitura CBCF", "Divergências", "Cruzamento"];
-    const headers = SALE_HEADERS.slice(0, -2).concat(extraHeaders, SALE_HEADERS.slice(-2));
+    const headers = saleColumns.slice(0, -2).concat(extraHeaders, saleColumns.slice(-2));
     const data = rows.map(row => {
-      const base = saleRow(row, context);
+      const base = saleCells(row, context);
       const batch = cbcfEvidence(row, cbcfByGsm);
       const extra = [
         batch ? Number(batch.contractsAvailable || 0) : 0,
@@ -309,7 +335,7 @@
       return base.slice(0, -2).concat(extra, base.slice(-2));
     });
     const sheetName = mode === "errors" ? "Somente erros" : mode === "released" ? "Liberadas" : "Auditoria completa";
-    return { sheetName, headers, rows: data, source: rows, guide: userGuideRows() };
+    return { sheetName, headers, rows: data, source: rows, reimbursement: mode === "full" ? reimbursementSheet(rows, context) : null, guide: userGuideRows() };
   }
 
   function userGuideRows() {
@@ -327,6 +353,7 @@
       ["Situação da correção", "O que foi marcado no app: A corrigir, Cobrado ou Corrigido. Resolvida: a auditoria confirmou a correção."],
       ["Comparação com a auditoria anterior", "O que mudou na venda desde a última auditoria em que ela apareceu."],
       ["Observação do usuário", "Traz a observação anotada no app; também pode ser editada aqui."],
+      ["Reembolso (ADM/Price), Valor Price e Valor Price Back", "Aparecem quando há tabela de preços da TIM ou planilha de reembolsos. São informativos e não mudam a situação da venda. A aba Reembolsos traz um IMEI por linha e de onde veio o valor."],
       ["Linhas de origem", "As colunas de linhas Datasys/Thalles indicam a linha da planilha original para conferência."],
       ["Importante", "Essas alterações afetam somente a cópia do Excel. Não alteram os arquivos Datasys/Thalles nem o histórico original da auditoria."]
     ];

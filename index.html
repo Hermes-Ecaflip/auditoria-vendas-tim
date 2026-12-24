@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.6.0">
+  <link rel="stylesheet" href="src/styles.css?v=1.7.0">
 </head>
 <body>
   <!-- Desenho do Both (assets/both.svg), usado pelos avatares da tela com <use>. -->
@@ -63,6 +63,7 @@
         <div class="upload-grid">
           <label class="upload-card" for="datasys-file"><span class="upload-type xls">XLS</span><span class="upload-copy"><b>Relatório Datasys</b><small>Arquivo Excel (.xls ou .xlsx)</small><strong id="datasys-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="datasys-file" type="file" accept=".xls,.xlsx"></label>
           <label class="upload-card" for="thalles-file"><span class="upload-type csv">CSV</span><span class="upload-copy"><b>Relatório Thalles</b><small>Arquivo CSV ou Excel (.csv, .xls, .xlsx)</small><strong id="thalles-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="thalles-file" type="file" accept=".csv,.xls,.xlsx"></label>
+          <label class="upload-card upload-optional" for="reimbursement-file"><span class="upload-type tim">R$</span><span class="upload-copy"><b>Tabela TIM ou reembolsos</b><small>Opcional: ADM/Price e Price Back por IMEI</small><strong id="reimbursement-file-name">Selecionar arquivo</strong></span><span class="upload-action">＋</span><input id="reimbursement-file" type="file" accept=".xls,.xlsx,.xlsm"></label>
         </div>
         <div class="import-controls"><label class="policy-toggle" title="Regra 4 (decisão de 17/12/2026): o pacote green da venda indica que ela está liberada no Thalles. Desmarcado, só o registro explícito de envio no histórico do Thalles comprova a documentação."><input type="checkbox" id="policy-green-doc" checked> Pacote aprovado (green) comprova o envio da documentação <small>(padrão; desmarque para exigir o registro no histórico — a mudança fica registrada na auditoria)</small></label><button class="button button-primary" id="analyze-files" type="button" disabled>Conferir vendas <span aria-hidden="true">↗</span></button></div>
         <p id="import-status" class="import-status" role="status" aria-live="polite">Aguardando os relatórios Datasys e Thalles para iniciar a conferência.</p>
@@ -144,6 +145,7 @@
               <div class="inner-heading"><div><h4>Fontes de conferência</h4><p>Origem das informações</p></div></div>
               <div class="source"><span class="file-icon excel">XLS</span><span><b>Datasys</b><small>Vendas lançadas no sistema da loja</small></span><em id="datasys-source-state">Aguardando relatório</em></div>
               <div class="source"><span class="file-icon csv">CSV</span><span><b>Thalles</b><small>Pacotes, liberação e contratos</small></span><em id="thalles-source-state">Aguardando relatório</em></div>
+              <div class="source"><span class="file-icon tim">R$</span><span><b>Tabela TIM e reembolsos</b><small>ADM/Price e Price Back por IMEI. Atualize a tabela toda semana</small></span><em id="reimbursement-source-state">Sem tabela</em></div>
               <div class="source cbcf-source"><div class="cbc-source-row"><span class="file-icon web">WEB</span><span><b>CBCF</b><small>Fidelizações, consultadas pelo Both no navegador deste computador</small></span><em class="pending" id="cbcf-source-state">Não conectado</em></div><div class="cbc-bot"><div class="both-avatar-wrap" id="cbc-bot"><svg class="both-avatar" data-both-avatar data-state="sleeping" viewBox="0 0 1107 1107" width="88" height="88" role="img" aria-label="Both descansando: CBCF não conectado" focusable="false"><g class="ba-body"><g class="ba-ring ba-outer"><use href="#both-outer"/></g><g class="ba-ring ba-inner"><use href="#both-inner"/></g><g class="ba-face"><g class="ba-eyes"><use href="#both-eyes"/></g><path class="ba-lids" d="M310 540q94 84 188 0M633 540q94 84 188 0"/><path class="ba-cross" d="M340 483l128 128m0-128l-128 128M663 483l128 128m0-128l-128 128"/></g></g><g class="ba-zzz"><path d="M800 250h90l-90 110h90"/><path d="M930 90h120l-120 150h120"/><path d="M1090-110h150l-150 190h150"/></g><g class="ba-badge ba-badge-waiting"><circle cx="900" cy="900" r="170"/><path d="M820 900h.5M900 900h.5M980 900h.5"/></g><g class="ba-badge ba-badge-error"><circle cx="900" cy="900" r="170"/><path d="M900 805v105M900 990h.5"/></g><g class="ba-badge ba-badge-done"><circle cx="900" cy="900" r="170"/><path d="M818 905l58 58 108-116"/></g></svg></div><span class="cbc-bot-copy"><b>Both</b><small>Autenticação a cada nova sessão; timeout informado de 15 minutos sem interação.</small><small class="cbc-bot-status" id="bot-status">CBCF NÃO CONECTADO</small></span></div><div class="both-controls"><button class="cbc-portal-link" id="both-connect" type="button">Conectar Both ao CBCF</button><button class="cbc-inspect-link" id="both-inspect" type="button" disabled>Verificar conexão</button><button class="cbc-inspect-link" id="both-batch" type="button" disabled>Consultar fidelizações em lote</button></div><small id="both-connection-detail" class="both-connection-detail" role="status">O navegador do Both será aberto em uma janela separada.</small><small id="both-batch-result" class="both-connection-detail" role="status">A consulta em lote ficará disponível após importar os relatórios e autenticar o CBCF.</small><details class="both-advanced"><summary>Ferramenta de suporte</summary><div class="both-controls"><button class="cbc-inspect-link" id="both-fidelity-inspect" type="button" disabled>Inspecionar ações das fidelizações</button></div><small id="both-fidelity-inspect-result" class="both-connection-detail" role="status">Abra um contrato no navegador do Both para inspecionar os controles das fidelizações sem clicar neles.</small></details></div>
               <details class="source-note"><summary>Regras oficiais usadas na conferência</summary>Devoluções, trocas de chip e trocas de titularidade isoladas ficam fora da auditoria (aparecem só na aba Ignorados do Excel). Ativação, portabilidade, migração e troca de plano exigem pacote aprovado (green) no Thalles e fidelização no CBCF com motivo compatível iniciada em até 15 dias corridos (dia da venda = dia 1). Dependentes são conferidos no Datasys e no Thalles, sem CBCF. Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thalles e sem CBCF. Acessório TIM exige fidelização; Fibra é procurada no CBCF pelo CPF/CNPJ. Sem contrato só é erro depois da busca completa por GSM e CPF; falha técnica fica pendente. E-SIM, acessórios de terceiros e venda isolada de SIM pré-pago ficam fora do escopo.</details>
           </section>
@@ -213,15 +215,16 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-ranking.js?v=1.6.0"></script>
-  <script src="src/audit-pdf.js?v=1.6.0"></script>
-  <script src="src/audit-followup.js?v=1.6.0"></script>
-  <script src="src/audit-store.js?v=1.6.0"></script>
-  <script src="src/audit-products.js?v=1.6.0"></script>
-  <script src="src/audit-match.js?v=1.6.0"></script>
-  <script src="src/audit-thales.js?v=1.6.0"></script>
-  <script src="src/audit-engine.js?v=1.6.0"></script>
-  <script src="src/audit-report.js?v=1.6.0"></script>
-  <script src="src/script.js?v=1.6.0"></script>
+  <script src="src/audit-ranking.js?v=1.7.0"></script>
+  <script src="src/audit-pdf.js?v=1.7.0"></script>
+  <script src="src/audit-followup.js?v=1.7.0"></script>
+  <script src="src/audit-store.js?v=1.7.0"></script>
+  <script src="src/audit-products.js?v=1.7.0"></script>
+  <script src="src/audit-match.js?v=1.7.0"></script>
+  <script src="src/audit-thales.js?v=1.7.0"></script>
+  <script src="src/audit-engine.js?v=1.7.0"></script>
+  <script src="src/audit-reimbursement.js?v=1.7.0"></script>
+  <script src="src/audit-report.js?v=1.7.0"></script>
+  <script src="src/script.js?v=1.7.0"></script>
 </body>
 </html>

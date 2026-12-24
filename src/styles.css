@@ -741,3 +741,10 @@ button.issue-dynamic.agenda-item{display:grid;grid-template-columns:minmax(0,1fr
 :root[data-theme="dark"] .rank-name .rank-probable{color:#f2c67a}
 :root[data-theme="dark"] .rank-weeks u{background:#e0696b}
 :root[data-theme="dark"] .rank-weeks small{border-color:#414957}
+
+/* Tabela TIM / reembolsos: terceiro cartão, opcional */
+.upload-type.tim,.file-icon.tim{background:#fff4df;color:#8a5a00}
+:root[data-theme="dark"] :is(.upload-type,.file-icon).tim{background:#43371f;color:#f3cd84}
+.upload-optional{border-style:dotted}
+@media(min-width:1101px){.upload-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:651px) and (max-width:1100px){.upload-optional{grid-column:1/-1}}

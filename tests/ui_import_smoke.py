@@ -242,7 +242,7 @@ async def run() -> None:
                 await page.locator("#import-toggle").click()
                 assert await page.locator(".upload-grid").is_visible()
                 await page.locator("#import-toggle").click()
-                await page.wait_for_function("() => document.querySelector('#table-state').textContent === 'REVISÃO NECESSÁRIA'", timeout=5000)
+                await page.wait_for_function("() => document.querySelector('#table-state').textContent === 'CONCLUÍDA, COM PENDENTES'", timeout=5000)
                 # Filtros junto da lista: os números das categorias acompanham e cada filtro sai com um clique.
                 count_text = lambda key: page.locator(f"#category-{key}-count").inner_text()
                 await page.locator("#filter-panel summary").click()
