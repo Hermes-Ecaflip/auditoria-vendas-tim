@@ -214,7 +214,7 @@
     : (value < 0 ? "-" : "") + "R$ " + Math.abs(value).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 
   const VALUE_HEADERS = ["Reembolso (ADM/Price)", "Valor Price", "Valor Price Back"];
-  const ENTRY_HEADERS = ["IMEI / serial", "Produto", "Pedido", "Data", "Loja", ...VALUE_HEADERS, "Origem do valor", "Situação na auditoria", "Resultado detalhado"];
+  const ENTRY_HEADERS = ["IMEI / serial", "Produto", "Pedido", "Data", "Fidelização do aparelho/acessório (CBCF)", "Loja", ...VALUE_HEADERS, "Origem do valor", "Situação na auditoria", "Resultado detalhado"];
 
   return { detect, readFile, parsePriceTable, parseReimbursementSheet, kindOf, tableFor, saleItems, build, valuesOf, formatMoney, brDate, numberOf, VALUE_HEADERS, ENTRY_HEADERS };
 });

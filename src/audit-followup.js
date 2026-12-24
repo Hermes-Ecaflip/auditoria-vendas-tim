@@ -53,7 +53,7 @@
         id: String(row.id), keys: saleKeys(row), category: categoryOf(row, audit.cbcfByGsm || {}), customer: row.customer || "", gsm: digits(row.gsm), cpfCnpj: digits(row.cpfCnpj),
         contract: digits(row.contract), seller: row.seller || "", sellerSuggestion: row.sellerSuggestion || "", packageCreator: row.packageCreator || "",
         saleDate: row.saleDate || "", packageDate: row.packageDate || "", eligibleKind: row.eligibleKind || "", cbcfRequired: row.cbcfRequired === true,
-        cbcfSaleCheck: row.cbcfSaleCheck, cbcfBatch: Match().isCbcfApprovalStatus(row.cbcfSaleCheck?.status) ? row.cbcfBatch : undefined
+        cbcfSaleCheck: row.cbcfSaleCheck, cbcfBatch: Match().isCbcfApprovalStatus(row.cbcfSaleCheck?.status) || Match().isDeviceLookup(row) ? row.cbcfBatch : undefined
       }))
     };
   }
@@ -115,6 +115,12 @@
   // Reaproveita a aprovação do CBCF já comprovada numa auditoria anterior, para não consultar de novo. Só vale para a
   // mesma venda, com os mesmos dados usados na consulta, e com a evidência gravada conferida pela tabela de motivos atual.
   // Erro e pendência nunca são reaproveitados: são sempre consultados de novo.
+  // O id da venda muda de uma auditoria para outra: o contrato guardado passa a apontar para o id de agora.
+  function batchFor(row, sale) {
+    const contracts = (sale.cbcfBatch.contracts || []).map(contract => ({ ...contract,
+      matchedSaleIds: (contract.matchedSaleIds || []).map(String).includes(sale.id) ? [String(row.id)] : [] }));
+    return { ...sale.cbcfBatch, contracts };
+  }
   function reuseApprovals(results, previousById) {
     const M = Match();
     let reused = 0;
@@ -129,10 +135,17 @@
       if (![start, evidence.fidelityStart].every(isIso) || evidence.fidelityStart < start || evidence.fidelityStart > windowEndOf(row)) return;
       if (M.fidelityReasonCompatible(row.eligibleKind, evidence.fidelityReason) !== true) return;
       row.cbcfSaleCheck = { ...check, reusedFrom: check.reusedFrom || previous.date };
-      if (sale.cbcfBatch) row.cbcfBatch = sale.cbcfBatch;
+      if (sale.cbcfBatch) row.cbcfBatch = batchFor(row, sale);
       row.cbcf = "yes";
       row.cbcfSnapshot = { ...(row.cbcfSnapshot || {}), status: "yes", label: check.label, saleCheckStatus: check.status };
       reused += 1;
+    });
+    // Aparelho da base: a data de fidelização já encontrada também não é procurada de novo.
+    results.filter(row => M.isDeviceLookup(row) && !row.cbcfBatch).forEach(row => {
+      const sale = previousById.get(String(row.id))?.sale;
+      if (!sale?.cbcfBatch || ["gsm", "cpfCnpj", "contract"].some(key => digits(row[key]) !== sale[key]) || String(row.saleDate || "") !== sale.saleDate) return;
+      const batch = batchFor(row, sale);
+      if (M.deviceFidelity(row, batch)?.inWindow) row.cbcfBatch = batch;
     });
     return reused;
   }

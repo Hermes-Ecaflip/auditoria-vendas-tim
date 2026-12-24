@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const XLSX = require("../vendor/xlsx-js-style.bundle.js");
 const Engine = require("../src/audit-engine.js");
 const Report = require("../src/audit-report.js");
+const Match = require("../src/audit-match.js");
+const Followup = require("../src/audit-followup.js");
 const R = require("../src/audit-reimbursement.js");
 
 const luhn = body => { const sum = body.split("").reverse().reduce((acc, c, i) => { let d = Number(c); if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; } return acc + d; }, 0); return body + ((10 - sum % 10) % 10); };
@@ -101,6 +103,7 @@ test("Excel: colunas e aba só com tabela ou planilha; o resto do relatório nã
   const sheet = sheets.find(item => item.name === "Reembolsos");
   assert.equal(sheet.rows.length, 1);
   assert.equal(sheet.rows[0].length, sheet.headers.length);
+  assert.ok(sheet.headers.includes("Fidelização do aparelho/acessório (CBCF)"));
   assert.ok(!Report.buildTwoSourceReport({ results }).sheets.some(item => item.name === "Reembolsos"));
 });
 
@@ -131,6 +134,70 @@ test("Fibra: o pacote até 15 dias antes da venda abre o prazo da fidelização;
   assert.equal(packageDate("ativ_fibra_pf", "TIM FIBRA 1GB P 24", "ATIVAÇÃO LIVE TIM", "2026-12-04"), "2026-12-04");
   assert.equal(packageDate("ativ_pos_fat", "TIM BLACK A", "ATIVAÇÃO PÓS PURO", "2026-12-04"), undefined);
   assert.equal(packageDate("ativ_pos_fat", "TIM BLACK A", "ATIVAÇÃO PÓS PURO", "2026-12-08"), "2026-12-08");
+});
+
+// Resposta simulada do CBCF: contrato associado à venda, com as fidelizações [motivo, criação, aba].
+const cbcfBatch = (id, fidelities, extra = {}) => ({ status: "completed", consultedOn: "2026-12-30", contracts: [{ contractType: "mobile", status: "completed", matchedSaleIds: [String(id)],
+  fidelities: Object.fromEntries(["current", "terminated"].map(tab => [tab, [{ rows: fidelities.filter(item => (item[2] || "current") === tab).map(([reason, start]) => ({ Categoria: "Multa", Motivo: reason, "Criação": start })) }]])) }], ...extra });
+const deviceSale = extra => ({ id: 1, gsm: gsm(1), cpfCnpj: cpf(1), contract: "", saleDate: "2026-12-10", eligibleKind: "aparelho", operation: "Venda de aparelho", transactionMatched: true, greenConfirmed: true,
+  cbcfRequired: false, cbcfSaleCheck: { status: "not_required" }, errors: [], protocol: "1-9070", ...extra });
+
+test("data da fidelização do aparelho: a do prazo, separada da do plano", () => {
+  const text = (row, ...items) => Match.deviceFidelityText(row, cbcfBatch(1, items));
+  const row = deviceSale();
+  assert.equal(text(row, ["Multa TIM Black", "10/12/2026"], ["Multa Desc Aparelho", "11/12/2026"], ["Multa Desc Aparelho", "02/03/2025", "terminated"]), "11/12/2026");
+  assert.equal(text(row, ["Multa Desc Aparelho", "02/03/2025", "terminated"]), "02/03/2025 (fora do prazo desta venda)");
+  assert.equal(text(row, ["Multa TIM Black", "10/12/2026"]), "Não encontrada no contrato");
+  assert.equal(text(deviceSale({ packageDate: "2026-12-08" }), ["Multa Desc Aparelho", "08/12/2026"]), "08/12/2026");
+  assert.equal(Match.deviceFidelityText(row, cbcfBatch(2, [["Multa Desc Aparelho", "11/12/2026"]])), "Contrato não identificado no CBCF", "contrato de outra venda não vale");
+  assert.equal(Match.deviceFidelityText(row, undefined), "Aguardando consulta do CBCF");
+  assert.equal(Match.deviceFidelityText(row, { status: "error" }), "Consulta não concluída");
+  const plan = deviceSale({ eligibleKind: "plano", cbcfRequired: true });
+  assert.equal(text(plan, ["Multa Desc Aparelho", "11/12/2026"]), "11/12/2026", "plano vendido com aparelho");
+  assert.equal(text(plan, ["Multa Desc Aparelho", "02/03/2025"]), "", "aparelho antigo não aparece na venda só de plano");
+  assert.equal(text(deviceSale({ eligibleKind: "acessorio_tim", cbcfRequired: true }), ["Multa Acessório", "12/12/2026"]), "12/12/2026");
+});
+
+test("aparelho da base é consultado só pela data: a decisão não muda e a data não é procurada de novo", () => {
+  const row = deviceSale(), before = JSON.stringify([row.cbcf, row.cbcfSaleCheck]), situation = Engine.auditSituation([row]);
+  assert.ok(Match.deviceLookupNeeded(row) && !Match.filterEligibleCbcfSales([row]).length);
+  assert.equal(situation.missing, 0, "não deixa a auditoria incompleta");
+  const target = { auditId: "a", batchId: "b", results: [row], cbcfByGsm: {} }, category = Engine.categoryOf(row, {});
+  const answer = (items, consultedOn) => Engine.applyCbcfBatchResponse(target, { consultedOn, results: [{ item: 1, ...cbcfBatch(1, items) }], saleChecks: [{ saleId: "1", status: "no_fidelity_in_window", label: "x" }] },
+    { auditId: "a", batchId: "b", gsms: [gsm(1)], saleIds: ["1"] });
+  answer([], "2026-12-12");
+  assert.equal(JSON.stringify([row.cbcf, row.cbcfSaleCheck]), before);
+  assert.equal(Engine.categoryOf(row, target.cbcfByGsm), category);
+  assert.ok(Match.deviceLookupNeeded(row) && !Match.deviceLookupMissing(row), "prazo aberto: procura de novo na próxima consulta, sem botão de retomar");
+  answer([], "2026-12-30");
+  assert.ok(!Match.deviceLookupNeeded(row), "prazo encerrado: não procura mais");
+  answer([["Multa Desc Aparelho", "11/12/2026"]], "2026-12-12");
+  assert.ok(!Match.deviceLookupNeeded(row));
+  const cells = Report.saleRow(row, { cbcfByGsm: target.cbcfByGsm }), col = name => cells[Report.SALE_HEADERS.indexOf(name)];
+  assert.equal(cells.length, Report.SALE_HEADERS.length);
+  assert.deepEqual([col("Fidelização do aparelho/acessório (CBCF)"), col("Motivo da fidelização do aparelho/acessório (CBCF)"), col("CBCF exigido")], ["11/12/2026", "Multa Desc Aparelho", "Não"]);
+  // Mesma venda em outra auditoria: a data vem junto.
+  const saved = Followup.summarizeAudit({ id: "a", createdAt: "2026-12-12T10:00:00Z", results: [row] }, Engine.categoryOf), again = deviceSale({ id: 9 });
+  assert.equal(Followup.reuseApprovals([again], Followup.previousStates([again], [saved], "2026-12-20T10:00:00Z")), 0, "não conta como aprovação reaproveitada");
+  assert.equal(Match.deviceFidelityText(again, again.cbcfBatch), "11/12/2026");
+  ["errors", "transactionMatched", "greenConfirmed", "gsm"].forEach(key => assert.ok(!Match.isDeviceLookup(deviceSale({ [key]: { errors: ["x"], gsm: "" }[key] ?? false })), key));
+});
+
+test("Thalles salvo pelo Excel com tudo na coluna A: separa as colunas e remonta a linha quebrada no ponto e vírgula", () => {
+  const head = "MSISDN|CPF|ID do pacote|Operação|Nome do Plano|Status detalhado|Histórico de Alterações|Protocolo";
+  const line = (n, history) => [gsm(n), cpf(n), "77000" + n, "ativ_pos_fat", "TIM BLACK A", "green", history, "1-90" + n].join("|");
+  const file = (rows, type = "xlsx") => { const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Original"); return XLSX.write(book, { type: "buffer", bookType: type }); };
+  const cut = line(2, "Liberado; conferido; ok").split(";");
+  const rows = [[head], [line(1, "Documento liberado")], cut, [], [line(3, "ok;")]];
+  const read = Engine.readWorkbook(XLSX, file(rows), "Thalles - Copia.xlsx", "Thalles").sheets[0].matrix;
+  assert.deepEqual(read[0], head.split("|"));
+  assert.deepEqual(read[2], line(2, "Liberado; conferido; ok").split("|"));
+  assert.equal(read.length, 5, "linha vazia continua contando, para o número da linha bater com o Excel");
+  assert.equal(read[4][7], "1-903");
+  assert.equal(Engine.detectReportSource(XLSX, file(rows), "Thalles - Copia.xlsx"), "Thalles");
+  const semicolon = Engine.readWorkbook(XLSX, file([[head.replaceAll("|", ";")], [line(4, "Liberado").replaceAll("|", ";")]]), "a.xlsx", "Thalles").sheets[0].matrix;
+  assert.equal(semicolon[1][2], "770004");
+  assert.throws(() => Engine.readWorkbook(XLSX, file([["Nome"], ["x"]]), "outro.xlsx", "Thalles"), /Não reconheci outro\.xlsx como relatório do Thalles/);
 });
 
 let failed = 0;

@@ -2286,6 +2286,20 @@
     if (separator === "|") rows.forEach(cells => { cells[cells.length - 1] = cells[cells.length - 1].replace(/;+\s*$/, ""); });
     return rows.filter(cells => cells.some(cell => String(cell).trim() !== ""));
   }
+  // CSV aberto no Excel e salvo como .xlsx: o relatório inteiro fica dentro da coluna A ("MSISDN|CPF|CNPJ|...").
+  // O Excel ainda quebra em B, C... as linhas que têm o separador dele (";", ou "," quando o do arquivo é ";").
+  function unpackSingleColumn(matrix) {
+    const filled = row => (row || []).filter(cell => clean(cell) !== "").length;
+    const header = (matrix || []).slice(0, 15).find(row => filled(row) === 1 && ["|", ";", "\t"].some(sep => clean(row[0]).split(sep).length >= 6));
+    if (!header) return matrix;
+    const separator = ["|", ";", "\t"].map(sep => [sep, clean(header[0]).split(sep).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const broken = separator === ";" ? "," : ";";
+    return matrix.map(row => {
+      if (!filled(row)) return row;
+      const text = row.map(cell => String(cell ?? "")).join(broken);
+      return text.replace(broken === ";" ? /;+\s*$/ : /,+\s*$/, "").split(separator);
+    });
+  }
   const DATASYS_PREFERRED = ["RELTOTALATIVACOESExport", "RELTOTALATIVACOES", "BASEDEVENDAS"];
   // Lê a pasta de trabalho e devolve as abas relevantes como matrizes de texto.
   function readWorkbook(XLSX, bytes, fileName, source) {
@@ -2307,7 +2321,7 @@
         normalizeDateCells(XLSX, sheet);
         const range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : { s: { r: 0 } };
         return { sheetName: name, rowOffset: range.s.r,
-          matrix: XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false, blankrows: true }) };
+          matrix: unpackSingleColumn(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false, blankrows: true })) };
       });
     }
     const nonEmpty = sheets.filter(sheet => Array.isArray(sheet.matrix) && sheet.matrix.filter(row => Array.isArray(row) && row.some(cell => clean(cell) !== "")).length >= 2);
@@ -2321,7 +2335,7 @@
       const best = preferred || (scored[0] && scored[0].score >= 2 ? scored[0].sheet : null);
       selected = best ? [best] : [];
     }
-    if (!selected.length) throw new Error("Não encontrei uma aba de dados compatível em " + fileName + ".");
+    if (!selected.length) throw new Error("Não reconheci " + fileName + " como relatório do " + source + ": não achei as colunas esperadas. Baixe o relatório de novo e importe sem abrir no Excel.");
     return { sheets: selected, ignoredSheets: sheets.filter(sheet => !selected.includes(sheet)).map(sheet => sheet.sheetName) };
   }
 
@@ -2335,7 +2349,7 @@
     const extension = validateUploadFile({ name: fileName, size: bytes.byteLength ?? bytes.length });
     let matrices;
     const fromWorkbook = workbook => (workbook.SheetNames || []).map(name =>
-      XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: "", raw: false, blankrows: false }));
+      unpackSingleColumn(XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: "", raw: false, blankrows: false })));
     if (sniffSpreadsheet(bytes, extension) === "text") {
       const text = decodeText(bytes);
       matrices = /^\s*<(html|table|!doctype)/i.test(text) ? fromWorkbook(XLSX.read(text, { type: "string", raw: true, sheetRows: 15 }))
@@ -2495,7 +2509,7 @@
       const sourceIndex = Number(Array.isArray(item.sourceIndexes) && item.sourceIndexes.length ? item.sourceIndexes[0] : item.item);
       const gsm = Number.isInteger(sourceIndex) && sourceIndex >= 1 ? gsms[sourceIndex - 1] : "";
       if (!gsm) return;
-      const evidence = cbcfEvidenceFromItem(item);
+      const evidence = { ...cbcfEvidenceFromItem(item), consultedOn: String(response.consultedOn || "") };
       target.cbcfByGsm[gsm] = evidence;
       results.forEach(row => { if (digits(row.gsm) === gsm && saleIds.has(String(row.id))) row.cbcfBatch = evidence; });
       evidenceApplied += 1;
@@ -2511,7 +2525,8 @@
     (Array.isArray(response.saleChecks) ? response.saleChecks : []).forEach(check => {
       if (!saleIds.has(String(check.saleId))) return;
       const row = results.find(item => String(item.id) === String(check.saleId));
-      if (!row) return;
+      // Aparelho da base consultado só pela data da fidelização: a decisão da venda não muda.
+      if (!row || Match().isDeviceLookup(row)) return;
       row.cbcfSaleCheck = { status: String(check.status || "pending"), label: String(check.label || "Vínculo contratual não confirmado") };
       if (check.evidence && typeof check.evidence === "object") row.cbcfSaleCheck.evidence = check.evidence;
       if (response.consultedOn) row.cbcfSaleCheck.consultedOn = String(response.consultedOn);

@@ -1109,6 +1109,68 @@
     return !status || CBCF_RETRY_STATUSES.includes(status);
   }
 
+  // DATA DA FIDELIZAÇÃO DO APARELHO -------------------------------------------------------------------------------
+  // Informação para conferência e reembolso: nunca aprova, reprova nem deixa a venda pendente.
+  const isoDay = value => {
+    const text = String(value || ""), br = /(\d{2})\/(\d{2})\/(\d{4})/.exec(text), iso = /^\d{4}-\d{2}-\d{2}/.exec(text);
+    return br ? br[3] + "-" + br[2] + "-" + br[1] : iso ? iso[0] : "";
+  };
+  // Mesma janela da venda: 15 dias, contados da data do pacote (até 3 dias antes) ou da venda.
+  function deviceWindow(row) {
+    const start = isoDay(row?.packageDate) || isoDay(row?.saleDate);
+    if (!start) return null;
+    return { start, end: new Date(Date.parse(start + "T00:00:00Z") + 14 * 86400000).toISOString().slice(0, 10) };
+  }
+  // Aparelho vendido na base: a regra não exige CBCF. É consultado só para trazer a data da fidelização.
+  function isDeviceLookup(row) {
+    return Boolean(row) && row.eligibleKind === "aparelho" && row.cbcfRequired !== true && row.transactionMatched === true && row.greenConfirmed === true &&
+      !(row.errors || []).length && row.scopeExclusion === undefined && !isNonAuditableOperation(row) && Boolean(cbcfLookupIdentifier(row)) &&
+      row.duplicateConflict !== true && row.contractAmbiguous !== true && row.saleDateAmbiguous !== true && Boolean(deviceWindow(row));
+  }
+  // Fidelização de aparelho ou acessório lida no contrato desta venda: a do prazo; sem ela, a mais recente.
+  function deviceFidelity(row, batch) {
+    const window = deviceWindow(row);
+    if (!window || row.eligibleKind === "fibra") return null;
+    const found = (Array.isArray(batch?.contracts) ? batch.contracts : [])
+      .filter(contract => (contract?.matchedSaleIds || []).map(String).includes(String(row.id)))
+      .flatMap(contract => ["current", "terminated"].flatMap(tab => Array.isArray(contract.fidelities?.[tab]) ? contract.fidelities[tab] : []))
+      .flatMap(table => Array.isArray(table?.rows) ? table.rows : [])
+      .map(record => {
+        const values = Object.entries({ ...(record["Detalhes da fidelização"] || {}), ...record }).map(([key, value]) => [plainText(key).replace(/[^a-z]/g, ""), value]);
+        const read = names => String((values.find(([key, value]) => names.includes(key) && value) || [])[1] || "").trim();
+        const reason = read(["motivo"]), text = plainText([reason, read(["categoria"]), read(["tipodebeneficio", "tipobeneficio"])].join(" "));
+        const start = isoDay(read(["criacao", "datacriacao", "datadecriacao", "inicio", "datainicio", "iniciovigencia"]));
+        return { start, reason: reason || read(["categoria"]), inWindow: start >= window.start && start <= window.end,
+          cancelled: /cancelad/.test(plainText(read(["status", "statusdafidelizacao", "situacao"]))),
+          device: REASON_FAMILY_PATTERNS.some(([family, pattern]) => ["aparelho", "acessorio"].includes(family) && pattern.test(text)) };
+      }).filter(item => item.device && item.start);
+    const inWindow = found.filter(item => item.inWindow).sort((a, b) => Number(a.cancelled) - Number(b.cancelled) || a.start.localeCompare(b.start));
+    if (inWindow.length) return inWindow[0];
+    // Fidelização antiga só interessa quando a venda é de aparelho ou acessório.
+    return ["aparelho", "acessorio_tim"].includes(row.eligibleKind) ? found.sort((a, b) => b.start.localeCompare(a.start))[0] || null : null;
+  }
+  // Texto para a tela e o Excel. "" quando a venda não tem aparelho nem acessório.
+  function deviceFidelityText(row, batch) {
+    const found = deviceFidelity(row, batch);
+    if (found) return found.start.slice(8, 10) + "/" + found.start.slice(5, 7) + "/" + found.start.slice(0, 4) +
+      (found.cancelled ? " (cancelada)" : "") + (found.inWindow ? "" : " (fora do prazo desta venda)");
+    if (!["aparelho", "acessorio_tim"].includes(row?.eligibleKind)) return "";
+    if (!batch) return row.cbcfRequired === true || isDeviceLookup(row) ? "Aguardando consulta do CBCF" : "Não consultada";
+    if (batch.status === "no_contract_found") return "Linha não localizada no CBCF";
+    if (batch.status !== "completed") return "Consulta não concluída";
+    return (batch.contracts || []).some(contract => (contract.matchedSaleIds || []).map(String).includes(String(row.id))) ? "Não encontrada no contrato" : "Contrato não identificado no CBCF";
+  }
+  // Nunca consultada ou com falha. Só estas aparecem no botão de retomar.
+  function deviceLookupMissing(row) {
+    return isDeviceLookup(row) && (!row.cbcfBatch || row.cbcfBatch.status === "error");
+  }
+  // Também volta a consultar enquanto o prazo de 15 dias não terminou e a data ainda não apareceu.
+  function deviceLookupNeeded(row) {
+    if (deviceLookupMissing(row)) return true;
+    return isDeviceLookup(row) && !deviceFidelity(row, row.cbcfBatch)?.inWindow &&
+      (row.cbcfBatch.status !== "completed" && row.cbcfBatch.status !== "no_contract_found" || String(row.cbcfBatch.consultedOn || "") <= deviceWindow(row).end);
+  }
+
   // Reconhece o status que indica que a fidelidade não foi criada (ausência comprovada).
   function isFidelityNotCreatedStatus(status) {
     // "Contrato não localizado" (contract_not_matched) não prova falta de fidelização: o número do relatório
@@ -1502,7 +1564,7 @@
 
   return {
     buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult,
-    evaluateThallesDocumentation, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults,
+    evaluateThallesDocumentation, isDeviceLookup, deviceFidelity, deviceFidelityText, deviceLookupMissing, deviceLookupNeeded, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults,
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, previousPlanKind, operationByPreviousPlan, isExpressOrFitPlan, isDependentPlan,

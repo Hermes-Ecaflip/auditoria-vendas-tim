@@ -132,8 +132,11 @@ async def run() -> None:
                                     "fidelityReason": "Fidelização de plano (simulada)", "contractType": "mobile", "associationMethod": "exact_contract"}
                         checks = [{"saleId": sale["saleId"], "status": "fidelity_in_window", "evidence": evidence,
                                    "label": "Fidelização simulada no teste (dia 1 de 15)"} for sale in body.get("sales", [])]
-                        results = [{"item": index + 1, "sourceIndexes": [index + 1], "status": "completed", "contracts": []}
-                                   for index, _ in enumerate(body.get("gsms", []))]
+                        fidelity = {"Categoria": "Multa", "Motivo": "Multa Desc Aparelho (simulada)", "Criação": "10/12/2026", "Expiração": "10/12/2027"}
+                        results = [{"item": index + 1, "sourceIndexes": [index + 1], "status": "completed", "contracts": [
+                                       {"contractType": "mobile", "status": "completed", "matchedSaleIds": [sale["saleId"]], "fidelities": {"current": [{"rows": [fidelity]}], "terminated": []}}
+                                       for sale in body.get("sales", []) if sale["gsm"] == gsm and sale["saleKind"] == "aparelho"]}
+                                   for index, gsm in enumerate(body.get("gsms", []))]
                         return await route.fulfill(status=200, json={"ok": True, "results": results, "saleChecks": checks, "summary": {},
                                                                      "consultedOn": "2026-12-16", "auditId": body.get("auditId"),
                                                                      "batchId": body.get("batchId")})
@@ -209,11 +212,17 @@ async def run() -> None:
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-error-count").inner_text()).strip() == "40"
-                # Só a ativação vinculada e Green vai ao CBCF (simulado), com o tipo da venda. O aparelho vendido
-                # na base exige só o contrato no Thalles (regra da gerência); vendas sem vínculo não são consultadas.
-                assert [(sale["gsm"], sale["saleKind"]) for sale in sent_sales] == [("61999990005", "plano")], sent_sales
+                # Só a ativação vinculada e Green vai ao CBCF (simulado) para decidir. O aparelho vendido na base exige só o
+                # contrato no Thalles: vai por último, em outro lote, só pela data da fidelização. Sem vínculo, não vai.
+                assert [(sale["gsm"], sale["saleKind"]) for sale in sent_sales] == [("61999990005", "plano"), ("61999990000", "aparelho")], sent_sales
                 # Cada lote leva a auditoria e um identificador próprio (proteção contra respostas atrasadas).
-                assert len(sent_batches) == 1 and all(sent_batches[0]), sent_batches
+                assert len(sent_batches) == 2 and all(sent_batches[0]) and all(sent_batches[1]), sent_batches
+                assert not await page.locator("#resume-audit").is_visible()
+                await page.locator("#sales-rows .sale-item", has_text="Cliente Teste").click()
+                detail = await page.locator("#sale-detail").inner_text()
+                assert "FIDELIZAÇÃO DO APARELHO" in detail and "10/12/2026" in detail and "Aprovada na auditoria" in detail.replace("APROVADA NA AUDITORIA", "Aprovada na auditoria"), detail
+                if os.environ.get("UI_SHOTS"):
+                    await page.locator("#sale-detail").screenshot(path=os.environ["UI_SHOTS"] + "/aparelho.png")
                 progress_text = await page.locator("#audit-percent").inner_text()
                 assert "CBCF" in progress_text and "registros analisados" not in progress_text, progress_text
                 # Só a venda consultável conta na barra: chega a 100% quando ela foi consultada.
