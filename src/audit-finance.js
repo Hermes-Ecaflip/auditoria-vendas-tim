@@ -29,12 +29,12 @@
   // ------------------------------------------------------------ 1. Situação de cada venda
   // Status da documentação, na ordem das colunas do resumo. Conferido com os pacotes do documento de novembro:
   // green = LIBERADO, red = ANOMALIA DEFINITIVA, DISABLED = PACOTE INATIVADO.
-  const DOC = { released: "LIBERADO", express: "EXPRESS", anomaly: "ANOMALIA DEFINITIVA", notSent: "DOC. NÃO ENVIADA", fit: "FIT", disabled: "PACOTE INATIVADO",
+  const DOC = { released: "LIBERADO", express: "EXPRESS", anomaly: "ANOMALIA DEFINITIVA", fraud: "FRAUDE", notSent: "DOC. NÃO ENVIADA", fit: "FIT", disabled: "PACOTE INATIVADO",
     noContract: "CONTRATO NÃO GERADO", duplicate: "VENDA DUPLICADA", exempt: "NÃO EXIGE", check: "A CONFERIR" };
   const DOC_ORDER = Object.values(DOC);
   // Conta como OK no percentual. FIT conta como pendente, como no documento original.
   const DOC_OK = [DOC.released, DOC.express, DOC.exempt];
-  const DOC_LOSS = [DOC.anomaly, DOC.notSent, DOC.disabled, DOC.noContract];
+  const DOC_LOSS = [DOC.anomaly, DOC.fraud, DOC.notSent, DOC.disabled, DOC.noContract];
   const WAITING = "AGUARDANDO CBCF", NO_LOSS = ["-", "OK", WAITING, DOC.check, "PLANO NÃO FIDELIZADO", "FIBRA NÃO FIDELIZADA"];
 
   function documentationStatus(row, label) {
@@ -46,6 +46,8 @@
     if (row.unmatchedConclusion === "dependente_no_titular") return DOC.released;
     if (row.thallesWaived) return DOC.exempt;
     const packages = ((row.sourceEvidence || {}).thalles || []).filter(item => !item.superseded).map(item => keyOf(item.status).replace(/[^A-Z]/g, ""));
+    // Black é fraude (responsável, 24/12/2026).
+    if (packages.includes("BLACK")) return DOC.fraud;
     // Red é anomalia definitiva mesmo com registro de documentação não enviada (decisão do responsável, 24/12/2026).
     if (packages.includes("RED") || label === "Pacote reprovado no Thalles") return DOC.anomaly;
     if (row.unmatchedConclusion === "sem_pacote_thalles" || label === "Documentação não enviada") return DOC.notSent;
@@ -92,7 +94,7 @@
       seller: clean(Engine().sellerLabel(row)), price: values.price, doc, remark: state.category === "released" || waiting ? "-" : state.label,
       planFidelity: Match().planFidelityDate(row, row.cbcfBatch || cbcfByGsm[clean(row.gsm).replace(/\D/g, "")]), deviceFidelity: isoOf(Report().deviceFidelityColumns(row, cbcfByGsm)[0]),
       line: lineStatus(row), note, priceBack: values.priceBack, packageId: Report().packageIdsOf(row), movedAt: one(thalles.map(item => item.movedAt)), reason: one(thalles.map(item => item.operation)),
-      group: groupOf(groups, store), status: one(thalles.map(item => ({ GREEN: DOC.released, RED: DOC.anomaly, DISABLED: DOC.disabled })[keyOf(item.status)] || item.status)), launched: (evidence.datasys || []).length > 0,
+      group: groupOf(groups, store), status: one(thalles.map(item => ({ GREEN: DOC.released, RED: DOC.anomaly, BLACK: DOC.fraud, DISABLED: DOC.disabled })[keyOf(item.status)] || item.status)), launched: (evidence.datasys || []).length > 0,
       pending: DOC_OK.includes(doc) ? 0 : 1, loss: NO_LOSS.includes(note) ? 0 : 1 };
   }
 
@@ -196,7 +198,7 @@
   const across = (r, from, count) => "SUM(" + letter(from) + r + ":" + letter(from + count - 1) + r + ")";
 
   function regionalSheet(rows, period, hasValues) {
-    const page = sheetOf([3, 30, ...Array(12).fill(18)]);
+    const page = sheetOf([3, 30, ...Array(13).fill(18)]);
     const storesOf = list => [...new Set(list.map(row => row.store))].sort(byName), rowsOf = list => store => list.filter(row => row.store === store);
     const statuses = DOC_ORDER.filter(doc => doc === DOC.released || rows.some(row => row.doc === doc));
     let top = block(page, 1, "STATUS DOCUMENTAÇÃO - " + period, storesOf(rows), [

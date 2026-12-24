@@ -225,7 +225,7 @@ test("T08", "Pacote localizado mas não aprovado fica pendente (não é aprovado
     assert.match(Match.describeAuditResult(only(audit, item)).reason, /não aprovado no Thalles/);
   });
   assert.equal(category(only(audit, red)), "error");
-  assert.equal(state(only(audit, red)).label, "Pacote reprovado no Thalles");
+  assert.equal(state(only(audit, red)).label, "Fraude no Thalles");
 });
 
 // ---------------------------------------------------------------------------

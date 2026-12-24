@@ -1396,6 +1396,8 @@
           ? "Solicitar à loja o lançamento da venda no Datasys (ou justificar o pacote do Thalles sem venda) e reprocessar."
           : item.contractNotGenerated
           ? "Conferir com a loja por que o pacote não gerou o contrato da venda no Thalles e regularizar o envio; depois reprocessar a venda."
+          : errors.some(error => /(status|pacote)black$/.test(normalizeHeader(error)))
+          ? "O Thalles marcou o pacote como fraude (black). Conferir a venda com a loja e a gestão antes de qualquer reenvio."
           : documentationMissing
           ? "Solicitar à loja o envio da documentação no Thalles. Após o envio e a aprovação (status green), reprocessar a venda."
           : errors.some(error => normalizeHeader(error).includes("pacotereprovadonothalles"))

@@ -26,6 +26,7 @@ test("status da documentação usa as palavras do documento original", () => {
   assert.equal(docOf(sale()), "LIBERADO");
   assert.equal(docOf(sale({ status: "red", errors: ["Pacote reprovado no Thalles: status red"] })), "ANOMALIA DEFINITIVA");
   assert.equal(docOf(sale({ status: "red", errors: ["Documentação não enviada (registrada no Thalles; pacote red)"] })), "ANOMALIA DEFINITIVA");
+  assert.equal(docOf(sale({ status: "black", errors: ["Pacote reprovado no Thalles: status black"] })), "FRAUDE");
   assert.equal(docOf(sale({ status: "DISABLED" })), "PACOTE INATIVADO");
   assert.equal(docOf(sale({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Sem pacote no Thalles"] })), "DOC. NÃO ENVIADA");
   assert.equal(docOf(sale({ thalles: false, transactionMatched: false, auditPath: "datasys_only", datasysOnlyReason: "plano_express_fit", plan: "TIM CONTROLE PRO EXPRESS" })), "EXPRESS");
@@ -38,6 +39,7 @@ test("red aparece na tela como anomalia definitiva; outra reprovação mantém o
   const label = errors => Engine.resultState(sale({ status: "red", errors }), {}).label;
   assert.equal(label(["Pacote reprovado no Thalles: status red"]), "Anomalia definitiva no Thalles");
   assert.equal(label(["Documentação não enviada (registrada no Thalles; pacote red)"]), "Anomalia definitiva no Thalles");
+  assert.equal(label(["Pacote reprovado no Thalles: status black"]), "Fraude no Thalles");
   assert.equal(label(["Pacote reprovado no Thalles: status CPF_NOTFOUND"]), "Pacote reprovado no Thalles");
 });
 
