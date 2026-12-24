@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 1.5.1 — 23/12/2026
+
+- **Troca entre tema claro e escuro mais bonita e sem travar.** O tema novo se abre em círculo a partir do botão. Antes o app mudava a cor de cada item da tela, um por um, e travava com a lista cheia.
+- Com as animações desligadas no Windows, a troca é direta.
+- O resultado escrito ao lado do Both ("Conferência concluída — N pendências") não some mais segundos depois do fim.
+- Regras de auditoria sem mudança (`2026.12.22-r23`).
+
 ## 1.5.0 — 23/12/2026
 
 - **Ranking por loja e por vendedor.** Tela nova com vendas, erros, porcentagem, erro mais comum e a porcentagem de erro por semana. Mostra a auditoria aberta ou um mês inteiro, somando as auditorias salvas (cada venda conta uma vez, pela auditoria mais nova). Na ordem por porcentagem, quem tem menos de 10 vendas vai para o fim.

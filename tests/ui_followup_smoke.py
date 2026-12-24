@@ -91,6 +91,12 @@ async def run() -> None:
 
                 await page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
                 await audit(reports[0], 12)
+                # A checagem periódica do CBCF não apaga o resultado escrito ao lado do Both.
+                assert "PENDÊNCIA" in await text("#bot-status"), await text("#bot-status")
+                async with page.expect_response(lambda response: response.url.endswith("/api/cbcf/status"), timeout=15000):
+                    pass
+                await page.wait_for_timeout(200)
+                assert "PENDÊNCIA" in await text("#bot-status"), "a checagem do CBCF apagou o resultado: " + await text("#bot-status")
                 assert sorted(sent) == ["1", "2", "6"], sent
                 # Primeira auditoria: não há com o que comparar.
                 await page.locator('.side-link[data-view="overview"]').click()
@@ -228,6 +234,19 @@ async def run() -> None:
                 if shots:
                     await page.screenshot(path=shots + "/ranking-celular.png", full_page=True, animations="disabled")
                 await page.set_viewport_size({"width": 1360, "height": 900})
+                # Troca de tema animada: abre em círculo, termina limpa e aceita clique repetido no meio.
+                await page.emulate_media(reduced_motion="no-preference")
+                theme = lambda: page.evaluate("() => document.documentElement.dataset.theme")
+                settled = "() => !document.documentElement.classList.contains('theme-switching')"
+                assert await theme() == "light"
+                await page.evaluate("() => document.querySelector('#theme-toggle').click()")
+                await page.wait_for_function("() => document.getAnimations().some(item => item.effect.pseudoElement === '::view-transition-new(root)')", timeout=5000)
+                await page.wait_for_function(settled)
+                assert await theme() == "dark" and await text(".theme-toggle-label") == "Claro"
+                await page.evaluate("() => { const button = document.querySelector('#theme-toggle'); button.click(); button.click(); button.click(); }")
+                await page.wait_for_function(settled)
+                assert await theme() == "light" and await page.evaluate("() => localStorage.getItem('telecel-theme')") == "light"
+                await page.emulate_media(reduced_motion="reduce")
                 # O Excel leva as marcações.
                 await page.locator('.side-link[data-view="overview"]').click()
                 async with page.expect_download() as info:
