@@ -6,6 +6,18 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.6.0 (regras `2026.12.24-r24`):** decisões do responsável de 24/12/2026. Onde o texto abaixo for diferente, vale isto:
+> - **pacote cortado:** o CSV do Thalles aberto e salvo no Excel perde o fim das linhas cuja operação tem ";" (plano, data, status e protocolo). A venda fica pendente como "Pacote cortado no arquivo do Thalles — importar o arquivo original", nunca como erro. A data usada para achar a venda vem dos pacotes vizinhos (o ID é sequencial);
+> - **número portado:** a coluna "Portado" do Datasys é lida. Pacote com o número portado ou com o provisório é a mesma linha;
+> - **titular e dependentes no mesmo protocolo:** cada venda do Datasys recebe o pacote da própria linha. Dependente vendido junto, no mesmo protocolo e sem baixa própria, conta na venda do titular e fica registrado nela;
+> - **dependente lançado sem pacote próprio:** aprovado como "Aprovada — dependente no pacote do titular" quando o mesmo CPF tem pacote de plano Família aprovado, até 3 dias, já ligado à venda do titular;
+> - **dependente liberado no Thalles sem baixa no Datasys** (fora do protocolo do titular) e **dependente lançado sem titular**: continuam erro, como qualquer venda;
+> - **número de linha diferente entre os sistemas:** o único pacote aprovado do mesmo CPF e plano, até 3 dias, é o da venda. Conta a linha do pacote, e o motivo pede para conferir a baixa. Não vale se uma das linhas já aparece em outra venda ou pacote;
+> - **troca de chip no mesmo dia** não descarta o pacote de plano aprovado da mesma linha;
+> - **loja só com código no Thalles:** vale a loja em que quem criou o pacote faz 90% ou mais das vendas do Datasys na auditoria;
+> - **vendedor não identificado:** a tela mostra os nomes possíveis com "(conferir)", nunca a matrícula;
+> - "LIVE TIM"/"TIM Live" aparece como TIM FIBRA. Contrato diferente entre as fontes não impede a consulta da Fibra, que é feita pelo CPF.
+
 > **Versões 1.2.1 a 1.5.1 (regras `2026.12.22-r23`):** as decisões do responsável de 17 a 22/12/2026 estão no `CHANGELOG.md`:
 > - plano diferente entre Datasys e Thalles na venda vinculada não reprova, com nome ou número diferente; a diferença fica no motivo (1.2.6);
 > - só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" = "TIM Black A 9 0"), em todos os planos; venda e pacote do mesmo cliente, linha, tipo e nome de plano, até 15 dias, são vinculados (1.2.5);

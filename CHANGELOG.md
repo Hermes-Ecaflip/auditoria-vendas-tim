@@ -1,5 +1,18 @@
 # Histórico de versões
 
+## 1.6.0 — 24/12/2026
+
+Menos pendentes e erros falsos, cada venda com a explicação. Regras `2026.12.24-r24`; auditorias antigas abrem só para leitura.
+
+- **Arquivo do Thalles salvo no Excel.** O Excel corta parte dos pacotes (sem plano, data e status). O app avisa ao importar quantos vieram cortados e mostra essas vendas como "Pacote cortado no arquivo do Thalles", não mais como sem pacote ou reprovadas. A solução é baixar o arquivo de novo e importar sem abrir no Excel.
+- **Portabilidade.** O app passou a ler a coluna "Portado" do Datasys. O pacote e a consulta do CBCF usam também o número portado.
+- **Titular e dependentes vendidos juntos.** Cada linha fica com o seu pacote, mesmo com um protocolo só. Dependente lançado cuja linha está no pacote do titular é aprovado. Dependente sem baixa no Datasys, vendido separado, continua erro.
+- **Número de linha diferente entre os sistemas.** O pacote aprovado do mesmo cliente e plano é ligado à venda, com o aviso para conferir o número na baixa.
+- **Loja pelo vendedor.** Venda que só tinha o código da loja no Thalles mostra a loja de quem vendeu. Antes, parte delas ficava fora da auditoria.
+- **Vendedor.** A matrícula não aparece mais no lugar do nome. Sem certeza, aparecem os nomes possíveis com "(conferir)".
+- **Fibra.** "LIVE TIM" aparece como TIM FIBRA na tela e no Excel. Contrato diferente entre as fontes não deixa mais a Fibra pendente.
+- Pacote de plano aprovado não é mais descartado por causa de uma troca de chip no mesmo dia.
+
 ## 1.5.1 — 23/12/2026
 
 - **Troca entre tema claro e escuro mais bonita e sem travar.** O tema novo se abre em círculo a partir do botão. Antes o app mudava a cor de cada item da tela, um por um, e travava com a lista cheia.

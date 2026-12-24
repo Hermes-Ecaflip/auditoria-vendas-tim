@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.5.1";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.6.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -745,7 +745,7 @@
       const select=$(selector); if(!select) return;
       const values=[...new Set(state.results.map(row=>key==="seller" ? Ranking.personOf(row).person : row[key]).filter(value=>value && value!=="Não identificada" && value!=="Não identificado"))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
       const previous=state.filters[filterKey];
-      select.innerHTML='<option value="">'+placeholder+'</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'">'+escapeHtml(value)+'</option>').join("");
+      select.innerHTML='<option value="">'+placeholder+'</option>'+values.map(value=>'<option value="'+escapeHtml(value)+'">'+escapeHtml(key==="operation" ? Engine.operationLabel(value) : value)+'</option>').join("");
       select.value=values.includes(previous)?previous:""; state.filters[filterKey]=select.value;
     });
   }
@@ -845,7 +845,7 @@
     else if (!rows.length) list.innerHTML = '<div class="sales-empty">Nenhuma venda aqui com estes filtros e esta pesquisa.</div>';
     else list.innerHTML = rows.slice(0,state.visibleLimit).map(row => {
       const status = resultState(row), id = String(row.id);
-      const line1 = row.gsm + ' · ' + row.store, line2 = Engine.sellerLabel(row) + ' · ' + (row.primaryOperation || row.operation || "Operação não informada");
+      const line1 = row.gsm + ' · ' + row.store, line2 = Engine.sellerLabel(row) + ' · ' + (row.primaryOperation || Engine.operationLabel(row.operation) || "Operação não informada");
       return '<button type="button" class="sale-item '+(state.selectedSale === id ? "selected" : "")+'" role="option" aria-selected="'+(state.selectedSale === id)+'" data-sale-id="'+escapeHtml(id)+'" title="'+escapeHtml(row.customer+' · '+line1+' · '+line2+' · '+status.label)+'"><span class="sale-item-mark '+status.className+'"></span><span class="sale-item-copy"><b>'+escapeHtml(row.customer)+'</b><small>'+escapeHtml(line1)+'</small><small>'+escapeHtml(line2)+'</small>'+followupTags(row)+'</span><span class="sale-item-status '+status.className+'">'+escapeHtml(status.label)+'</span></button>';
     }).join("")+(rows.length>state.visibleLimit?'<button type="button" class="sales-load-more" id="sales-load-more">Carregar mais ('+(rows.length-state.visibleLimit)+')</button>':'');
     list.scrollTop = scrollTop;
@@ -889,7 +889,7 @@
       .map(([label,items]) => '<div class="source-evidence"><b>'+label+'</b>'+items.slice(0,6).map(item =>
         '<small>Aba '+escapeHtml(item.sheet || "—")+' · linha '+escapeHtml(item.row || "—")+ (label === "Thalles" ? ' · ID do pacote '+escapeHtml(item.packageId || item.order || "não informado")+' · Protocolo '+escapeHtml(item.protocol || "não informado")
           : ' · Pedido/Protocolo '+escapeHtml(item.order || item.protocol || "não informado"))+
-        ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Operação '+escapeHtml(item.operation || "—")+' · Plano '+escapeHtml(item.plan || "não informado")+
+        ' · GSM '+escapeHtml(item.gsm || "não informado")+' · Operação '+escapeHtml(Engine.operationLabel(item.operation) || "—")+' · Plano '+escapeHtml(item.plan || "não informado")+
         ' · IMEI '+escapeHtml(item.imei || "—")+' · ICCID '+escapeHtml(item.iccid || "—")+
         ' · Serial acessório '+escapeHtml(item.accessorySerial || "—")+(item.status ? ' · Status '+escapeHtml(item.status) : '')+'</small>').join("")+
         (items.length > 6 ? '<small>… e mais '+(items.length - 6)+' linha(s); veja o Excel.</small>' : '')+'</div>').join("");
@@ -912,7 +912,7 @@
       copyField("PROTOCOLO", selected.protocol || selected.groupTransaction, "Não identificado")+
       copyField(serialLabel(selected).toUpperCase(), selected.imei, "Não informado")+
       field("PLANO", selected.plan || "Não informado", "wide")+
-      field("TIPO DE OPERAÇÃO", (selected.primaryOperation && selected.primaryOperation !== selected.operation ? selected.primaryOperation + " · " : "") + (selected.operation || "Não informado"), "wide")+
+      field("TIPO DE OPERAÇÃO", (selected.primaryOperation && selected.primaryOperation !== selected.operation ? selected.primaryOperation + " · " : "") + (Engine.operationLabel(selected.operation) || "Não informado"), "wide")+
       ((selected.products || []).length ? field("PRODUTO(S) DO PEDIDO", selected.products.join(" · "), "wide") : '')+
       field("CONSULTA CBCF", selected.cbcfSaleCheck?.label || cbcfText, "wide")+
       (selected.cbcfRequired && Report.cbcfDecisionEvidence(selected) ? field("EVIDÊNCIA CBCF", Report.cbcfDecisionEvidence(selected), "wide") : '')+
@@ -1014,7 +1014,8 @@
       const ignoredText = Object.entries(summary.ignoredReasons || {})
         .map(([reason, count]) => count + " " + (labels[reason] || reason).toLowerCase()).join(" · ");
       $("#import-status").textContent = state.results.length + " vendas auditadas." +
-        (state.ignoredList.length ? " " + state.ignoredList.length + " linha(s) fora da auditoria, listadas na aba Ignorados do Excel." : "");
+        (state.ignoredList.length ? " " + state.ignoredList.length + " linha(s) fora da auditoria, listadas na aba Ignorados do Excel." : "") +
+        (summary.thallesTruncated ? " Atenção: o arquivo do Thalles tem " + summary.thallesTruncated + " pacote(s) cortado(s), sem status. Baixe o arquivo de novo e importe sem abrir no Excel." : "");
       $("#mapping-hint").textContent = "Lidas " + summary.datasys + " de " + summary.datasysRead + " linhas do Datasys e " + summary.thallesEligible +
         " registros do Thalles em " + thallesFile.sheets.length + " aba(s); " + state.duplicateRecords.length + " linhas repetidas preservadas para revisão. " +
         (ignoredText ? "Fora da auditoria nesta importação (não contam nos totais): " + ignoredText + ". " : "") +
