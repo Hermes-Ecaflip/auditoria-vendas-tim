@@ -10,7 +10,7 @@
 
   // Versão das regras: muda sempre que a classificação puder produzir outro resultado.
   // Auditorias salvas com versão diferente são sinalizadas para reprocessamento.
-  const RULES_VERSION = "2026.12.24-r25";
+  const RULES_VERSION = "2026.12.24-r27";
   // Janela para ocorrências repetidas e pares sem vínculo (15 dias corridos, contando o primeiro). Provisória (D6).
   const REPEAT_WINDOW_DAYS = 15;
   // Pacote do Thalles feito até 3 dias antes do lançamento no Datasys: a janela da fidelização conta da data do
@@ -694,6 +694,8 @@
       [row.itemCategory || M.itemCategory(row), clean(row.productDescription) || clean(row.productCode)].filter(Boolean).join(": "));
     const eligibleKind = eligibleKindOf(classRows);
     const cbcfRequired = M.groupRequiresCbcf(classRows);
+    // Produto vendido pela Fibra: a fidelização fica no contrato da Fibra, que só é achado pelo CPF/CNPJ.
+    const fiberLine = products.some(M.isFiberLineProduct);
     const thallesStatuses = thRows.reduce((acc, row) => {
       const status = clean(row.status) || "Não informado";
       acc[status] = (acc[status] || 0) + 1;
@@ -751,6 +753,7 @@
       contractShowsMigration: contractShowsMigration || undefined,
       chipSwapEvidence: chipSwapSide || undefined,
       eligibleKind,
+      fiberLine: fiberLine || undefined,
       productSale: products.length > 0,
       provisional: !transactionMatched,
       transactionMatched,
@@ -760,7 +763,7 @@
       gsmMissing: !gsmRows.length,
       contract: contractValues.length === 1 ? contractValues[0] : "",
       // Fibra é consultada no CBCF pelo CPF: número de contrato diferente entre as fontes não impede a consulta.
-      contractAmbiguous: contractValues.length > 1 && eligibleKind !== "fibra",
+      contractAmbiguous: contractValues.length > 1 && eligibleKind !== "fibra" && !fiberLine,
       contractReportedAsLine: uniqueValues(dsRows, item => item.contractNotContract ? digits(item.contractReported) : ""),
       cpfCnpj: documentValues.length === 1 ? documentValues[0] : "",
       cpfCnpjAmbiguous: documentValues.length > 1 || linkedRows.some(item => item.cpfCnpjAmbiguous),
@@ -1096,8 +1099,10 @@
     // Ausência de fidelização comprovada (consulta completa). Aparelho + acessório no mesmo pedido não
     // recebe erro de fidelidade enquanto a gerência não definir o produto principal (regra 2.12).
     if (row.cbcfRequired && M.isFidelityNotCreatedStatus(saleCheckStatus) && !row.productBundle) {
-      const missingFiber = row.eligibleKind === "fibra" && ["no_contract_found", "line_not_found"].includes(saleCheckStatus);
-      return { label: (missingFiber && "Fibra não localizada no CBCF") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
+      const missing = ["no_contract_found", "line_not_found"].includes(saleCheckStatus);
+      const missingFiber = missing && (row.eligibleKind === "fibra" || row.fiberLine === true);
+      const productOnly = !missing && ["aparelho", "acessorio_tim"].includes(row.eligibleKind);
+      return { label: (missingFiber && "Fibra não localizada no CBCF") || (productOnly && "Produto sem fidelidade") || CBCF_ERROR_LABELS[saleCheckStatus] || "Erro de fidelidade — Fidelidade não criada", className: "error", released: false, category: "error" };
     }
     if (row.duplicateConflict) return pending("Revisão manual de duplicidade");
     // Possível venda repetida (mesmo cliente, operação e plano em até 15 dias, protocolos diferentes): cada
@@ -1118,8 +1123,8 @@
       return pending(row.gsmMissing ? "Sem vínculo e sem GSM" : "Pendente de vínculo");
     }
     // Identificador da consulta CBCF: o GSM para linha móvel; o CPF para Fibra (regra 15). Venda que não vai
-    // ao CBCF (dependente, aparelho da base) não precisa de GSM depois do vínculo.
-    if (row.cbcfRequired && row.eligibleKind === "fibra") {
+    // ao CBCF (dependente) não precisa de GSM depois do vínculo.
+    if (row.cbcfRequired && (row.eligibleKind === "fibra" || row.fiberLine === true)) {
       if (![11, 14].includes(digits(row.cpfCnpj).length) || row.cpfCnpjAmbiguous) return pending("CPF ausente — Fibra é consultada no CBCF pelo CPF");
     } else if (row.cbcfRequired && (row.gsmMissing || !digits(row.gsm))) {
       return pending("GSM ausente — a consulta CBCF da linha exige o GSM");
@@ -2533,7 +2538,7 @@
       if (response.consultedOn) row.cbcfSaleCheck.consultedOn = String(response.consultedOn);
       const M = Match();
       // Agente de versão anterior: "motivo não comprovado" só com benefício/motivo incompatível vira erro (regra atual).
-      row.cbcfSaleCheck = M.reinterpretCbcfCheck(row.cbcfSaleCheck, row.eligibleKind);
+      row.cbcfSaleCheck = M.reinterpretCbcfCheck(row.cbcfSaleCheck, row.eligibleKind, row.fiberLine);
       check = row.cbcfSaleCheck;
       row.cbcf = M.isCbcfApprovalStatus(check.status) ? "yes" : M.isFidelityNotCreatedStatus(check.status) ? "no" : "pending";
       row.cbcfSnapshot = { ...(row.cbcfSnapshot || {}), status: row.cbcf, label: row.cbcfSaleCheck.label, saleCheckStatus: row.cbcfSaleCheck.status };

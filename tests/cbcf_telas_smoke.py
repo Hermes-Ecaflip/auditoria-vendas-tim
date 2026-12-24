@@ -22,6 +22,7 @@ import agent  # noqa: E402
 BASE = "https://cbcf.timbrasil.com.br/cbcf-online/"
 LIVE = ("Benefício", "Taxa Habilitação TIM Live")
 CONTROL = ("Benefício", "Multa TIM Controle")
+DEVICE = ("Benefício", "Multa Desc Aparelho")
 PLAN = ("Fidelização de Plano", "Fidelização de Plano")
 
 
@@ -56,11 +57,15 @@ CLIENTS = {
                  contract("Pós-Pago", "70000123", (*PLAN, "11/12/2026"), phone="(61) 90000-0013"),
                  contract("Pós-Pago", "70000124", phone="(61) 90000-0124"), contract("Pós-Pago", "70000125", phone="(61) 90000-0125")],
     "1.140001": [contract("Pós-Pago", "70000141", (*PLAN, "10/12/2026"), phone="(61) 90000-0141"), contract("Pós-Pago", "70000142", phone="(61) 90000-0142")],
+    "1.160001": [contract("Pós-Pago", "70000161", (*DEVICE, "10/12/2026"), phone="(61) 90000-0161"), contract("Fiber", "70000162", (*LIVE, "05/03/2026"), (*DEVICE, "12/12/2026"))],
+    "1.170001": [contract("Fiber", "70000171", (*LIVE, "10/12/2026"))],
+    "1.180001": [contract("Pós-Pago", "70000181", (*PLAN, "10/12/2026"), phone="(61) 90000-0018")],
     "1.100010": [contract("Pós-Pago", "70000101", phone="(61) 90000-0010")],
     "1.100011": [contract("Pós-Pago", "70000111", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0011")],
 }
 BY_CPF = {cpf(1): ["1.100001", "1.100002"], cpf(2): ["1.200001"], cpf(3): ["1.300001", "1.300002"], cpf(4): ["1.400001"],
-          cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"], cpf(12): ["1.120001"], cpf(13): ["1.120001"], cpf(14): ["1.140001"]}
+          cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"], cpf(12): ["1.120001"], cpf(13): ["1.120001"], cpf(14): ["1.140001"],
+          cpf(16): ["1.160001"], cpf(17): ["1.170001"], cpf(18): ["1.180001"]}
 BY_GSM = {gsm(3): ["1.300001", "1.300002"]}
 
 
@@ -144,6 +149,9 @@ SALES = [
     sale(12, "fibra", packageDate="2026-12-04"),  # cliente com várias linhas: vale a Fibra, não as linhas móveis
     sale(14, "fibra"),  # cliente só com linhas móveis: a Fibra não existe no CBCF
     sale(15, "fibra", gsm=""),  # nenhum cadastro pelo CPF
+    sale(16, "aparelho", gsm="", fiberLine=True),  # aparelho vendido pela Fibra: vale o contrato da Fibra, não o do celular
+    sale(17, "acessorio_tim", gsm="", fiberLine=True),  # só a fidelização da Fibra: produto sem fidelidade
+    sale(18, "aparelho"),  # só a fidelização do plano: produto sem fidelidade
     sale(13, "plano"),  # mesmo cliente: vale a linha vendida, entre as quatro
 ]
 EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_window", "2026-12-11"), "v3": ("fidelity_in_window", "2026-12-10"),
@@ -151,7 +159,8 @@ EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_wind
             "v7": ("fidelity_in_window", "2026-12-10"), "v8": ("fidelity_in_window", "2026-12-12"),
             "v9": ("contract_cancelled", None), "v10": ("no_fidelity_rows", None), "v11": ("fidelity_in_window", "2026-12-10"),
             "v12": ("fidelity_in_window", "2026-12-09"), "v13": ("fidelity_in_window", "2026-12-11"),
-            "v14": ("no_contract_found", None), "v15": ("line_not_found", None)}
+            "v14": ("no_contract_found", None), "v15": ("line_not_found", None),
+            "v16": ("fidelity_in_window", "2026-12-12"), "v17": ("fidelity_reason_incompatible", "2026-12-10"), "v18": ("fidelity_reason_incompatible", "2026-12-10")}
 
 
 async def run() -> None:
@@ -170,7 +179,7 @@ async def run() -> None:
         await tab.goto(BASE + "home.htm")
         with mock.patch.object(agent, "_page", tab), mock.patch.object(agent, "_ensure_user_login", logged), \
                 mock.patch.object(agent, "_has_authenticated_session", logged), mock.patch.object(agent, "_person_search_cache", {}):
-            response = await agent._batch_fidelities_impl({"gsms": [item["gsm"] for item in SALES if item["saleKind"] != "fibra"], "sales": SALES})
+            response = await agent._batch_fidelities_impl({"gsms": [item["gsm"] for item in SALES if item["saleKind"] != "fibra" and not item.get("fiberLine")], "sales": SALES})
         await browser.close()
     checks = {check["saleId"]: check for check in response["saleChecks"]}
     found = {key: (check["status"], (check.get("evidence") or {}).get("fidelityStart")) for key, check in checks.items()}

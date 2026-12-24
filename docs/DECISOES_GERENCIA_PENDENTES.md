@@ -1,4 +1,4 @@
-# Decisões pendentes da gerência — versão 1.7.3
+# Decisões pendentes da gerência — versão 1.7.5
 
 Este documento lista as regras comerciais que **ainda não foram definidas** pela gerência. Para cada uma, ele traz cinco pontos:
 
@@ -202,7 +202,7 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 | Tipo de venda | Motivos aceitos |
 |---|---|
 | Plano | plano |
-| Aparelho | aparelho ou plano |
+| Aparelho | aparelho (desde a 1.7.4; antes, aparelho ou plano) |
 | Acessório TIM | acessório |
 | Fibra | fibra |
 
@@ -219,6 +219,18 @@ Motivo de Fibra nunca vale para venda móvel.
 **Revisto em 22/12/2026 (responsável, 1.2.7):** "Super Desc Fidel" é a fidelização do plano, em todos os planos móveis. Continua não valendo para aparelho, acessório e Fibra.
 
 **Provisório (seguro).** Motivo vazio ou não reconhecido fica pendente; motivo de outra família (sem ser benefício) não aprova e fica pendente. Testes: `test_regras_gerencia.js` T10 e `tests/test_audit_helpers.py`. Validar na homologação H17.
+
+---
+
+## G10b — Aparelho em linha Dependente, Express/Controle Fit ou pré-pago
+
+> **Decidido em 24/12/2026 (responsável), para Dependente e Express:** o aparelho não gera fidelidade, então não vai ao CBCF, mas exige a venda no Datasys e o contrato no Thalles; a falta de um dos dois é erro. O acessório segue a mesma regra. Vendido junto com o plano, conta uma vez, pelo produto. O pré-pago não foi citado e continua como estava. Teste: `test_regras_gerencia.js` T20c.
+
+**Problema.** Desde a 1.7.4, produto sem fidelização no CBCF é erro. Na planilha de novembro, porém, nenhum dos 11 aparelhos em linha Dependente e só 1 dos 11 em plano Express têm data de fidelização do aparelho.
+
+**Alternativas.** (a) Erro, como os outros. (b) Não exigir a fidelização.
+
+**Provisório.** Alternativa (b), como já era: o pacote do Thalles aprova e a data é só informação. Código: `requiresCbcfForSale` em `src/audit-match.js`. Teste: `test_regras_gerencia.js` T20.
 
 ---
 

@@ -212,11 +212,10 @@ async def run() -> None:
                 assert (await page.locator("#category-released-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-pending-count").inner_text()).strip() == "2"
                 assert (await page.locator("#category-error-count").inner_text()).strip() == "40"
-                # Só a ativação vinculada e Green vai ao CBCF (simulado) para decidir. O aparelho vendido na base exige só o
-                # contrato no Thalles: vai por último, em outro lote, só pela data da fidelização. Sem vínculo, não vai.
-                assert [(sale["gsm"], sale["saleKind"]) for sale in sent_sales] == [("61999990005", "plano"), ("61999990000", "aparelho")], sent_sales
+                # A ativação e o aparelho, vinculados e Green, vão ao CBCF (simulado) para decidir. Sem vínculo, não vai.
+                assert sorted((sale["gsm"], sale["saleKind"]) for sale in sent_sales) == [("61999990000", "aparelho"), ("61999990005", "plano")], sent_sales
                 # Cada lote leva a auditoria e um identificador próprio (proteção contra respostas atrasadas).
-                assert len(sent_batches) == 2 and all(sent_batches[0]) and all(sent_batches[1]), sent_batches
+                assert len(sent_batches) == 1 and all(sent_batches[0]), sent_batches
                 assert not await page.locator("#resume-audit").is_visible()
                 await page.locator("#sales-rows .sale-item", has_text="Cliente Teste").click()
                 detail = await page.locator("#sale-detail").inner_text()
@@ -227,7 +226,7 @@ async def run() -> None:
                 assert "CBCF" in progress_text and "registros analisados" not in progress_text, progress_text
                 # Só a venda consultável conta na barra: chega a 100% quando ela foi consultada.
                 assert progress_text.startswith("100%"), progress_text
-                assert "1 de 1 vendas consultáveis consultadas" in await page.locator("#progress-processed").inner_text()
+                assert "2 de 2 vendas consultáveis consultadas" in await page.locator("#progress-processed").inner_text()
                 # Painel: contagens, ignoradas fora dos totais e conclusão real (42 de 44 com decisão = 95%, nunca 100% com pendências).
                 metrics = {key: (await page.locator(f"#metric-{key}").inner_text()).strip()
                            for key in ("total", "release", "errors", "pending", "ignored", "progress")}
@@ -408,7 +407,7 @@ async def run() -> None:
                 assert not await page.locator("#update-notice").is_visible()
                 await page.evaluate("() => { delete window.pywebview; }")
                 assert not page_errors, page_errors
-                print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base aprovado sem CBCF; ativação aprovada com CBCF SIMULADO "
+                print("OK: 44 vendas importadas e restauradas do histórico; aparelho da base e ativação aprovados com CBCF SIMULADO "
                       "(fidelização no dia 1 de 15, lote com auditId/batchId); 2 pendentes com pacote não aprovado; 40 sem par concluídas como erro; "
                       "troca de titularidade só na aba Ignorados; seleção preserva rolagem; celular sem rolagem horizontal; "
                       "Resumo + 7 abas + Ignorados + Instruções com cores e filtros; exportação alternativa quando o Salvar como falha; zoom com Ctrl + roda do mouse.")

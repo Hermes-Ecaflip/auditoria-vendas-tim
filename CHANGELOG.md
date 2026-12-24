@@ -1,5 +1,22 @@
 # Histórico de versões
 
+## 1.7.5 — 24/12/2026
+
+Produto em linha Dependente ou Express (decisão do responsável, 24/12/2026). Regras `2026.12.24-r27`; auditorias antigas abrem só para consulta.
+
+- **Acessório segue a regra do aparelho:** em linha Dependente, Express/Controle Fit ou pré-pago, exige a venda no Datasys e o contrato no Thalles, sem CBCF. A data da fidelização, se existir, aparece como informação.
+- Produto vendido junto com esses planos conta uma vez, pelo produto.
+- Pacote de aparelho em linha Express ou Fit com a operação "fid_base", sem baixa no Datasys, é "Não lançada no Datasys". Antes ficava fora da auditoria.
+
+## 1.7.4 — 24/12/2026
+
+Produto sem fidelidade é erro (decisão do responsável, 24/12/2026). Regras `2026.12.24-r26`; auditorias antigas abrem só para consulta.
+
+- **Aparelho e acessório precisam da própria fidelização no CBCF**, vendidos sozinhos, com plano ou pela Fibra. Sem ela, a venda é erro: "Produto sem fidelidade". Antes, o aparelho vendido para quem já era cliente era aprovado só com o pacote do Thalles.
+- A fidelização do plano ou da Fibra não comprova o produto. Enquanto o prazo de 15 dias está aberto, a venda sem nenhuma fidelização fica pendente e é consultada de novo.
+- **Venda "Ultra Fibra" de aparelho ou acessório** é procurada pelo CPF, no contrato da Fibra. Antes ficava presa por não ter telefone.
+- Sem mudança: aparelho em linha Dependente, Express/Controle Fit ou pré-pago continua aprovado pelo pacote do Thalles; a data da fidelização, se existir, aparece como informação.
+
 ## 1.7.3 — 24/12/2026
 
 Duas decisões do responsável (24/12/2026). Auditorias da 1.7.1 e da 1.7.2 continuam abertas para uso.

@@ -516,10 +516,10 @@ test(30, "Venda sem necessidade de CBCF não exige fidelidade nem é enviada ao 
   assert.equal(row.cbcfRequired, false);
   assert.equal(category(audit, row), "released");
 });
-test("30b", "Aparelho: na base só contrato Thalles; com ativação, migração ou troca de plano exige CBCF (regra da gerência)", () => {
+test("30b", "Aparelho exige a fidelização do aparelho no CBCF, na base ou com operação de plano (decisão de 24/12/2026)", () => {
   const base = sale({ datasys: [DEVICE], thalles: [TH_DEVICE] });
-  const audit = run([base], { cbcf: () => { throw new Error("aparelho da base não vai ao CBCF"); } });
-  assert.equal(only(audit, base).cbcfRequired, false);
+  const audit = run([base], { cbcf: "fidelity_in_window" });
+  assert.equal(only(audit, base).cbcfRequired, true);
   assert.equal(category(audit, only(audit, base)), "released");
   const upgrade = sale({ datasys: [DEVICE, { operation: "UPGRADE_POS", modality: "UPGRADE PÓS-PÓS", plan: "TIM Black" }], thalles: [TH_DEVICE, { operation: "trc_plano", plan: "TIM Black" }] });
   const waiting = run([upgrade]);
@@ -577,7 +577,7 @@ test(35, "Status Thalles diferente de Green não aprova; falha comprovada é err
   const empty = sale({ datasys: [DEVICE], thalles: [{ ...TH_DEVICE, status: "" }] });
   const red = sale({ datasys: [DEVICE], thalles: [{ ...TH_DEVICE, status: "Reprovado" }] });
   const partial = sale({ datasys: [DEVICE], thalles: [TH_DEVICE, { ...TH_DEVICE, packageId: "PKG-P2", status: "Pendente" }] });
-  const audit = run([analysis, empty, red, partial]);
+  const audit = run([analysis, empty, red, partial], { cbcf: "fidelity_in_window" });
   assert.equal(category(audit, only(audit, analysis)), "pending");
   assert.equal(category(audit, only(audit, empty)), "pending");
   assert.equal(category(audit, only(audit, red)), "error");

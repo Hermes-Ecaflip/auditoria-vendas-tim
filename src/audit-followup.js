@@ -133,7 +133,7 @@
       if (["saleDate", "packageDate", "eligibleKind"].some(key => !(key === "packageDate" && row.eligibleKind === "fibra") && String(row[key] || "") !== sale[key])) return;
       const start = row.packageDate || row.saleDate;
       if (![start, evidence.fidelityStart].every(isIso) || evidence.fidelityStart < start || evidence.fidelityStart > windowEndOf(row)) return;
-      if (M.fidelityReasonCompatible(row.eligibleKind, evidence.fidelityReason) !== true) return;
+      if (M.fidelityReasonCompatible(row.eligibleKind, evidence.fidelityReason, row.fiberLine) !== true) return;
       row.cbcfSaleCheck = { ...check, reusedFrom: check.reusedFrom || previous.date };
       if (sale.cbcfBatch) row.cbcfBatch = batchFor(row, sale);
       row.cbcf = "yes";

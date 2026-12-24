@@ -609,6 +609,8 @@
   // em qualquer operação (ativação, migração, troca de plano, portabilidade). Produto não entra aqui.
   function isPlanOnlyOperation(row) {
     if (isDeviceOrAccessorySale(row)) return false;
+    // Pacote de aparelho/acessório em linha Express ou Fit é venda do produto: exige a baixa no Datasys (24/12/2026).
+    if (/fidbase|(?:trocade|vendade)(?:aparelho|acessorio)/.test(operationText(row))) return false;
     return isExpressOrFitPlan(row);
   }
 
@@ -760,6 +762,12 @@
         planCbcfTransactions.add(key);
       }
     });
+    // Produto vendido junto com plano que não gera fidelização (Dependente, Express/Controle Fit, pré-pago).
+    const exemptPlanTransactions = new Set();
+    [...datasys, ...thalles].forEach(row => {
+      const key = transactionOf(row);
+      if (key && productTransactions.has(key) && !planCbcfTransactions.has(key) && !isDeviceOrAccessorySale(row) && planWithoutFidelity(row)) exemptPlanTransactions.add(key);
+    });
     // Protocolos de produto com qualquer operação de plano (ativação, migração, troca, portabilidade).
     // Produto sem essa operação é "vendido na base" (regra 2.13).
     const planOperationTransactions = new Set();
@@ -773,6 +781,9 @@
       const key = transactionOf(row);
       if (key && planCbcfTransactions.has(key) && isDeviceOrAccessorySale(row)) {
         try { row.associatedPlanRequiresCbcf = true; } catch (_) {}
+      }
+      if (key && exemptPlanTransactions.has(key) && isDeviceOrAccessorySale(row)) {
+        try { row.associatedPlanWithoutFidelity = true; } catch (_) {}
       }
       if (key && planOperationTransactions.has(key) && isDeviceOrAccessorySale(row)) {
         try { row.productWithPlanOperation = true; } catch (_) {}
@@ -869,14 +880,17 @@
 
   // Regra de exigência de fidelização CBCF (regras da gerência de 15/12/2026):
   // - ativação, migração e troca de plano (com ou sem aparelho): contrato no Thalles e fidelização CBCF;
-  // - aparelho vendido na base (sem ativação/migração/troca de plano no protocolo): só contrato Thalles;
+  // - aparelho vendido na base: contrato no Thalles e fidelização do aparelho (decisão do responsável, 24/12/2026:
+  //   "produto sem fidelidade" é erro). Em linha Dependente, Express/Controle Fit ou pré-pago, continua só o Thalles;
   // - Dependente: só contrato Thalles; Express/Controle Fit e aparelho pré da aba Diversos: fora;
-  // - acessório TIM: validação CBCF própria; Fibra: fidelização no CBCF (decisão de 14/12/2026).
+  // - acessório TIM: igual ao aparelho, com a fidelização do acessório; Fibra: fidelização no CBCF (decisão de 14/12/2026).
+  function planWithoutFidelity(row) {
+    return isDependentPlan(row) || isExpressOrFitPlan(row) || isPrepaidPlanSale(row);
+  }
   function requiresCbcfForSale(row) {
     if (isChipSwapOperation(row) || isOwnershipTransferOperation(row) || isThirdPartyAccessorySale(row)) return false;
     if (isPrepaidDiversosDevice(row)) return false;
-    if (isTimAccessorySale(row)) return true;
-    if (isDeviceSale(row)) return row?.associatedPlanRequiresCbcf === true || planOperationRequiresCbcf(row);
+    if (isDeviceOrAccessorySale(row)) return row?.associatedPlanRequiresCbcf === true || !(row?.associatedPlanWithoutFidelity === true || planWithoutFidelity(row));
     if (isEsimOperation(row) || isPlanOnlyOperation(row) || isPrepaidPlanSale(row)) return false;
     if (isDependentPlan(row)) return false; // Dependente não gera fidelidade: audita, mas não vai ao CBCF.
     if (isFiberSale(row)) return true;
@@ -889,6 +903,12 @@
     const list = (Array.isArray(rows) ? rows : []).filter(row => !row?.productEvidenceOnly);
     const products = list.filter(isDeviceOrAccessorySale);
     return (products.length ? products : list).some(requiresCbcfForSale);
+  }
+
+  // Aparelho ou acessório vendido pela Fibra (ex.: "Troca de aparelho Ultra Fibra"). Só a operação e o plano contam: a
+  // descrição do produto pode ter "fibra" (ex.: capa de fibra).
+  function isFiberLineProduct(row) {
+    return isDeviceOrAccessorySale(row) && normalizeHeader([operationFields(row), targetPlanRaw(row)].join(" ")).includes("fibra");
   }
 
   // Determina qual comprovante do Thalles é exigido para a venda.
@@ -991,7 +1011,7 @@
   function cbcfLookupIdentifier(row) {
     const gsm = String(row?.gsm ?? "").replace(/\D/g, "");
     const validGsm = gsm.length >= 10 && gsm.length <= 13;
-    if (row?.eligibleKind === "fibra") {
+    if (row?.eligibleKind === "fibra" || row?.fiberLine === true) {
       const document = String(row?.cpfCnpj ?? "").replace(/\D/g, "");
       if ([11, 14].includes(document.length) && row?.cpfCnpjAmbiguous !== true) return "cpf";
       // Sem CPF, só o número exato do contrato na lista do GSM comprova a Fibra.
@@ -1050,19 +1070,21 @@
     // "Super Desc Fidel" é a fidelização do plano (qualquer plano móvel); não comprova aparelho, acessório nem Fibra.
     ["desconto_plano", /super\s*desc/]
   ];
-  const COMPATIBLE_REASON_FAMILIES = { plano: ["plano", "desconto_plano"], aparelho: ["aparelho", "plano"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
-  function fidelityReasonCompatible(saleKind, reason) {
+  const COMPATIBLE_REASON_FAMILIES = { plano: ["plano", "desconto_plano"], aparelho: ["aparelho"], acessorio_tim: ["acessorio"], fibra: ["fibra"] };
+  const PRODUCT_KINDS = ["aparelho", "acessorio_tim"];
+  const reasonFamilies = text => REASON_FAMILY_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
+  function fidelityReasonCompatible(saleKind, reason, fiberLine) {
     const text = plainText(reason);
-    const families = REASON_FAMILY_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
+    const families = reasonFamilies(text);
     if (!families.length) return /beneficio|super\s*desc|desconto/.test(text) ? false : null;
     const allowed = COMPATIBLE_REASON_FAMILIES[saleKind];
     if (!allowed) return null;
-    if (saleKind !== "fibra" && families.includes("fibra")) return false;
+    if (saleKind !== "fibra" && families.includes("fibra") && !(fiberLine && PRODUCT_KINDS.includes(saleKind))) return false;
     return families.some(family => allowed.includes(family));
   }
   // Resultado "motivo não comprovado" de versão anterior: se todos os motivos do prazo são incompatíveis e a janela
   // já tinha terminado na consulta, é erro de fidelidade (mesma regra do agente atual). Devolve o check ajustado.
-  function reinterpretCbcfCheck(check, saleKind) {
+  function reinterpretCbcfCheck(check, saleKind, fiberLine) {
     const status = cbcfStatusOf(check?.status);
     if (!check || !["fidelity_reason_unverified", "fidelity_reason_incompatible"].includes(status)) return check;
     const evidence = check.evidence || {};
@@ -1076,7 +1098,7 @@
     // Motivo que a tabela atual reconhece como compatível (ex.: "Benefício Taxa Habilitação TIM Live" na Fibra), com
     // início dentro da janela de 15 dias: é a fidelização do produto vendido (correção de 18/12/2026).
     const start = String(evidence.fidelityStart || ""), windowStart = String(evidence.windowStart || ""), windowEnd = String(evidence.windowEnd || "");
-    const compatibleReason = reasons.find(reason => fidelityReasonCompatible(saleKind, reason) === true);
+    const compatibleReason = reasons.find(reason => fidelityReasonCompatible(saleKind, reason, fiberLine) === true);
     if (compatibleReason && /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(windowStart) && /^\d{4}-\d{2}-\d{2}$/.test(windowEnd) &&
       start >= windowStart && start <= windowEnd) {
       const day = Math.round((Date.parse(start + "T00:00:00Z") - Date.parse(windowStart + "T00:00:00Z")) / 86400000) + 1;
@@ -1087,7 +1109,9 @@
     if (status !== "fidelity_reason_unverified") return check;
     const consultedOn = String(evidence.consultedOn || check.consultedOn || "");
     if (!reasons.length || !/^\d{4}-\d{2}-\d{2}$/.test(windowEnd) || !/^\d{4}-\d{2}-\d{2}/.test(consultedOn)) return check;
-    if (!reasons.every(reason => /beneficio|super\s*desc|desconto/.test(plainText(reason)) && fidelityReasonCompatible(saleKind, reason) === false)) return check;
+    const otherSale = reason => /beneficio|super\s*desc|desconto/.test(plainText(reason)) ||
+      (PRODUCT_KINDS.includes(saleKind) && !reasonFamilies(plainText(reason)).some(family => ["aparelho", "acessorio"].includes(family)));
+    if (!reasons.every(reason => fidelityReasonCompatible(saleKind, reason, fiberLine) === false && otherSale(reason))) return check;
     const open = consultedOn.slice(0, 10) <= windowEnd;
     return { ...check, status: "fidelity_reason_incompatible", reinterpreted: true,
       label: "Fidelização do produto vendido não criada: no prazo só há motivo incompatível (motivo: " + reasons.join("; ") + ")" +
@@ -1121,9 +1145,9 @@
     if (!start) return null;
     return { start, end: new Date(Date.parse(start + "T00:00:00Z") + 14 * 86400000).toISOString().slice(0, 10) };
   }
-  // Aparelho vendido na base: a regra não exige CBCF. É consultado só para trazer a data da fidelização.
+  // Aparelho ou acessório em linha Dependente, Express ou pré-pago: a regra não exige CBCF. É consultado só para trazer a data.
   function isDeviceLookup(row) {
-    return Boolean(row) && row.eligibleKind === "aparelho" && row.cbcfRequired !== true && row.transactionMatched === true && row.greenConfirmed === true &&
+    return Boolean(row) && PRODUCT_KINDS.includes(row.eligibleKind) && row.cbcfRequired !== true && row.transactionMatched === true && row.greenConfirmed === true &&
       !(row.errors || []).length && row.scopeExclusion === undefined && !isNonAuditableOperation(row) && Boolean(cbcfLookupIdentifier(row)) &&
       row.duplicateConflict !== true && row.contractAmbiguous !== true && row.saleDateAmbiguous !== true && Boolean(deviceWindow(row));
   }
@@ -1276,8 +1300,13 @@
 
     if (item.cbcfRequired && isFidelityNotCreatedStatus(checkStatus) && !item.productBundle) {
       const detail = checkLabel || "Nenhuma fidelização foi localizada para o contrato da venda.";
-      const fiber = item.eligibleKind === "fibra";
-      const headline = (fiber && ["no_contract_found", "line_not_found"].includes(checkStatus) && "Fibra não localizada no CBCF — nenhum contrato de Fibra pelo CPF/CNPJ do cliente") || {
+      const fiber = item.eligibleKind === "fibra" || item.fiberLine === true;
+      const product = PRODUCT_KINDS.includes(item.eligibleKind) && {
+        no_fidelity_rows: "Produto sem fidelidade — o contrato no CBCF não tem nenhuma fidelização",
+        no_fidelity_in_window: "Produto sem fidelidade — nenhuma fidelização criada em até 15 dias da venda (dia da venda = dia 1)",
+        fidelity_reason_incompatible: "Produto sem fidelidade — em até 15 dias da venda só há outra fidelização (ex.: a do plano), não a do " + (item.eligibleKind === "aparelho" ? "aparelho" : "acessório")
+      }[checkStatus];
+      const headline = product || (fiber && ["no_contract_found", "line_not_found"].includes(checkStatus) && "Fibra não localizada no CBCF — nenhum contrato de Fibra pelo CPF/CNPJ do cliente") || {
         no_contract_found: "Erro de fidelidade — sem contrato no CBCF depois da busca completa por GSM e CPF",
         no_fidelity_rows: "Erro de fidelidade — Fidelidade não criada no contrato da venda",
         no_fidelity_in_window: "Erro de fidelidade — Fidelidade não criada em até 15 dias da venda (dia da venda = dia 1)",
@@ -1565,7 +1594,7 @@
 
   return {
     buildFallbackMatches, classifySerialIdentifier, customerDocumentColumns, customerDocumentValues, describeAuditResult,
-    evaluateThallesDocumentation, isDeviceLookup, deviceFidelity, deviceFidelityText, deviceLookupMissing, deviceLookupNeeded, filterEligibleCbcfSales, filterNonAuditableOperations, filterNonAuditableAuditResults,
+    evaluateThallesDocumentation, isDeviceLookup, deviceFidelity, deviceFidelityText, deviceLookupMissing, deviceLookupNeeded, filterEligibleCbcfSales, isFiberLineProduct, filterNonAuditableOperations, filterNonAuditableAuditResults,
     filterChipSwapRows, filterStandaloneChipSwaps, filterChipSwapAuditResults, inferThallesStoreNames,
     isChipSwapOperation, isOwnershipTransferOperation, isEsimOperation, isPlanOnlyOperation, isNonAuditableOperation,
     isPortabilityOperation, isPrepaidPlanSale, isPrepaidToPostpaidMigration, previousPlanKind, operationByPreviousPlan, isExpressOrFitPlan, isDependentPlan,
