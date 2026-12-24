@@ -1438,9 +1438,10 @@
     // o vínculo considerar o GSM inteiro, mas a resposta só altera as vendas que precisavam de consulta.
     const validGsm = value => { const number = digits(value); return number.length >= 10 && number.length <= 13 ? number : ""; };
     const needingQuery = eligible.filter(row => M.cbcfNeedsQuery(row));
-    const gsms = [...new Set(needingQuery.map(row => validGsm(row.gsm)).filter(Boolean))];
-    // Regra 15: venda de Fibra sem GSM vai ao CBCF só pelo CPF/CNPJ, em lotes próprios (sem GSM).
-    const documentRows = needingQuery.filter(row => !validGsm(row.gsm) && M.cbcfLookupIdentifier(row) === "cpf");
+    // Regra 15: Fibra só é encontrada no CBCF pelo CPF/CNPJ: vai em lotes próprios, sem pesquisar o telefone.
+    const byDocument = row => M.cbcfLookupIdentifier(row) === "cpf";
+    const gsms = [...new Set(needingQuery.filter(row => !byDocument(row)).map(row => validGsm(row.gsm)).filter(Boolean))];
+    const documentRows = needingQuery.filter(byDocument);
     if (!gsms.length && !documentRows.length) {
       const counts = auditProgressCounts();
       const message = eligible.length
@@ -1470,12 +1471,12 @@
     let discarded = "";
     let loginStopped = false;
     try {
-      // Lotes de até 5 consultas: GSMs (com todas as vendas elegíveis do GSM) e, depois, Fibras sem GSM pelo CPF/CNPJ.
+      // Lotes de até 5 consultas: GSMs (com todas as vendas elegíveis do GSM) e, depois, Fibras pelo CPF/CNPJ.
       const chunks = [];
       const chunkSize = 5;
       for (let i = 0; i < gsms.length; i += chunkSize) {
         const chunkGsms = gsms.slice(i, i + chunkSize);
-        chunks.push({ gsms: chunkGsms, rows: eligible.filter(row => chunkGsms.includes(validGsm(row.gsm))) });
+        chunks.push({ gsms: chunkGsms, rows: eligible.filter(row => !byDocument(row) && chunkGsms.includes(validGsm(row.gsm))) });
       }
       for (let i = 0; i < documentRows.length; i += chunkSize) chunks.push({ gsms: [], rows: documentRows.slice(i, i + chunkSize) });
       const pendingQueryCount = chunks.reduce((sum, chunk) => sum + chunk.rows.length, 0);

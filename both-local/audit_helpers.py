@@ -638,17 +638,20 @@ def evaluate_sale_checks(
                 continue
             sale_matches = [contract for contract in contracts_for_gsm if sale["saleId"] in contract.get("matchedSaleIds", [])]
             if gsm_result.get("lookup") == "document" and not sale_matches:
-                # Venda de Fibra sem GSM, consultada só pelo CPF/CNPJ (regra 15). A regra 8 exige GSM + CPF para
-                # concluir ausência, e a instalação da Fibra pode demorar a aparecer no CBCF: nunca vira erro aqui.
+                # Venda de Fibra: a busca pelo CPF/CNPJ é a busca completa (regra 15). Sem nenhum cadastro, a venda com
+                # telefone continua como erro (decisão de 17/12/2026); a venda sem telefone continua pendente (G9).
                 person_searches = gsm_result.get("personSearches") or []
+                confirmed = all(search.get("noResultConfirmed") is True for search in person_searches)
                 if not person_searches or any(search.get("status") != "completed" for search in person_searches):
-                    sale_checks.append(_check(sale, "person_search_incomplete", "Fibra sem GSM: a pesquisa pelo CPF/CNPJ não foi concluída"))
+                    sale_checks.append(_check(sale, "person_search_incomplete", "Fibra: a pesquisa pelo CPF/CNPJ não foi concluída"))
                 elif any(int(search.get("clientCount") or 0) > 0 for search in person_searches):
-                    sale_checks.append(_check(sale, "person_records_unlinked", "Fibra sem GSM: o CPF/CNPJ tem cadastro no CBCF, mas nenhuma conta de Fibra pôde ser associada com segurança à venda; conferir manualmente"))
-                elif all(search.get("noResultConfirmed") is True for search in person_searches):
-                    sale_checks.append(_check(sale, "fiber_document_not_found", "Nenhum contrato de Fibra pelo CPF/CNPJ; a venda não tem GSM para a busca complementar — consultar de novo ou conferir"))
+                    sale_checks.append(_check(sale, "person_records_unlinked", "Fibra: o CPF/CNPJ tem cadastro no CBCF, mas nenhuma conta de Fibra pôde ser associada com segurança à venda; conferir manualmente"))
+                elif sale.get("gsm"):
+                    sale_checks.append(_check(sale, "no_contract_found" if confirmed else "line_not_found", "Nenhum cadastro no CBCF pelo CPF/CNPJ do cliente da Fibra" + (" (ausência confirmada)" if confirmed else " (busca concluída, sem mensagem explícita de ausência)")))
+                elif confirmed:
+                    sale_checks.append(_check(sale, "fiber_document_not_found", "Nenhum contrato de Fibra pelo CPF/CNPJ — consultar de novo ou conferir"))
                 else:
-                    sale_checks.append(_check(sale, "search_result_unrecognized", "Fibra sem GSM: a busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
+                    sale_checks.append(_check(sale, "search_result_unrecognized", "Fibra: a busca pelo CPF/CNPJ não exibiu mensagem explícita de ausência; revisar"))
                 continue
             if gsm_result.get("status") == "no_contract_found" and not sale_matches and gsm_result.get("clientList") is True:
                 sale_checks.append(_check(sale, "contract_not_found_in_client_pages", "O CBCF listou cadastros para esta venda e nenhum contrato pôde ser associado com segurança; conferir manualmente"))

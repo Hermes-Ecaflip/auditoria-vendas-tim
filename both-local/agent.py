@@ -1211,7 +1211,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_sales, list) or len(raw_sales) > 5000:
         raise HTTPException(status_code=422, detail="sales deve ser uma lista com no máximo 5.000 registros.")
     expected_sales_by_gsm: dict[str, list[dict[str, str]]] = {}
-    # Regra 15: venda de Fibra é identificada pelo CPF/CNPJ. Sem GSM válido, é consultada só pelo documento.
+    # Regra 15: Fibra só é encontrada no CBCF pelo CPF/CNPJ. Mesmo com telefone na venda, a linha não é pesquisada.
     document_sales: list[dict[str, Any]] = []
     for item in raw_sales:
         if not isinstance(item, dict):
@@ -1239,11 +1239,12 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
             # Tipo da venda (plano, aparelho, acessorio_tim, fibra) para não associar Fibra a contrato móvel.
             "saleKind": str(item.get("saleKind", "")) if str(item.get("saleKind", "")) in {"plano", "aparelho", "acessorio_tim", "fibra"} else "",
         }
-        if 10 <= len(sale_gsm) <= 13:
+        has_line = 10 <= len(sale_gsm) <= 13
+        if (sale_record["saleKind"] == "fibra" and len(sale_record["cpfCnpj"]) in (11, 14)
+                and not sale_record["cpfCnpjAmbiguous"] and len(document_sales) < 200):
+            document_sales.append({**sale_record, "gsm": sale_gsm if has_line else ""})
+        elif has_line:
             expected_sales_by_gsm.setdefault(sale_gsm, []).append(sale_record)
-        elif (sale_record["saleKind"] == "fibra" and len(sale_record["cpfCnpj"]) in (11, 14)
-              and not sale_record["cpfCnpjAmbiguous"] and len(document_sales) < 200):
-            document_sales.append(sale_record)
     if not normalized and not document_sales:
         raise HTTPException(status_code=422, detail="Envie um GSM ou uma lista não vazia em gsms (ou venda de Fibra com CPF/CNPJ).")
 
@@ -1621,7 +1622,7 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
         if gsm_result.get("errorCode") == 401:
             break
 
-    # Regra 15: vendas de Fibra sem GSM são consultadas só pelo CPF/CNPJ, depois dos GSMs.
+    # Regra 15: vendas de Fibra são consultadas só pelo CPF/CNPJ, depois dos GSMs.
     # O resultado fica por venda (documentResults), nunca misturado ao resultado de um GSM.
     stopped_for_login = len(results) < len(unique_gsms) or any(item.get("errorCode") == 401 for item in results)
     document_results_by_key: dict[str, dict[str, Any]] = {}
@@ -1644,8 +1645,8 @@ async def _batch_fidelities_impl(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             if not await _ensure_user_login():
                 raise HTTPException(status_code=401, detail="O login CBCF não foi confirmado. As consultas restantes não foram realizadas.")
-            _state["progress"].update(stage=f"Fibra sem GSM: consultando pelo CPF/CNPJ · {document_position} de {len(document_sales)}.")
-            contracts = await _link_fiber_sales_by_document([sale], "", document_result, totals)
+            _state["progress"].update(stage=f"Fibra: consultando pelo CPF/CNPJ · {document_position} de {len(document_sales)}.")
+            contracts = await _link_fiber_sales_by_document([sale], sale["gsm"], document_result, totals)
             searches = document_result["personSearches"]
             if any(search.get("status") != "completed" for search in searches) and document_position not in retried_documents and await _session_lost():
                 retried_documents.add(document_position)

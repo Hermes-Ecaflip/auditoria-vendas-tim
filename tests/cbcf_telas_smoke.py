@@ -50,11 +50,16 @@ CLIENTS = {
     "1.800001": [contract("Pós-Pago", "70000081", phone="(61) 90000-9998")],
     "1.800002": [contract("Pós-Pago", "70000082", (*PLAN, "12/12/2026"), phone="(61) 90000-0088")],
     "1.900001": [contract("Pós-Pago", "70000091", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0009", status="Desativado")],
+    # Um cadastro só, com quatro linhas móveis e uma Fibra.
+    "1.120001": [contract("Pós-Pago", "70000121", (*PLAN, "10/12/2026"), phone="(61) 90000-0121"),
+                 contract("Fiber", "70000122", ("Benefício", "Taxa Habilitação TIM Live", "09/12/2026")),
+                 contract("Pós-Pago", "70000123", (*PLAN, "11/12/2026"), phone="(61) 90000-0013"),
+                 contract("Pós-Pago", "70000124", phone="(61) 90000-0124"), contract("Pós-Pago", "70000125", phone="(61) 90000-0125")],
     "1.100010": [contract("Pós-Pago", "70000101", phone="(61) 90000-0010")],
     "1.100011": [contract("Pós-Pago", "70000111", ("Terminada", *CONTROL, "10/12/2026"), phone="(61) 90000-0011")],
 }
 BY_CPF = {cpf(1): ["1.100001", "1.100002"], cpf(2): ["1.200001"], cpf(3): ["1.300001", "1.300002"], cpf(4): ["1.400001"],
-          cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"]}
+          cpf(6): ["1.600001"], cpf(7): ["1.700001"], cpf(8): ["1.800001", "1.800002"], cpf(9): ["1.900001"], cpf(10): ["1.100010"], cpf(11): ["1.100011"], cpf(12): ["1.120001"], cpf(13): ["1.120001"]}
 BY_GSM = {gsm(3): ["1.300001", "1.300002"]}
 
 
@@ -135,11 +140,14 @@ SALES = [
     sale(9, "plano"),  # só acha pelo CPF e a linha foi desativada: mostra isso, sem aprovar nem dar erro
     sale(10, "plano", "2026-11-10"),  # sem fidelização: o CBCF mostra a tabela só com o cabeçalho, nas duas abas
     sale(11, "plano"),  # fidelização já na aba Terminadas
+    sale(12, "fibra", packageDate="2026-12-04"),  # cliente com várias linhas: vale a Fibra, não as linhas móveis
+    sale(13, "plano"),  # mesmo cliente: vale a linha vendida, entre as quatro
 ]
 EXPECTED = {"v1": ("fidelity_in_window", "2026-12-09"), "v2": ("fidelity_in_window", "2026-12-11"), "v3": ("fidelity_in_window", "2026-12-10"),
             "v4": ("contract_not_found_in_client_pages", None), "v5": ("line_not_found", None), "v6": ("person_records_unlinked", None),
             "v7": ("fidelity_in_window", "2026-12-10"), "v8": ("fidelity_in_window", "2026-12-12"),
-            "v9": ("contract_cancelled", None), "v10": ("no_fidelity_rows", None), "v11": ("fidelity_in_window", "2026-12-10")}
+            "v9": ("contract_cancelled", None), "v10": ("no_fidelity_rows", None), "v11": ("fidelity_in_window", "2026-12-10"),
+            "v12": ("fidelity_in_window", "2026-12-09"), "v13": ("fidelity_in_window", "2026-12-11")}
 
 
 async def run() -> None:
@@ -158,7 +166,7 @@ async def run() -> None:
         await tab.goto(BASE + "home.htm")
         with mock.patch.object(agent, "_page", tab), mock.patch.object(agent, "_ensure_user_login", logged), \
                 mock.patch.object(agent, "_has_authenticated_session", logged), mock.patch.object(agent, "_person_search_cache", {}):
-            response = await agent._batch_fidelities_impl({"gsms": [item["gsm"] for item in SALES if item["gsm"]], "sales": SALES})
+            response = await agent._batch_fidelities_impl({"gsms": [item["gsm"] for item in SALES if item["saleKind"] != "fibra"], "sales": SALES})
         await browser.close()
     checks = {check["saleId"]: check for check in response["saleChecks"]}
     found = {key: (check["status"], (check.get("evidence") or {}).get("fidelityStart")) for key, check in checks.items()}

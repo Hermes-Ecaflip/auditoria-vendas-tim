@@ -761,7 +761,7 @@ test("M13", "Item A / Fase 4: resposta CBCF da Fibra consultada só pelo CPF val
   assert.equal(JSON.stringify(otherRow.cbcfSaleCheck), otherBefore, "venda fora do lote não é alterada");
   assert.equal(otherRow.cbcfBatch, undefined);
   assert.equal(category(fiberRow), "pending", "sem GSM, ausência pelo CPF não é erro (regra 8)");
-  assert.equal(state(fiberRow).label, "Fibra sem GSM: nenhum contrato pelo CPF — consultar de novo");
+  assert.equal(state(fiberRow).label, "Fibra: nenhum contrato pelo CPF — consultar de novo");
   assert.ok(Match.cbcfNeedsQuery(fiberRow), "volta para a fila na próxima rodada (a instalação pode demorar)");
   assert.match(Match.describeAuditResult(fiberRow).reason, /regra 8/);
 });

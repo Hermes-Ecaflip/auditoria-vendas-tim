@@ -185,7 +185,7 @@ O relatório (`src/audit-report.js`) mostra a coluna "Documentação no Thalles 
 - Agente (`both-local/agent.py`): `_link_fiber_sales_by_document` e a fase de documentos de `_batch_fidelities_impl`.
 - Motor: status `fiber_document_not_found` em `CBCF_RETRY_STATUSES` (`src/audit-match.js`).
 
-**Provisório (seguro).** Pendente, com o motivo "Fibra sem GSM: nenhum contrato pelo CPF — consultar de novo". A venda volta para a fila na próxima rodada. Testes: `test_regras_gerencia.js` M13 e `test_cbcf_agent_flow.py` (`test_fiber_without_gsm_and_no_record_is_pending_not_error`).
+**Provisório (seguro).** Pendente, com o motivo "Fibra: nenhum contrato pelo CPF — consultar de novo". A venda volta para a fila na próxima rodada. Testes: `test_regras_gerencia.js` M13 e `test_cbcf_agent_flow.py` (`test_fiber_without_gsm_and_no_record_is_pending_not_error`).
 
 ---
 
