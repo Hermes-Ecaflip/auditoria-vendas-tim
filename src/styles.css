@@ -750,5 +750,5 @@ button.issue-dynamic.agenda-item{display:grid;grid-template-columns:minmax(0,1fr
 @media(min-width:651px) and (max-width:1100px){.upload-optional{grid-column:1/-1}}
 
 #store-groups-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-.store-groups{padding:12px 14px 16px}.store-groups p{grid-column:1/-1;margin:0;font-size:12px;color:#646c79}
-:root[data-theme="dark"] .store-groups p{color:#c2c9d4}
+.store-groups{padding:12px 0 14px}.store-groups-actions{display:flex;flex-wrap:wrap;gap:8px}
+#store-groups details{margin:0;padding:0 14px 14px}

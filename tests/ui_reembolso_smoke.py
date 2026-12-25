@@ -98,10 +98,18 @@ async def run() -> None:
                 assert "Nome Que Nao Pode Aparecer" not in str(sheets)
                 # Documento do financeiro: a regional é digitada uma vez, separa o resumo e pode ser lida do próprio arquivo.
                 await page.locator('.side-link[data-view="fontes"]').click()
+                # As lojas do grupo já vêm prontas; só a loja nova aparece como faltando.
+                assert await text("#store-groups-state") == "Sem regional: LOJA TESTE. Informe abaixo."
+                assert not await page.locator("#store-groups-list").is_visible()
+                if shots:
+                    await page.locator("#store-groups").screenshot(path=f"{shots}/regional-fechada.png", animations="disabled")
+                await page.locator("#store-groups summary").click()
+                assert await page.locator("#store-groups-list input").count() == 22
                 group = page.locator('[data-store-group="LOJA TESTE"]')
                 await group.fill("norte")
                 await group.press("Tab")
                 assert await group.input_value() == "NORTE"
+                assert await text("#store-groups-state") == "As 22 lojas já têm regional. Só mexa se alguma mudar."
                 if shots:
                     await page.locator("#store-groups").screenshot(path=f"{shots}/regional.png", animations="disabled")
                 await page.locator('.side-link[data-view="overview"]').click()

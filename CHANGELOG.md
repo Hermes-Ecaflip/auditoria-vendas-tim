@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.10.2 — 25/12/2026
+
+- **Regional das lojas já vem pronta:** as 21 lojas entram com a regional certa em todos os computadores, sem preencher nada. O quadro fica fechado em Fontes de dados; "Ver ou editar" permite mudar, e "Voltar ao padrão" desfaz. Só a mudança feita fica guardada no computador. Loja nova aparece no aviso "Sem regional".
+
 ## 1.10.1 — 24/12/2026
 
 - **Pacote black é fraude** (informado pelo responsável, 24/12/2026): a venda mostra "Fraude no Thalles", com a orientação de conferir com a loja e a gestão, e tem coluna própria (FRAUDE) no documento do financeiro. Mesmas regras `2026.12.24-r29`.
