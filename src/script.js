@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.10.1";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.10.2";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -1287,29 +1287,29 @@
       documento.withoutGroup.length ? documento.withoutGroup.length + " loja(s) sem regional (informe em Fontes de dados)" : ""].filter(Boolean);
     if (missing.length) exportStatus($("#export-status").textContent + " Atenção: " + missing.join("; ") + ".");
   }
-  // Regional de cada loja: guardada só neste computador; pode ser lida de um documento pronto.
+  // Regional de cada loja: vem pronta no app; aqui fica só o que foi mudado neste computador.
   let storeGroups = {};
-  try { storeGroups = JSON.parse(localStorage.getItem("telecel-store-groups")) || {}; } catch (_) {}
-  function saveStoreGroups() {
+  try { storeGroups = Finance.changedGroups(JSON.parse(localStorage.getItem("telecel-store-groups"))); } catch (_) {}
+  function saveStoreGroups(groups) {
+    storeGroups = Finance.changedGroups(groups);
     try { localStorage.setItem("telecel-store-groups", JSON.stringify(storeGroups)); } catch (_) {}
+    renderStoreGroups();
   }
   function renderStoreGroups() {
-    const stores = new Map(Object.keys(storeGroups).map(store => [store, store]));
-    state.results.forEach(row => { if (row.store) stores.set(Finance.keyOf(row.store), Finance.keyOf(row.store)); });
-    $("#store-groups-names").innerHTML = [...new Set(Object.values(storeGroups))].sort().map(name => '<option value="' + escapeHtml(name) + '"></option>').join("");
-    $("#store-groups-list").innerHTML = [...stores.keys()].sort((a, b) => a.localeCompare(b, "pt-BR")).map(store => '<label>' + escapeHtml(store) +
-      '<input type="text" list="store-groups-names" autocomplete="off" maxlength="22" placeholder="Sem regional" data-store-group="' + escapeHtml(store) + '" value="' + escapeHtml(storeGroups[store] || "") + '"></label>').join("") ||
-      '<p>As lojas aparecem aqui depois da conferência ou ao ler um documento pronto.</p>';
+    const results = state.results.map(row => Finance.keyOf(row.store)).filter(Boolean);
+    const stores = [...new Set([...Object.keys(Finance.DEFAULT_GROUPS), ...Object.keys(storeGroups), ...results])].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    const groups = stores.map(store => [store, Finance.groupOf(storeGroups, store)]), missing = groups.filter(item => item[1] === Finance.NO_GROUP).map(item => item[0]);
+    $("#store-groups-state").textContent = missing.length ? "Sem regional: " + missing.join(", ") + ". Informe abaixo." : "As " + stores.length + " lojas já têm regional. Só mexa se alguma mudar.";
+    $("#store-groups-names").innerHTML = [...new Set(groups.map(item => item[1]))].filter(name => name !== Finance.NO_GROUP).sort().map(name => '<option value="' + escapeHtml(name) + '"></option>').join("");
+    $("#store-groups-list").innerHTML = groups.map(([store, group]) => '<label>' + escapeHtml(store) +
+      '<input type="text" list="store-groups-names" autocomplete="off" maxlength="22" placeholder="Sem regional" data-store-group="' + escapeHtml(store) + '" value="' + escapeHtml(group === Finance.NO_GROUP ? "" : group) + '"></label>').join("");
+    $("#store-groups-reset").hidden = !Object.keys(storeGroups).length;
   }
   $("#store-groups-list").addEventListener("change", event => {
     const store = event.target.dataset.storeGroup;
-    if (!store) return;
-    const group = Finance.keyOf(event.target.value);
-    event.target.value = group;
-    if (group) storeGroups[store] = group; else delete storeGroups[store];
-    saveStoreGroups();
-    $("#store-groups-names").innerHTML = [...new Set(Object.values(storeGroups))].sort().map(name => '<option value="' + escapeHtml(name) + '"></option>').join("");
+    if (store) saveStoreGroups({ ...storeGroups, [store]: Finance.keyOf(event.target.value) });
   });
+  $("#store-groups-reset").addEventListener("click", () => { saveStoreGroups({}); showToast("Regionais de volta ao padrão."); });
   $("#store-groups-file").addEventListener("change", async event => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1320,8 +1320,7 @@
       showToast("Lendo as regionais...");
       const read = Finance.readGroups(XLSX, new Uint8Array(await file.arrayBuffer())), count = Object.keys(read).length;
       if (!count) throw new Error("Não achei as colunas Filial (ou Loja) e Grupo em " + file.name + ".");
-      storeGroups = { ...storeGroups, ...read };
-      saveStoreGroups(); renderStoreGroups();
+      saveStoreGroups({ ...storeGroups, ...read });
       showToast("Regional de " + count + (count === 1 ? " loja guardada." : " lojas guardadas."));
     } catch (error) { showToast(error.message); }
   });

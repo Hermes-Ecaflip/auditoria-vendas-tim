@@ -1024,7 +1024,7 @@ Botão "Documento do financeiro" (`src/audit-finance.js`). Só informa: não mud
 - **OK no percentual:** LIBERADO, EXPRESS e NÃO EXIGE. O restante conta como pendente, inclusive FIT, como no documento original.
 - **OBS2 e perda:** só aparelho e acessório contam como perda, com problema comprovado de documentação, fidelização, plano lançado errado, linha desativada ou não localizada. AGUARDANDO CBCF e A CONFERIR não são perda.
 - **Reembolso:** soma de ADM/Price das vendas com problema de documentação. Os valores vêm da tabela da TIM ou da planilha de reembolsos.
-- **Regional:** guardada no computador (`telecel-store-groups`). Sem nenhuma regional, sai um resumo geral.
+- **Regional:** vem pronta no app (`DEFAULT_GROUPS`, desde 1.10.2). O que for editado fica só no computador (`telecel-store-groups`) e vale no lugar do padrão. Loja fora da lista e sem regional sai em RESUMO SEM REGIONAL.
 - Pacotes sem venda no Datasys ficam na aba SEM BAIXA NO DATASYS, fora dos percentuais.
 
 ## 18. Histórico local, retomada e sincronização central

@@ -99,6 +99,16 @@ test("o arquivo gravado abre com os valores, as fórmulas e as regionais", () =>
   assert.deepEqual(Finance.readGroups(XLSX, bytes), { "LOJA UM": "NORTE" }, "lê de volta só as lojas que têm regional");
 });
 
+test("as lojas já vêm com regional; o que foi mudado no computador vale no lugar", () => {
+  const [store, group] = Object.entries(Finance.DEFAULT_GROUPS)[0];
+  assert.equal(Object.keys(Finance.DEFAULT_GROUPS).length, 21);
+  assert.equal(Finance.groupOf({}, store.toLowerCase()), group);
+  assert.equal(Finance.groupOf({ [store]: "OUTRA" }, store), "OUTRA");
+  assert.equal(Finance.groupOf({ [store]: "" }, store), Finance.NO_GROUP);
+  assert.deepEqual(Finance.changedGroups({ [store]: group, "LOJA NOVA": "NORTE", "LOJA VAZIA": "" }), { "LOJA NOVA": "NORTE" }, "só guarda o que difere do padrão");
+  assert.equal(Finance.build({ results: [sale({ store })] }).sheets[0].name, "RESUMO " + group);
+});
+
 test("sem regional informada sai um resumo só; sem valores avisa; sem vendas não gera", () => {
   const built = Finance.build({ results: [sale()] });
   assert.equal(built.sheets[0].name, "RESUMO GERAL");

@@ -98,9 +98,17 @@
       pending: DOC_OK.includes(doc) ? 0 : 1, loss: NO_LOSS.includes(note) ? 0 : 1 };
   }
 
-  // ------------------------------------------------------------ 2. Regional das lojas (fica só neste computador)
+  // ------------------------------------------------------------ 2. Regional das lojas
   const NO_GROUP = "SEM REGIONAL";
-  const groupOf = (groups, store) => keyOf((groups || {})[keyOf(store)]) || NO_GROUP;
+  // Regional de fábrica: já vem pronta em todos os computadores (pedido do responsável, 25/12/2026).
+  const DEFAULT_GROUPS = Object.fromEntries(Object.entries({
+    NORTE: ["BOULEVARD SHOPPING", "CASTANHEIRA SHOPPING", "IT CENTER", "METROPOLE", "PARQUE BELEM", "PATIO BELEM", "PATIO BELEM SUBSOLO"],
+    VALOR: ["AGUAS CLARAS", "BRASILIA SHOPPING", "CONJUNTO NACIONAL 2", "CONJUNTO NACIONAL 3", "CONJUNTO NACIONAL SHOPPING", "MANHATTAN", "TERRACO SHOPPING"],
+    VOLUME: ["AGUAS LINDAS", "ALAMEDA", "GAMA SHOPPING", "JK SHOPPING", "JK SHOPPING 2", "PLANALTINA", "TAGUATINGA SHOPPING"]
+  }).flatMap(([group, stores]) => stores.map(store => [store, group])));
+  // groups: só o que foi mudado neste computador; "" tira a loja da regional de fábrica.
+  const groupOf = (groups, store) => { const key = keyOf(store); return keyOf((groups || {})[key] ?? DEFAULT_GROUPS[key]) || NO_GROUP; };
+  const changedGroups = groups => Object.fromEntries(Object.entries(groups || {}).filter(([store, group]) => keyOf(group) !== (DEFAULT_GROUPS[store] || "")));
   // Lê a regional de cada loja de um documento pronto (abas com as colunas Filial/Loja e Grupo).
   function readGroups(XLSX, bytes) {
     const names = XLSX.read(bytes, { type: "array", bookSheets: true }).SheetNames || [], base = names.filter(name => keyOf(name) === "BASE DE VENDAS");
@@ -285,5 +293,5 @@
     return { sheets, rows, missing, period, withoutGroup: [...new Set(rows.filter(row => row.group === NO_GROUP).map(row => row.store))].sort(byName), waiting: rows.filter(row => row.note === WAITING).length };
   }
 
-  return { build, readGroups, groupOf, keyOf, documentationStatus, lossNote, DOC, NO_GROUP };
+  return { build, readGroups, groupOf, changedGroups, DEFAULT_GROUPS, keyOf, documentationStatus, lossNote, DOC, NO_GROUP };
 });

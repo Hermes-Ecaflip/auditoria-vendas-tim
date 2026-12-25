@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.10.1">
+  <link rel="stylesheet" href="src/styles.css?v=1.10.2">
 </head>
 <body>
   <!-- Desenho do Both (assets/both.svg), usado pelos avatares da tela com <use>. -->
@@ -150,8 +150,11 @@
               <details class="source-note"><summary>Regras oficiais usadas na conferência</summary>Devoluções, trocas de chip e trocas de titularidade isoladas ficam fora da auditoria (aparecem só na aba Ignorados do Excel). Ativação, portabilidade, migração e troca de plano exigem pacote aprovado (green) no Thalles e fidelização no CBCF com motivo compatível iniciada em até 15 dias corridos (dia da venda = dia 1). Dependentes são conferidos no Datasys e no Thalles, sem CBCF. Express/Controle Fit e aparelho pré da aba Diversos contam como venda, sem Thalles e sem CBCF. Acessório TIM exige fidelização; Fibra é procurada no CBCF pelo CPF/CNPJ. Sem contrato só é erro depois da busca completa por GSM e CPF; falha técnica fica pendente. E-SIM, acessórios de terceiros e venda isolada de SIM pré-pago ficam fora do escopo.</details>
           </section>
 <section class="inner-panel" id="store-groups">
-              <div class="inner-heading"><div><h4>Regional das lojas</h4><p>Separa os resumos do documento do financeiro. Fica guardada neste computador</p></div><label class="outline-button" for="store-groups-file">Ler de um documento pronto</label><input id="store-groups-file" type="file" accept=".xlsx,.xlsm,.xls"></div>
-              <div class="filter-controls store-groups" id="store-groups-list"></div><datalist id="store-groups-names"></datalist>
+              <div class="inner-heading"><div><h4>Regional das lojas</h4><p id="store-groups-state"></p></div></div>
+              <details class="import-rules"><summary>Ver ou editar</summary>
+                <div class="filter-controls store-groups" id="store-groups-list"></div><datalist id="store-groups-names"></datalist>
+                <div class="store-groups-actions"><label class="outline-button" for="store-groups-file">Ler de um documento pronto</label><input id="store-groups-file" type="file" accept=".xlsx,.xlsm,.xls"><button class="outline-button" id="store-groups-reset" type="button" hidden>Voltar ao padrão</button></div>
+              </details>
             </section>
           </section>
           <section class="view-panel" data-view-panel="conferencia" hidden>
@@ -219,17 +222,17 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-ranking.js?v=1.10.1"></script>
-  <script src="src/audit-pdf.js?v=1.10.1"></script>
-  <script src="src/audit-followup.js?v=1.10.1"></script>
-  <script src="src/audit-store.js?v=1.10.1"></script>
-  <script src="src/audit-products.js?v=1.10.1"></script>
-  <script src="src/audit-match.js?v=1.10.1"></script>
-  <script src="src/audit-thales.js?v=1.10.1"></script>
-  <script src="src/audit-engine.js?v=1.10.1"></script>
-  <script src="src/audit-reimbursement.js?v=1.10.1"></script>
-  <script src="src/audit-report.js?v=1.10.1"></script>
-  <script src="src/audit-finance.js?v=1.10.1"></script>
-  <script src="src/script.js?v=1.10.1"></script>
+  <script src="src/audit-ranking.js?v=1.10.2"></script>
+  <script src="src/audit-pdf.js?v=1.10.2"></script>
+  <script src="src/audit-followup.js?v=1.10.2"></script>
+  <script src="src/audit-store.js?v=1.10.2"></script>
+  <script src="src/audit-products.js?v=1.10.2"></script>
+  <script src="src/audit-match.js?v=1.10.2"></script>
+  <script src="src/audit-thales.js?v=1.10.2"></script>
+  <script src="src/audit-engine.js?v=1.10.2"></script>
+  <script src="src/audit-reimbursement.js?v=1.10.2"></script>
+  <script src="src/audit-report.js?v=1.10.2"></script>
+  <script src="src/audit-finance.js?v=1.10.2"></script>
+  <script src="src/script.js?v=1.10.2"></script>
 </body>
 </html>
