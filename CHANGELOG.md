@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.10.1 — 24/12/2026
+
+- **Pacote black é fraude** (informado pelo responsável, 24/12/2026): a venda mostra "Fraude no Thalles", com a orientação de conferir com a loja e a gestão, e tem coluna própria (FRAUDE) no documento do financeiro. Mesmas regras `2026.12.24-r29`.
+
 ## 1.10.0 — 24/12/2026
 
 Documento do financeiro em Excel, red como anomalia definitiva e menos pendentes no CBCF. Mesmas regras `2026.12.24-r29`.

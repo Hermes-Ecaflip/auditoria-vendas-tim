@@ -1094,6 +1094,8 @@
         : row.unmatchedConclusion === "sem_pacote_thalles" ? "Sem pacote no Thalles"
         : errorText.includes("contratonaogeradonothalles") ? "Contrato não gerado no Thalles"
         // Pacote red no Thalles é anomalia definitiva, com ou sem registro de documentação (decisão do responsável, 24/12/2026).
+        // Pacote black é fraude (responsável, 24/12/2026).
+        : /(status|pacote)black(\||$)/.test(errorText) ? "Fraude no Thalles"
         : /(status|pacote)red(\||$)/.test(errorText) ? "Anomalia definitiva no Thalles"
         : errorText.includes("documentacaonaoenviada") ? "Documentação não enviada"
         : errorText.includes("pacotereprovadonothalles") ? "Pacote reprovado no Thalles" : "Reprovada na auditoria";
