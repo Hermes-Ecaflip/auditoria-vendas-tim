@@ -4,7 +4,7 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ## Aplicativo Windows
 
-**Versão do instalador: 1.11.0.**
+**Versão do instalador: 1.11.1.**
 
 - Regras de negócio completas: [`docs/REGRAS_DO_SISTEMA.md`](docs/REGRAS_DO_SISTEMA.md)
 - Bugs corrigidos e limitações: [`docs/RELATORIO_AUDITORIA_TECNICA.md`](docs/RELATORIO_AUDITORIA_TECNICA.md)
@@ -17,9 +17,9 @@ Aplicativo Windows de auditoria de vendas: cruza os relatórios **Datasys** e **
 
 ### Baixar e instalar (Windows)
 
-**[⬇️ BAIXAR E INSTALAR O TELECEL BOTH — TelecelBothSetup.exe](https://github.com/Hermes-Ecaflip/auditoria-vendas-tim/releases/latest/download/TelecelBothSetup.exe)**
+**[⬇️ BAIXAR E INSTALAR O TELECEL BOTH — TelecelBothSetup.exe](https://github.com/Hermes-Ecaflip/auditoria-vendas-Telecel/releases/latest/download/TelecelBothSetup.exe)**
 
-O link aponta para a última Release publicada. Cada Release traz também `TelecelBothSetup.exe.sha256`; confira o hash antes de instalar (`Get-FileHash TelecelBothSetup.exe -Algorithm SHA256`). Se o repositório estiver privado, é preciso estar autenticado no GitHub com acesso a ele. O Windows pede confirmação para abrir o `.exe`.
+O link aponta para a última Release publicada. Cada Release traz também `TelecelBothSetup.exe.sha256`; confira o hash antes de instalar (`Get-FileHash TelecelBothSetup.exe -Algorithm SHA256`). O instalador fica no repositório público `auditoria-vendas-Telecel`, de onde o aplicativo também busca as atualizações: depois de cada versão publicada aqui, atualize `versao.txt` lá. Com este repositório privado, o de lá precisa do segredo `CODIGO_TOKEN` (somente leitura do conteúdo deste). O Windows pede confirmação para abrir o `.exe`.
 
 O instalador abre a interface e inicia o agente local automaticamente. No primeiro uso, o próprio operador faz login no CBCF; a sessão fica no perfil Windows do operador em `%LOCALAPPDATA%\Telecel\Both\cbcf-profile`. Esse perfil nunca é enviado à API central e não deve ser copiado entre usuários. O WebView2 Runtime é pré-requisito (o instalador inclui o bootstrapper oficial).
 

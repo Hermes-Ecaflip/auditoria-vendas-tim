@@ -28,7 +28,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-REPOSITORY = "Hermes-Ecaflip/auditoria-vendas-tim"
+# Repositório público só com o instalador: o do código pode ser privado sem parar as atualizações.
+REPOSITORY = "Hermes-Ecaflip/auditoria-vendas-Telecel"
 LATEST_PAGE = f"https://github.com/{REPOSITORY}/releases/latest"
 LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPOSITORY}/releases/download/"

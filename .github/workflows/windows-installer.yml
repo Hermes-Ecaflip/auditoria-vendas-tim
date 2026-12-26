@@ -80,6 +80,7 @@ jobs:
           "sha256=$hash" >> $env:GITHUB_OUTPUT
           Write-Host "SHA-256: $hash (commit ${{ github.sha }})"
       - name: Upload installer artifact
+        if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: TelecelBothSetup-${{ steps.version.outputs.version }}-${{ github.sha }}
@@ -87,7 +88,7 @@ jobs:
             dist/installer/TelecelBothSetup.exe
             dist/installer/TelecelBothSetup.exe.sha256
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
 
   release:
     needs: build-installer
