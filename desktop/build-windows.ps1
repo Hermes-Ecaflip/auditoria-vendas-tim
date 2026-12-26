@@ -103,7 +103,7 @@ $work = Join-Path $buildRoot "pyinstaller"
 $dataFiles = @()
 foreach ($file in @(
   "index.html", "apresentacao.html",
-  "src/script.js", "src/styles.css", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-store.js", "src/audit-engine.js", "src/audit-report.js", "src/audit-followup.js", "src/audit-ranking.js", "src/audit-pdf.js", "src/audit-reimbursement.js", "src/audit-finance.js",
+  "src/script.js", "src/styles.css", "src/audit-products.js", "src/audit-match.js", "src/audit-thales.js", "src/audit-store.js", "src/audit-engine.js", "src/audit-report.js", "src/audit-followup.js", "src/audit-ranking.js", "src/audit-pdf.js", "src/audit-reimbursement.js", "src/audit-finance.js", "src/audit-mail.js",
   "assets/telecel-logo.jpg", "assets/telecel-logo.png", "assets/telecel-logo.svg", "assets/both.svg",
   "vendor/xlsx-js-style.bundle.js", "vendor/SHEETJS-LICENSE.txt", "vendor/XLSX-JS-STYLE-LICENSE.txt"
 )) {
@@ -122,7 +122,7 @@ $dataFiles += @(
 $pyInstallerArgs = @(
   "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
   "--name", "TelecelBoth", "--paths", (Join-Path $repo "both-local"), "--paths", $PSScriptRoot,
-  "--hidden-import", "agent", "--hidden-import", "static_server", "--hidden-import", "updater", "--hidden-import", "notifier", "--hidden-import", "graphics", "--collect-all", "fastapi", "--collect-all", "uvicorn",
+  "--hidden-import", "agent", "--hidden-import", "static_server", "--hidden-import", "updater", "--hidden-import", "notifier", "--hidden-import", "store_mail", "--hidden-import", "graphics", "--collect-all", "fastapi", "--collect-all", "uvicorn",
   "--collect-all", "playwright", "--collect-all", "webview",
   "--exclude-module", "webview.platforms.android", "--exclude-module", "webview.platforms.cocoa",
   "--exclude-module", "webview.platforms.gtk", "--exclude-module", "webview.platforms.qt",

@@ -20,6 +20,7 @@ import webview
 
 import graphics
 import notifier
+import store_mail
 import updater
 
 
@@ -88,6 +89,10 @@ class DesktopApi:
         except Exception as exc:  # noqa: BLE001 - o aviso é um extra; a auditoria segue
             logging.getLogger("telecel-both").warning("Aviso do Windows não mostrado: %s", type(exc).__name__)
             return False
+
+    # Envia as planilhas de erros das lojas pelo Outlook deste computador (ver store_mail).
+    def send_store_emails(self, messages: list) -> dict[str, object]:
+        return store_mail.send(messages)
 
     # Botão "Atualizar agora": inicia a instalação e fecha o app, que o instalador reabre.
     def install_update(self) -> bool:

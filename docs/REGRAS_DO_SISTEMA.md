@@ -6,6 +6,8 @@
 
 **Última revisão deste documento:** 14/12/2026.
 
+> **Versão 1.11.0 (mesmas regras `r29`, 26/12/2026):** e-mail automático dos erros para as lojas pelo Outlook clássico (`src/audit-mail.js` e `desktop/store_mail.py`). Vão todos os erros, inclusive fraude (black), com motivo e o que fazer; pendente não vai. Só quando a auditoria termina, só o que é novo e só com a opção ligada no computador. Os endereços não ficam no código.
+>
 > **Versão 1.10.1 (mesmas regras `r29`, 24/12/2026):** pacote **black** é fraude: a venda mostra "Fraude no Thalles" (erro) e sai como FRAUDE no documento do financeiro. Continua valendo o pacote liberado (green) que bate com a venda.
 >
 > **Versão 1.10.0 (mesmas regras `r29`, decisões do responsável de 24/12/2026):** pacote **red** é "Anomalia definitiva no Thalles", mesmo com registro de documentação não enviada. No CBCF: mesma linha com contratos encerrados e um só ativo, vale o ativo; portabilidade também procura o número portado; cliente com vários contratos de Fibra, todos lidos e nenhum com a fidelização no prazo, não fica mais pendente (erro, ou prazo aberto). Documento do financeiro: ver 17.1.

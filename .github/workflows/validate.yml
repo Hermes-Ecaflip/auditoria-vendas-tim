@@ -55,6 +55,8 @@ jobs:
         run: node tests/test_reembolso.js
       - name: Testar documento do financeiro
         run: node tests/test_financeiro.js
+      - name: Testar e-mail das lojas
+        run: node tests/test_email_lojas.js
       - name: Test correction follow-up, comparison and 15-day agenda
         run: node tests/test_acompanhamento.js
 
@@ -70,5 +72,7 @@ jobs:
         run: python tests/ui_followup_smoke.py
       - name: UI smoke test (TIM reimbursement)
         run: python tests/ui_reembolso_smoke.py
+      - name: UI smoke test (store e-mails, Outlook simulated)
+        run: python tests/ui_email_smoke.py
       - name: CBCF robot against simulated pages
         run: python tests/cbcf_telas_smoke.py

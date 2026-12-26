@@ -293,5 +293,5 @@
     return { sheets, rows, missing, period, withoutGroup: [...new Set(rows.filter(row => row.group === NO_GROUP).map(row => row.store))].sort(byName), waiting: rows.filter(row => row.note === WAITING).length };
   }
 
-  return { build, readGroups, groupOf, changedGroups, DEFAULT_GROUPS, keyOf, documentationStatus, lossNote, DOC, NO_GROUP };
+  return { build, readGroups, groupOf, changedGroups, DEFAULT_GROUPS, sheetOf, STYLE, keyOf, documentationStatus, lossNote, DOC, NO_GROUP };
 });
