@@ -204,7 +204,7 @@ async def run() -> None:
                 # Ranking, cobrança e PDF: a tela inteira, da lista ao texto copiado.
                 await page.locator('.side-link[data-view="ranking"]').click()
                 line = await text(".rank-line")
-                assert "Loja Teste" in line and "2 erros" in line and "40% de 5 vendas" in line and "Sem pacote no Thalles (2)" in line, line
+                assert "Loja Teste" in line and "2 erros" in line and "40% de 5 vendas" in line and "Documentação não enviada (2)" in line, line
                 await page.locator('[data-ranking-field="person"]').click()
                 assert (await text(".rank-line")).startswith("Ana Teste"), await text(".rank-line")
                 await page.locator("#ranking-scope").select_option("2026-12")

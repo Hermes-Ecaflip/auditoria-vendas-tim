@@ -28,7 +28,7 @@ test("status da documentação usa as palavras do documento original", () => {
   assert.equal(docOf(sale({ status: "red", errors: ["Documentação não enviada (registrada no Thalles; pacote red)"] })), "ANOMALIA DEFINITIVA");
   assert.equal(docOf(sale({ status: "black", errors: ["Pacote reprovado no Thalles: status black"] })), "FRAUDE");
   assert.equal(docOf(sale({ status: "DISABLED" })), "PACOTE INATIVADO");
-  assert.equal(docOf(sale({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Sem pacote no Thalles"] })), "DOC. NÃO ENVIADA");
+  assert.equal(docOf(sale({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Documentação não enviada"] })), "DOC. NÃO ENVIADA");
   assert.equal(docOf(sale({ thalles: false, transactionMatched: false, auditPath: "datasys_only", datasysOnlyReason: "plano_express_fit", plan: "TIM CONTROLE PRO EXPRESS" })), "EXPRESS");
   assert.equal(docOf(sale({ thalles: false, transactionMatched: false, auditPath: "datasys_only", datasysOnlyReason: "plano_express_fit", plan: "TIM CONTROLE FIT MENSAL 1.0", operation: "ATIVAÇÃO EXPRESS" })), "FIT");
   assert.equal(docOf(sale({ duplicateOccurrence: true })), "VENDA DUPLICADA");
@@ -53,7 +53,7 @@ test("OBS2 junta documentação e fidelização; só aparelho e acessório conta
   assert.deepEqual(note(device({ ...noFidelity, eligibleKind: "acessorio_tim" })), ["ACESSÓRIO NÃO FIDELIZADO", 1]);
   assert.deepEqual(note(device({ cbcfSaleCheck: { status: "contract_cancelled" } })), ["LINHA DESATIVADA", 1]);
   assert.deepEqual(note(device({ cbcfSaleCheck: { status: "no_contract_found" } })), ["LINHA NÃO LOCALIZADA", 1]);
-  assert.deepEqual(note(device({ ...noFidelity, thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Sem pacote no Thalles"] })), ["DOC. NÃO ENVIADA E APARELHO NÃO FIDELIZADO", 1]);
+  assert.deepEqual(note(device({ ...noFidelity, thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Documentação não enviada"] })), ["DOC. NÃO ENVIADA E APARELHO NÃO FIDELIZADO", 1]);
   assert.deepEqual(note(device({ cbcfRequired: false, cbcfSaleCheck: { status: "not_required" } })), ["OK", 0], "aparelho em linha dependente não precisa de fidelidade");
 });
 
@@ -61,7 +61,7 @@ const cell = (sheet, ref) => sheet[ref]?.v;
 const line = (sheet, r, columns) => columns.split("").map(c => cell(sheet, c + r));
 
 test("resumos por regional, reembolso, perda e percentual; totais são fórmulas ligadas à base", () => {
-  const missing = device({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Sem pacote no Thalles"], saleDate: "20/12/2026" });
+  const missing = device({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Documentação não enviada"], saleDate: "20/12/2026" });
   const loose = device(noFidelity), other = sale({ store: "LOJA DOIS", seller: "Vendedor B" }), none = sale({ datasys: false, transactionMatched: false, unmatchedConclusion: "nao_lancada_datasys", errors: ["Não lançada"] });
   const reimbursement = { entries: [1], bySale: new Map([money(missing.id, 100.5, -200), money(loose.id, 50, -30)]) };
   const built = Finance.build({ results: [sale(), sale(), missing, loose, other, none], reimbursement, groups: { "LOJA UM": "Norte", "LOJA DOIS": "Valor" } });

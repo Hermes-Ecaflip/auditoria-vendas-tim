@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 1.11.0 — 26/12/2026
+
+- **E-mail das lojas:** ao terminar a auditoria, cada loja recebe pelo Outlook do Windows um e-mail só com as vendas com erro dela: resumo por motivo, cada venda com o erro e o que fazer, e a planilha Excel anexa (com CPF, IMEI, pedido e ID do pacote). Pendente não vai; fraude (black) vai.
+- **Não repete:** só sai e-mail quando a loja tem erro novo ou com motivo diferente; os novos vão em amarelo. Venda corrigida sai da lista.
+- **Fica em Ranking e cobrança:** lista de e-mails (lida de um Excel ou digitada), opção "Enviar sozinho" ligada uma vez no computador da auditoria, "Enviar agora", "Enviar teste para mim" e "Ver planilha" de cada loja. Os endereços ficam só no computador, nunca no código.
+- **Proteções:** auditoria interrompida, pausada ou antiga não envia. Loja sem e-mail, ou sem nenhuma venda no Datasys importado, não recebe e aparece no aviso. Precisa do Outlook clássico conectado; o app não pede nem guarda senha.
+- **Venda sem pacote no Thalles agora é "Documentação não enviada"** (decisão do responsável, 26/12/2026), na tela, nos relatórios e no e-mail. Continua sendo erro.
+
 ## 1.10.2 — 25/12/2026
 
 - **Regional das lojas já vem pronta:** as 21 lojas entram com a regional certa em todos os computadores, sem preencher nada. O quadro fica fechado em Fontes de dados; "Ver ou editar" permite mudar, e "Voltar ao padrão" desfaz. Só a mudança feita fica guardada no computador. Loja nova aparece no aviso "Sem regional".

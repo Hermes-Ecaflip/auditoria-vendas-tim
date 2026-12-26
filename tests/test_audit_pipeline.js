@@ -230,12 +230,12 @@ test("R16", "Sem par: fora do período sai; sem pacote é erro; candidato que n�
   const audit = Engine.runAudit({ datasysSheet: { matrix: ds }, thallesSheets: [{ matrix: th }] });
   assert.equal(reasons(audit).fora_do_periodo, 1, "pacote de 18/11 fora do período 02–10/12");
   const noPackage = audit.results.find(row => row.customer === "Sem pacote");
-  assert.equal(Engine.resultState(noPackage, {}).label, "Sem pacote no Thalles");
+  assert.equal(Engine.resultState(noPackage, {}).label, "Documentação não enviada");
   // Mesmo GSM/CPF dos dois lados, mas plano e data diferentes: não há vínculo. Decisão do responsável (17/12/2026):
   // venda sem pacote no Thalles e pacote sem venda no Datasys são erro.
   const ambiguous = audit.results.filter(row => row.customer === "Ambíguo");
   assert.equal(ambiguous.length, 2);
-  assert.deepEqual(ambiguous.map(row => Engine.resultState(row, {}).label).sort(), ["Não lançada no Datasys", "Sem pacote no Thalles"]);
+  assert.deepEqual(ambiguous.map(row => Engine.resultState(row, {}).label).sort(), ["Documentação não enviada", "Não lançada no Datasys"]);
 });
 // ---- Correções do relatório real nº 2 (dados sintéticos com o mesmo formato) ----
 const DS2 = ["GSM", "Número Ordem Siebel", "Data Pedido", "Modalidade Venda", "Plano Habilitação", "Filial", "CPF Cliente", "Nome Cliente", "Contrato", "Fone Cliente", "Tipo Produto", "Grupo Estoque", "Cod Produto", "Serial"];
@@ -269,7 +269,7 @@ test("N2", "Thalles com 'Data da Transação' vazia usa 'Data de Criação'; ven
   assert.equal(Engine.resultState(before, {}).label, "Fora do período do Thalles");
   assert.equal(before.documentationMissing, false, "contrato não procurado num relatório que não cobre a data");
   assert.deepEqual(audit.sourceSummary.thallesPeriod, { start: "2026-11-10", end: "2026-11-20" }, "período pela data de criação, não pela transação isolada de 31/10");
-  assert.equal(Engine.resultState(byCustomer(audit, "Dentro do período")[0], {}).label, "Sem pacote no Thalles");
+  assert.equal(Engine.resultState(byCustomer(audit, "Dentro do período")[0], {}).label, "Documentação não enviada");
 });
 test("N3", "Protocolo do Thalles digitado no campo Contrato do Datasys vira a chave de vínculo", () => {
   const audit = audit2(
@@ -311,7 +311,7 @@ test("N6", "Pacote Thalles combinado (migração + troca de chip) continua no es
   assert.notEqual(row.mergeMethod, "unmatched");
   assert.equal(require("../src/audit-match.js").isChipSwapOperation({ operation: "trc_chip" }), true, "troca de chip pura continua fora");
 });
-test("N7", "Sem pacote livre e o pacote do cliente no mesmo dia já comprova outra venda: erro Sem pacote no Thalles (decisão de 17/12/2026)", () => {
+test("N7", "Sem pacote livre e o pacote do cliente no mesmo dia já comprova outra venda: erro Documentação não enviada (decisão de 17/12/2026)", () => {
   const audit = audit2(
     [["61990000110", "2026800000110", "2026-11-12", "PORTABILIDADE CONTROLE", "TIM CONTROLE SMART 9.0", "LOJA CENTRO", "90000000300", "Mesmo atendimento", "", "", "", "", "", ""],
      ["", "2026800000111", "2026-11-12", "ACESSÓRIOS TIM", "", "LOJA CENTRO", "90000000300", "Mesmo atendimento", "", "", "AC", "ACESSORIOS TIM", "4014927", ""],
@@ -319,7 +319,7 @@ test("N7", "Sem pacote livre e o pacote do cliente no mesmo dia já comprova out
     [["61990000110", "90000000300", "95110", "ativ_cont_fat", "TIM Controle Smart 9 0", "green", "C1", "2026800000110", "", "12/11/2026 10:00", "12112026"],
      ["61990000150", "90000000500", "95111", "trc_plano", "TIM Black 2 0", "green", "C1", "2026900000950", "", "10/11/2026 10:00", "10112026"]]);
   const accessory = byCustomer(audit, "Mesmo atendimento").find(row => row.mergeMethod === "unmatched");
-  assert.equal(Engine.resultState(accessory, {}).label, "Sem pacote no Thalles");
+  assert.equal(Engine.resultState(accessory, {}).label, "Documentação não enviada");
   assert.equal(accessory.missingRecordFrom, "pacote_vinculado_outra_venda");
   assert.equal(byCustomer(audit, "Seguro").length, 0, "garantia/seguro fica fora da auditoria");
   assert.equal(audit.sourceSummary.ignoredReasons.garantia_seguro, 1);
@@ -333,11 +333,11 @@ test("N8", "Garantia/seguro (empresa parceira) fica fora da auditoria; troca de 
     ["61990000123", "1-4", "2026-11-12", "TROCA DE APARELHO", "TIM BLACK 2.0", "LOJA CENTRO", "90000000100", "D", "", "", "AP", "APARELHOS", "", "350000035643804"]], "Datasys", "rel").rows;
   assert.deepEqual(rows.map(Match.scopeExclusionReason), ["garantia_seguro", "garantia_seguro", "troca_chip", ""]);
 });
-test("R10", "Dependente só no Datasys (sem nenhum pacote no Thalles) é erro 'Sem pacote no Thalles'", () => {
+test("R10", "Dependente só no Datasys (sem nenhum pacote no Thalles) é erro 'Documentação não enviada'", () => {
   const s = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });
   const audit = run([s]);
   assert.equal(category(audit, only(audit, s)), "error");
-  assert.equal(Engine.resultState(only(audit, s), {}).label, "Sem pacote no Thalles");
+  assert.equal(Engine.resultState(only(audit, s), {}).label, "Documentação não enviada");
 });
 // Regra oficial 2.2: Express/Controle Fit contam como venda (só Datasys), sem Thalles e sem CBCF.
 // O pacote do Thalles, quando existe, não é usado: fica na lista de ignorados com o motivo.

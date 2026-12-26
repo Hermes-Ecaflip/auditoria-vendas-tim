@@ -13,7 +13,7 @@
     if (xlsxLoadPromise) return xlsxLoadPromise;
     xlsxLoadPromise = new Promise((resolve, reject) => {
       const library = document.createElement("script");
-      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.10.2";
+      library.src = "./vendor/xlsx-js-style.bundle.js?v=1.11.0";
       library.async = true;
       library.onload = () => window.XLSX
         ? resolve(window.XLSX)
@@ -543,6 +543,7 @@
   const Engine = window.TelecelAuditEngine;
   const Report = window.TelecelAuditReport;
   const Finance = window.TelecelAuditFinance;
+  const Mail = window.TelecelAuditMail;
   const Followup = window.TelecelAuditFollowup;
   const Ranking = window.TelecelAuditRanking;
   const Reimbursement = window.TelecelAuditReimbursement;
@@ -1039,7 +1040,7 @@
     renderIssues();
     renderFollowup();
     renderAgenda();
-    if (!$('[data-view-panel="ranking"]').hidden) renderRanking();
+    if (!$('[data-view-panel="ranking"]').hidden) { renderRanking(); renderStoreMail(); }
     updateChart(state.results);
     renderImportPanel();
     const count = $("#sidebar-error-count");
@@ -1530,6 +1531,7 @@
       setBothState("done", counts.pending ? "CONFERÊNCIA CONCLUÍDA — " + counts.pending + " PENDÊNCIA(S) PARA REVISAR" : "CONFERÊNCIA CONCLUÍDA",
         counts.pending ? "BOT CONCLUÍDO · REVISÃO PENDENTE" : "BOT CONCLUÍDO");
       notifyAuditDone(counts);
+      autoSendStoreMail();
       return;
     }
     if (!bothAuthenticated) throw new Error("Autenticação CBCF pendente.");
@@ -1633,6 +1635,7 @@
       state.auditStatus = finalAuditStatus(counts.pending); await persistAudit(); updateResumeButton();
       renderProgress();
       notifyAuditDone(counts);
+      autoSendStoreMail();
     } catch (error) {
       if (!isCurrent()) return;
       state.cbcfRun = { ...(state.cbcfRun || {}), running: false };
@@ -1730,7 +1733,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    if (view === "ranking") renderRanking();
+    if (view === "ranking") { renderRanking(); renderStoreMail(); }
     if (view === "fontes") renderStoreGroups();
   }
   document.addEventListener("click", event => {
@@ -2042,6 +2045,112 @@
   $("#charge-copy").addEventListener("click", () => copyCharge(false));
   $("#charge-mark").addEventListener("click", () => copyCharge(true));
   $("#charge-close").addEventListener("click", () => chargeDialog.close());
+
+  // E-MAIL DAS LOJAS (regras em audit-mail.js; envio pelo Outlook em desktop/store_mail.py) ----------------------------
+  // Endereços, opção de envio automático e o que já foi enviado ficam só neste computador.
+  const mailStore = { emails: {}, auto: false, sent: {}, last: {} };
+  try { Object.assign(mailStore, JSON.parse(localStorage.getItem("telecel-store-mail")) || {}); } catch (_) {}
+  function saveStoreMail() {
+    try { localStorage.setItem("telecel-store-mail", JSON.stringify(mailStore)); } catch (_) {}
+    renderStoreMail();
+  }
+  let mailSending = false, mailNotice = "", mailNoticeAudit = null;
+  const mailPlan = () => Mail.build({ results: state.results, cbcfByGsm: state.cbcfByGsm, auditCreatedAt: state.auditCreatedAt, emails: mailStore.emails, sent: mailStore.sent });
+  const mailApi = () => typeof window.pywebview?.api?.send_store_emails === "function" ? window.pywebview.api : null;
+  const mailAllowed = () => state.results.length > 0 && !state.readOnlyHistory && !state.cbcfRun?.running && !mailSending;
+  const mailCount = (count, one, many) => count + " " + (count === 1 ? one : many);
+  function renderStoreMail() {
+    if ($('[data-view-panel="ranking"]').hidden) return;
+    if (mailNoticeAudit !== state.auditId && !mailSending) mailNotice = ""; // o resultado do envio é da auditoria anterior
+    const plan = mailPlan(), rows = new Map(plan.stores.map(item => [item.store, item]));
+    const fresh = plan.ready.reduce((sum, item) => sum + item.fresh, 0), without = plan.stores.filter(item => item.blocked);
+    $("#store-mail-auto").checked = mailStore.auto;
+    $("#store-mail-send").disabled = !mailAllowed() || !plan.ready.length;
+    $("#store-mail-send").textContent = mailSending ? "Enviando..." : plan.ready.length ? "Enviar agora para " + mailCount(plan.ready.length, "loja", "lojas") : "Enviar agora";
+    $("#store-mail-test").disabled = !mailAllowed() || !plan.stores.length;
+    $("#store-mail-state").textContent = [mailNotice || (!state.results.length ? "Manda para cada loja um Excel com os erros dela e o motivo" : state.readOnlyHistory ? "Auditoria antiga: só consulta" :
+      fresh ? mailCount(fresh, "erro novo", "erros novos") + " para enviar" : "Nenhum erro novo para enviar"),
+      without.length ? "Não vai para: " + without.map(item => item.store + " (" + item.blocked + ")").join(", ") : "",
+      plan.noStore ? mailCount(plan.noStore, "erro sem loja identificada", "erros sem loja identificada") : ""].filter(Boolean).join(". ") + ".";
+    if ($("#store-mail-list").contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    const stores = [...new Set([...Object.keys(Finance.DEFAULT_GROUPS), ...Object.keys(mailStore.emails), ...rows.keys()])].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    $("#store-mail-list").innerHTML = stores.map(store => {
+      const item = rows.get(store), last = mailStore.last[store];
+      return '<div class="store-mail-row"><label>' + escapeHtml(store) + '<input type="email" autocomplete="off" spellcheck="false" placeholder="Sem e-mail" data-store-mail="' + escapeHtml(store) + '" value="' + escapeHtml(mailStore.emails[store] || "") + '"></label><small>' +
+        [item ? mailCount(item.rows.length, "erro", "erros") + (item.fresh ? ", " + mailCount(item.fresh, "novo", "novos") : "") : "Sem erros", last ? "enviado em " + new Date(last).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""].filter(Boolean).join(" · ") + '</small>' +
+        (item ? '<button type="button" class="outline-button" data-store-sheet="' + escapeHtml(store) + '">Ver planilha</button>' : "") + '</div>';
+    }).join("");
+  }
+  function mailFinished(text, quiet) {
+    mailNotice = text; mailNoticeAudit = state.auditId;
+    renderStoreMail();
+    showToast(text + ".");
+    if (quiet) notifyDesktop("E-mail das lojas", text + ".");
+  }
+  // test: manda uma planilha para a própria conta do Outlook, sem marcar nada como enviado.
+  async function sendStoreMail({ auto = false, test = false } = {}) {
+    if (!mailAllowed()) return;
+    const plan = mailPlan(), items = test ? plan.stores.slice(0, 1) : plan.ready, results = state.results;
+    if (!items.length) { if (!auto) mailFinished("Nenhum erro novo para enviar"); return; }
+    const api = mailApi();
+    if (!api) { mailFinished("O envio só funciona no aplicativo instalado no Windows, com o Outlook", auto); return; }
+    mailSending = true; mailNotice = "Enviando pelo Outlook"; renderStoreMail();
+    let text = "";
+    try {
+      await ensureXlsx();
+      const answer = await api.send_store_emails(items.map(item => ({ ...Mail.message(item, auditDay()), to: test ? "" : item.email, test,
+        content: XLSX.write(Mail.workbook(XLSX, item), { bookType: "xlsx", type: "base64", compression: true }) })));
+      const done = items.filter((_, index) => answer?.sent?.[index] === true), missing = items.filter(item => !done.includes(item));
+      if (!test && done.length) {
+        const now = new Date().toISOString();
+        done.forEach(item => { mailStore.sent[item.store] = Mail.sentRecord(item, mailStore.sent[item.store], results); mailStore.last[item.store] = now; });
+        const charged = done.flatMap(item => item.rows.map(row => row.row)).filter(row => ["a_corrigir", "nao_confirmado"].includes(followupOf(row)));
+        if (charged.length) storeFollowups(charged.map(row => Followup.updateFollowup(row, { status: "cobrado", confirm: true }, now)));
+      }
+      text = [test ? (done.length ? "Teste entregue ao Outlook: confira a sua caixa de entrada" : "") : done.length ? "Entregue ao Outlook para " + mailCount(done.length, "loja", "lojas") : "",
+        missing.length ? "Não enviado" + (test ? "" : ": " + missing.map(item => item.store).join(", ")) + ". " + String(answer?.message || "O Outlook não aceitou o envio").replace(/\.$/, "") : ""].filter(Boolean).join(". ");
+    } catch (error) { text = "E-mails não enviados: " + String(error?.message || error).replace(/\.$/, ""); }
+    mailSending = false;
+    saveStoreMail(); renderRows(); renderFollowup();
+    mailFinished(text, auto);
+  }
+  // Ao terminar a auditoria. Auditoria antiga retomada não envia sozinha: a mais nova pode já ter a venda corrigida.
+  function autoSendStoreMail() {
+    if (!mailStore.auto || state.summaries.some(audit => audit.id !== state.auditId && audit.createdAt > state.auditCreatedAt)) { renderStoreMail(); return; }
+    window.setTimeout(() => sendStoreMail({ auto: true }), 0); // depois que a consulta liberar a tela
+  }
+  $("#store-mail-auto").addEventListener("change", event => { mailStore.auto = event.target.checked; saveStoreMail(); });
+  $("#store-mail-send").addEventListener("click", () => {
+    const plan = mailPlan(), total = plan.ready.reduce((sum, item) => sum + item.rows.length, 0);
+    if (window.confirm("Enviar " + mailCount(total, "venda com erro", "vendas com erro") + " para " + mailCount(plan.ready.length, "loja", "lojas") + "?")) sendStoreMail();
+  });
+  $("#store-mail-test").addEventListener("click", () => sendStoreMail({ test: true }));
+  $("#store-mail-list").addEventListener("change", event => {
+    const store = event.target.dataset.storeMail, value = event.target.value.trim().toLowerCase();
+    if (!store) return;
+    if (value && !Mail.validEmail(value)) { showToast("E-mail inválido: " + value); event.target.value = mailStore.emails[store] || ""; return; }
+    if (value) mailStore.emails[store] = value; else delete mailStore.emails[store];
+    mailNotice = ""; saveStoreMail();
+  });
+  $("#store-mail-list").addEventListener("click", async event => {
+    const button = event.target.closest("[data-store-sheet]"), item = button && mailPlan().stores.find(entry => entry.store === button.dataset.storeSheet);
+    if (!item) return;
+    try { await ensureXlsx(); await saveWorkbook(Mail.workbook(XLSX, item), Mail.message(item, auditDay()).filename); } catch (error) { showToast(error.message); }
+  });
+  $("#store-mail-file").addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      Engine.validateUploadFile(file);
+      await ensureXlsx();
+      const read = Mail.readList(XLSX, new Uint8Array(await file.arrayBuffer())), count = Object.keys(read.emails).length;
+      if (!count) throw new Error("Não achei as colunas Loja e E-mail em " + file.name + ".");
+      Object.assign(mailStore.emails, read.emails);
+      mailNotice = ""; saveStoreMail();
+      showToast(mailCount(count, "e-mail guardado", "e-mails guardados") + "." + (read.skipped.length ? " Sem e-mail: " + read.skipped.join(", ") + "." : ""));
+    } catch (error) { showToast(error.message); }
+  });
 
   // Resumo de uma página para a gerência: só totais, lojas e vendedores, sem nenhum dado de cliente.
   function exportSummaryPdf() {

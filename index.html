@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/styles.css?v=1.10.2">
+  <link rel="stylesheet" href="src/styles.css?v=1.11.0">
 </head>
 <body>
   <!-- Desenho do Both (assets/both.svg), usado pelos avatares da tela com <use>. -->
@@ -139,6 +139,16 @@
               <p class="followup-note rank-note" id="ranking-note" hidden></p>
               <div id="ranking-list"><div class="empty-state">Importe os relatórios para ver o ranking.</div></div>
             </section>
+<section class="inner-panel" id="store-mail">
+              <div class="inner-heading"><div><h4>E-mail das lojas</h4><p id="store-mail-state" role="status"></p></div><button type="button" class="outline-button" id="store-mail-send" disabled>Enviar agora</button></div>
+              <div class="store-mail-body">
+                <label class="policy-toggle"><input type="checkbox" id="store-mail-auto"> Enviar sozinho quando a auditoria terminar, neste computador</label>
+                <details class="import-rules"><summary>Lojas e e-mails</summary>
+                  <div class="store-groups-actions"><label class="outline-button" for="store-mail-file">Ler lista de e-mails</label><input id="store-mail-file" type="file" accept=".xlsx,.xls,.csv"><button type="button" class="outline-button" id="store-mail-test" disabled>Enviar teste para mim</button></div>
+                  <div class="store-mail-list" id="store-mail-list"></div>
+                </details>
+              </div>
+            </section>
           </section>
           <section class="view-panel" data-view-panel="fontes" hidden>
 <section class="inner-panel" id="fontes">
@@ -222,17 +232,18 @@
     <span>Auditoria de Vendas TIM · Grupo Telecel<span id="app-version"></span></span>
     <a class="manager-link" href="apresentacao.html">Visão para gestão</a>
   </footer>
-  <script src="src/audit-ranking.js?v=1.10.2"></script>
-  <script src="src/audit-pdf.js?v=1.10.2"></script>
-  <script src="src/audit-followup.js?v=1.10.2"></script>
-  <script src="src/audit-store.js?v=1.10.2"></script>
-  <script src="src/audit-products.js?v=1.10.2"></script>
-  <script src="src/audit-match.js?v=1.10.2"></script>
-  <script src="src/audit-thales.js?v=1.10.2"></script>
-  <script src="src/audit-engine.js?v=1.10.2"></script>
-  <script src="src/audit-reimbursement.js?v=1.10.2"></script>
-  <script src="src/audit-report.js?v=1.10.2"></script>
-  <script src="src/audit-finance.js?v=1.10.2"></script>
-  <script src="src/script.js?v=1.10.2"></script>
+  <script src="src/audit-ranking.js?v=1.11.0"></script>
+  <script src="src/audit-pdf.js?v=1.11.0"></script>
+  <script src="src/audit-followup.js?v=1.11.0"></script>
+  <script src="src/audit-store.js?v=1.11.0"></script>
+  <script src="src/audit-products.js?v=1.11.0"></script>
+  <script src="src/audit-match.js?v=1.11.0"></script>
+  <script src="src/audit-thales.js?v=1.11.0"></script>
+  <script src="src/audit-engine.js?v=1.11.0"></script>
+  <script src="src/audit-reimbursement.js?v=1.11.0"></script>
+  <script src="src/audit-report.js?v=1.11.0"></script>
+  <script src="src/audit-finance.js?v=1.11.0"></script>
+  <script src="src/audit-mail.js?v=1.11.0"></script>
+  <script src="src/script.js?v=1.11.0"></script>
 </body>
 </html>
