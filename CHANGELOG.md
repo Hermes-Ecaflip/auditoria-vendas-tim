@@ -6,6 +6,7 @@
 - **Não repete:** só sai e-mail quando a loja tem erro novo ou com motivo diferente; os novos vão em amarelo. Venda corrigida sai da lista.
 - **Fica em Ranking e cobrança:** lista de e-mails (lida de um Excel ou digitada), opção "Enviar sozinho" ligada uma vez no computador da auditoria, "Enviar agora", "Enviar teste para mim" e "Ver planilha" de cada loja. Os endereços ficam só no computador, nunca no código.
 - **Proteções:** auditoria interrompida, pausada ou antiga não envia. Loja sem e-mail, ou sem nenhuma venda no Datasys importado, não recebe e aparece no aviso. Precisa do Outlook clássico conectado; o app não pede nem guarda senha.
+- **Venda sem pacote no Thalles agora é "Documentação não enviada"** (decisão do responsável, 26/12/2026), na tela, nos relatórios e no e-mail. Continua sendo erro.
 
 ## 1.10.2 — 25/12/2026
 

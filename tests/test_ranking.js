@@ -10,18 +10,18 @@ const DAY1 = "2026-12-05T12:00:00.000Z", DAY2 = "2026-12-20T12:00:00.000Z";
 const sale = (n, category, extra = {}) => ({
   id: "d" + n, customer: "CLIENTE FICTICIO " + n, gsm: "619000010" + String(n).padStart(2, "0"), cpfCnpj: "111111111" + String(n).padStart(2, "0"), contract: "700000" + String(n).padStart(2, "0"),
   imei: "350000000000" + String(n).padStart(3, "0"), store: "LOJA A", seller: "ANA TESTE", saleDate: "2026-12-0" + (n % 9 + 1), protocol: "", operation: "Ativação", primaryOperation: "Ativação",
-  transactionMatched: true, greenConfirmed: true, errors: category === "error" ? ["Sem pacote no Thalles: detalhe " + n] : [],
+  transactionMatched: true, greenConfirmed: true, errors: category === "error" ? ["Documentação não enviada: detalhe " + n] : [],
   useFrozenState: true, frozenState: { category, label: category === "error" ? "Reprovada" : category === "pending" ? "Aguardando CBCF" : "Liberada" },
   sourceEvidence: { datasys: [{ order: "PV-90" + n }], thalles: [] }, ...extra
 });
-const fields = (person, store, category, saleDate, reasons = ["Sem pacote no Thalles"], probable = false) => ({ person, store, category, saleDate, probable, reasons: category === "error" ? reasons : [] });
+const fields = (person, store, category, saleDate, reasons = ["Documentação não enviada"], probable = false) => ({ person, store, category, saleDate, probable, reasons: category === "error" ? reasons : [] });
 
 const tests = {
   "conta vendas, erros, motivo mais comum e semanas por loja e por vendedor"() {
-    const sales = [fields("ANA", "LOJA A", "error", "2026-12-01"), fields("ANA", "LOJA A", "error", "2026-12-08", ["GSM diverge", "Sem pacote no Thalles"]), fields("ANA", "LOJA A", "released", "2026-12-08"),
+    const sales = [fields("ANA", "LOJA A", "error", "2026-12-01"), fields("ANA", "LOJA A", "error", "2026-12-08", ["GSM diverge", "Documentação não enviada"]), fields("ANA", "LOJA A", "released", "2026-12-08"),
       fields("BIA", "LOJA B", "pending", "2026-12-06"), fields("BIA", "LOJA B", "error", "2026-12-07", ["GSM diverge"])];
     const [first, second] = R.rank(sales, "person");
-    assert.deepEqual([first.name, first.total, first.error, first.released, first.topReason, first.topCount, first.store], ["ANA", 3, 2, 1, "Sem pacote no Thalles", 2, "LOJA A"]);
+    assert.deepEqual([first.name, first.total, first.error, first.released, first.topReason, first.topCount, first.store], ["ANA", 3, 2, 1, "Documentação não enviada", 2, "LOJA A"]);
     assert.deepEqual([second.name, second.pending, second.error], ["BIA", 1, 1]);
     // 06/12/2026 é domingo (semana de 30/11) e 07/12 é segunda (semana seguinte).
     assert.deepEqual(second.weeks.map(week => [week.start, week.end, week.error, week.total]), [["2026-11-30", "2026-12-06", 0, 1], ["2026-12-07", "2026-12-13", 1, 1]]);
@@ -49,11 +49,11 @@ const tests = {
     const sales = R.monthSales([old, recent], "2026-12");
     assert.deepEqual(sales.map(item => [item.id, item.category]).sort(), [["d1", "released"], ["d2", "error"], ["d4", "error"]]);
     assert.deepEqual(R.monthsOf([old, recent]), ["2026-12", "2026-11"]);
-    assert.equal(R.rank(sales, "person")[0].topReason, "Sem pacote no Thalles", "o resumo salvo leva os motivos");
+    assert.equal(R.rank(sales, "person")[0].topReason, "Documentação não enviada", "o resumo salvo leva os motivos");
     assert.equal(sales[0].store, "LOJA A");
   },
   "a cobrança não leva CPF, telefone inteiro, contrato, IMEI nem nome completo"() {
-    const rows = [sale(1, "error"), sale(2, "error", { errors: ["GSM diverge entre Datasys e Thalles: 61900001002", "Sem pacote no Thalles"] }), sale(3, "released"), sale(4, "error", { seller: "BIA TESTE", store: "LOJA B" })];
+    const rows = [sale(1, "error"), sale(2, "error", { errors: ["GSM diverge entre Datasys e Thalles: 61900001002", "Documentação não enviada"] }), sale(3, "released"), sale(4, "error", { seller: "BIA TESTE", store: "LOJA B" })];
     for (const [field, name] of [["person", "ANA TESTE"], ["store", "LOJA A"]]) {
       const { text, rows: included } = R.chargeMessage({ rows, field, name, cbcfByGsm: {}, auditCreatedAt: DAY2, auditDate: "20/12/2026" });
       assert.deepEqual(included.map(row => row.id), ["d1", "d2"]);

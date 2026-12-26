@@ -143,7 +143,7 @@ test("T02", "Dependente sem fidelização no CBCF continua aprovado: não é con
   assert.equal(category(row), "released", "status CBCF não afeta venda que não exige CBCF");
   const missingThalles = sale({ datasys: [{ operation: "ATIV_POS_FAT", modality: "Ativação", plan: "TIM Black Dependente" }], thalles: [] });
   const audit2 = run([missingThalles]);
-  assert.equal(category(only(audit2, missingThalles)), "error", "dependente deve constar no Thalles (Sem pacote no Thalles)");
+  assert.equal(category(only(audit2, missingThalles)), "error", "dependente deve constar no Thalles (Documentação não enviada)");
 });
 
 // ---------------------------------------------------------------------------
@@ -369,7 +369,7 @@ test("T20", "Aparelho vendido na base: sem fidelização do aparelho é erro (de
   const noPackage = sale({ datasys: [DEVICE(21)], thalles: [] });
   const audit2 = run([noPackage]);
   assert.equal(category(only(audit2, noPackage)), "error");
-  assert.equal(state(only(audit2, noPackage)).label, "Sem pacote no Thalles");
+  assert.equal(state(only(audit2, noPackage)).label, "Documentação não enviada");
   assert.equal(only(audit2, noPackage).missingRecordFrom, "sem_pacote_produto_base");
 });
 const WAITING_PLAN = "Aguardando o CBCF confirmar o plano da linha";
@@ -489,8 +489,8 @@ test("T20c", "Aparelho ou acessório em linha Dependente, Express ou Fit: exige 
       assert.ok(Match.isDeviceLookup(row));
     });
     const noAccessoryPackage = sale({ datasys: [{ ...ACCESSORY, plan }], thalles: [] });
-    assert.deepEqual([state(only(run([noAccessoryPackage]), noAccessoryPackage)).label], ["Sem pacote no Thalles"], plan);
-    assert.deepEqual(label(noPackage), ["Sem pacote no Thalles"], plan);
+    assert.deepEqual([state(only(run([noAccessoryPackage]), noAccessoryPackage)).label], ["Documentação não enviada"], plan);
+    assert.deepEqual(label(noPackage), ["Documentação não enviada"], plan);
     notLaunched.forEach(item => assert.deepEqual(label(item), ["Não lançada no Datasys"], plan));
   });
 });
@@ -693,7 +693,7 @@ test("M01", "Regra 4 / item B (política estrita, opcional): seis estados do Tha
   assert.equal(state(only(audit, emptyContract)).label, "Contrato não gerado no Thalles", "pacote sem contrato: a venda não gerou contrato");
   assert.equal(category(only(audit, notSent)), "pending", "green com não envio registrado: contradição, conferir");
   assert.equal(state(only(audit, notApproved)).label, "Pacote não aprovado no Thalles");
-  assert.equal(state(only(audit, missing)).label, "Sem pacote no Thalles");
+  assert.equal(state(only(audit, missing)).label, "Documentação não enviada");
   assert.equal(category(only(audit, missing)), "error");
   assert.equal(audit.sourceSummary.documentationWithoutEvidence, 3);
 });
@@ -861,12 +861,12 @@ test("M11", "Item G: venda e pacote do mesmo cliente, linha, tipo e nome de plan
   assert.equal(rows[0].transactionMatched, true);
   assert.ok(/mesmo nome de plano/.test(rows[0].matchType));
   assert.equal(Engine.summarizeResults(audit.results).total, audit.results.length);
-  // Mesmo CPF, mas outra linha (GSM diferente): o pacote não é desta venda — continua "Sem pacote no Thalles".
+  // Mesmo CPF, mas outra linha (GSM diferente): o pacote não é desta venda — continua "Documentação não enviada".
   const other = sale({ gsm: gsmOf(9302), cpf: cpf(9302), datasys: [ATIV], thalles: [] });
   const otherLine = sale({ gsm: gsmOf(9303), cpf: cpf(9302), datasys: [], thalles: [{ ...TH_ATIV, date: "2026-11-18 10:00:00" }] });
   const audit2 = run([other, otherLine], { cbcf: IN_WINDOW });
   const otherRow = only(audit2, other);
-  assert.equal(state(otherRow).label, "Sem pacote no Thalles");
+  assert.equal(state(otherRow).label, "Documentação não enviada");
   assert.equal(otherRow.missingRecordFrom, "pacote_candidato");
   assert.ok(/pacote do mesmo cliente encontrado no Thalles/.test(otherRow.errors.join(" ")), "o pacote candidato aparece no motivo");
   assert.equal(audit2.sourceSummary.pairsFolded, 1);
@@ -961,7 +961,7 @@ test("N01", "Fibra sem nenhum pacote no Thalles: Thalles dispensado, decidida pe
   const waiting = run([s]);
   const row = only(waiting, s);
   assert.equal(row.thallesWaived, "fibra_sem_pacote");
-  assert.deepEqual(row.errors, [], "não é mais erro \"Sem pacote no Thalles\"");
+  assert.deepEqual(row.errors, [], "não é mais erro \"Documentação não enviada\"");
   assert.equal(category(row), "pending");
   assert.equal(Match.filterEligibleCbcfSales([row]).length, 1, "vai ao CBCF pelo CPF");
   const approved = run([s], { cbcf: { status: "fidelity_in_window", evidence: { ...IN_WINDOW.evidence, contractType: "fiber", fidelityReason: "Fidelização Fibra" } } });
@@ -977,7 +977,7 @@ test("N02", "Pacote de Fibra livre do mesmo CPF não deixa a venda móvel \"Pend
   const audit = run([mobile, fiber]);
   const row = audit.results.find(item => item.protocol === mobile.protocol);
   assert.equal(row.unmatchedConclusion, "sem_pacote_thalles");
-  assert.equal(state(row).label, "Sem pacote no Thalles");
+  assert.equal(state(row).label, "Documentação não enviada");
 });
 test("N03", "Venda vinculada a pacote abandonado com pacote aprovado do mesmo cliente sem venda: vale o aprovado (ID do pacote certo)", () => {
   const gsm = gsmOf(9411), document = cpf(9411);
@@ -1007,7 +1007,7 @@ test("N05", "Venda de plano sem pacote próprio cujo pacote do cliente comprova 
   const dependent = sale({ gsm: gsmOf(9432), cpf: document, datasys: [{ operation: "DEP_FAM", modality: "DEPENDENTE FAMILIA + CHIP", plan: "TIM Black Dependente" }], thalles: [] });
   const audit = run([main, other, dependent], { cbcf: IN_WINDOW });
   const otherRow = audit.results.find(item => item.protocol === other.protocol && item.operation === "TRC_PLANO");
-  assert.equal(state(otherRow).label, "Sem pacote no Thalles");
+  assert.equal(state(otherRow).label, "Documentação não enviada");
   assert.equal(otherRow.sharedPackageOfOtherSale, true);
   const depRow = audit.results.find(item => item.gsm === gsmOf(9432));
   assert.equal(category(depRow), "pending");
@@ -1221,7 +1221,7 @@ test("N20", "Venda sem pacote e pacote sem venda são erro (decisão de 17/12/20
   assert.equal(state(only(audit, dependent)).label, "Aprovada — dependente no pacote do titular");
   assert.match(Match.describeAuditResult(only(audit, dependent)).reason, /vendido junto com o titular/);
   assert.deepEqual(only(audit, dependent).errors, []);
-  assert.equal(state(only(audit, noPackage)).label, "Sem pacote no Thalles");
+  assert.equal(state(only(audit, noPackage)).label, "Documentação não enviada");
   const noSaleRows = audit.results.filter(row => row.gsm === noSale.gsm);
   assert.equal(noSaleRows.length, 1);
   assert.equal(state(noSaleRows[0]).label, "Não lançada no Datasys");

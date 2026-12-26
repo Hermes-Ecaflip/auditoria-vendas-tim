@@ -81,7 +81,7 @@ async def run() -> None:
             ["61999990003", "Cliente Aguardando", "Loja Teste", "Ana Teste", "PV-9003", "PV-9003", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", ""],
             ["61999990005", "Cliente Fidelizado", "Loja Teste", "Ana Teste", "PV-9005", "PV-9005", "09/12/2026", "TIM Black", "Green", "Ativação", "", "", "123456"],
         ] + [
-            # Volume para testar a rolagem da lista: vendas sem nenhum pacote no Thalles (erro "Sem pacote no Thalles").
+            # Volume para testar a rolagem da lista: vendas sem nenhum pacote no Thalles (erro "Documentação não enviada").
             [f"6198888{index:04d}", f"Cliente Volume {index:02d}", "Loja Teste", "Ana Teste", f"PV-8{index:03d}", f"PV-8{index:03d}",
              "09/12/2026", "TIM Black", "", "Ativação", "", "", ""]
             for index in range(40)

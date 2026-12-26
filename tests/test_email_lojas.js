@@ -14,7 +14,7 @@ function sale(over = {}) {
     sourceEvidence: { datasys: datasys ? [{ ...evidence, operation: "TROCA DE APARELHO", order: "SV-" + (8000 + n) }] : [], thalles: thalles ? [{ ...evidence, operation: "acc_1", status, packageId: "97000" + n }] : [] },
     greenConfirmed: true, documentationEvidence: "enviada", ...rest };
 }
-const noPackage = over => sale({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Sem pacote no Thalles: nenhum pacote."], ...over });
+const noPackage = over => sale({ thalles: false, transactionMatched: false, unmatchedConclusion: "sem_pacote_thalles", errors: ["Documentação não enviada: nenhum pacote."], ...over });
 const notLaunched = over => sale({ datasys: false, transactionMatched: false, unmatchedConclusion: "nao_lancada_datasys", errors: ["Venda não lançada no Datasys: x"], ...over });
 const black = over => sale({ status: "black", errors: ["Pacote reprovado no Thalles: status black"], ...over });
 const emails = { "LOJA UM": "loja.um@example.com", "LOJA DOIS": "loja.dois@example.com" };
@@ -31,7 +31,7 @@ test("planilha tem as colunas do exemplo, o motivo e o que fazer em palavras sim
   const [head, line] = texts(build([noPackage()]).ready[0]);
   assert.deepEqual(head, ["DATA", "LOJA", "CPF", "CLIENTE", "LINHA", "PORTADO", "MODALIDADE", "PLANO", "IMEI", "VENDEDOR", "MOTIVO DO ERRO", "O QUE FAZER", "PEDIDO", "ID DO PACOTE", "SITUAÇÃO"]);
   assert.equal(line[0], "03/12/2026"); assert.equal(line[2], "90000088100"); assert.equal(line[6], "TROCA DE APARELHO"); assert.equal(line[9], "Vendedor A");
-  assert.equal(line[10], "A venda tem baixa no Datasys, mas não tem pacote no Thalles"); assert.match(line[11], /Enviar o pacote/); assert.match(line[12], /^SV-/); assert.equal(line[14], "NOVO");
+  assert.equal(line[10], "Documentação não enviada no Thalles: a venda tem baixa no Datasys, mas não tem pacote"); assert.match(line[11], /Enviar o pacote/); assert.match(line[12], /^SV-/); assert.equal(line[14], "NOVO");
 });
 
 test("fraude (black) também vai, com o motivo escrito", () => {

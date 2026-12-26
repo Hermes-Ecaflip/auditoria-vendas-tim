@@ -45,13 +45,12 @@
   // ------------------------------------------------------------ 2. Motivo e orientação, escritos para a loja
   const TEXT = {
     "Não lançada no Datasys": ["O pacote está no Thalles, mas a venda não tem baixa no Datasys", "Dar baixa da venda no Datasys."],
-    "Sem pacote no Thalles": ["A venda tem baixa no Datasys, mas não tem pacote no Thalles", "Enviar o pacote da venda no Thalles. Se a venda não aconteceu, corrigir o Datasys."],
     "Contrato não gerado no Thalles": ["O pacote está liberado no Thalles, mas não gerou o contrato da venda", "Conferir a venda no Thalles e regularizar o contrato."],
     "Anomalia definitiva no Thalles": ["Anomalia definitiva: pacote reprovado (red) no Thalles", "Ver no Thalles o motivo da reprovação e regularizar a venda."],
     // Vai para a loja também: quem recebe o e-mail é o gerente (decisão do responsável, 26/12/2026).
     "Fraude no Thalles": ["Fraude: pacote marcado como black no Thalles", "Conferir a venda com a gestão antes de qualquer reenvio."],
     "Pacote reprovado no Thalles": ["Pacote reprovado no Thalles", "Ver no Thalles o motivo da reprovação e regularizar a venda."],
-    "Documentação não enviada": ["Documentação da venda não enviada no Thalles", "Enviar a documentação no Thalles."],
+    "Documentação não enviada": ["Documentação não enviada no Thalles", "Enviar a documentação da venda no Thalles."],
     "Venda duplicada": ["Venda lançada mais de uma vez no Datasys", "Cancelar o lançamento repetido. Se forem duas vendas de verdade, corrigir os dados do lançamento."],
     "Produto sem fidelidade": ["Aparelho ou acessório sem a fidelização no CBCF", "Criar a fidelização do produto no CBCF."],
     "Fibra não localizada no CBCF": ["Fibra não encontrada no CBCF pelo CPF do cliente", "Conferir se a Fibra foi efetivada na TIM e se o CPF da venda está certo."],
@@ -64,6 +63,7 @@
       const plan = clean(Match().linePlanCheck(row)?.plan);
       return [reason + (plan ? " (no CBCF: " + plan + ")" : ""), action];
     }
+    if (row.unmatchedConclusion === "sem_pacote_thalles" && label === "Documentação não enviada") return [reason + ": a venda tem baixa no Datasys, mas não tem pacote", "Enviar o pacote e a documentação da venda no Thalles. Se a venda não aconteceu, corrigir o Datasys."];
     if (label === "Pacote reprovado no Thalles") {
       const status = clean(((row.errors || []).join(" ").match(/status ([\w -]+)/) || [])[1]);
       return [reason + (status ? " (status " + status + ")" : ""), action];

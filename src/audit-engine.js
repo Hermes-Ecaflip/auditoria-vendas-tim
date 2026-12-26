@@ -1091,7 +1091,8 @@
     if ((row.errors || []).length) {
       const errorText = row.errors.map(normalize).join("|");
       const label = row.unmatchedConclusion === "nao_lancada_datasys" ? "Não lançada no Datasys"
-        : row.unmatchedConclusion === "sem_pacote_thalles" ? "Sem pacote no Thalles"
+        // Venda sem pacote no Thalles é documentação não enviada (decisão do responsável, 26/12/2026).
+        : row.unmatchedConclusion === "sem_pacote_thalles" ? "Documentação não enviada"
         : errorText.includes("contratonaogeradonothalles") ? "Contrato não gerado no Thalles"
         // Pacote red no Thalles é anomalia definitiva, com ou sem registro de documentação (decisão do responsável, 24/12/2026).
         // Pacote black é fraude (responsável, 24/12/2026).
@@ -1433,7 +1434,7 @@
   // - Thalles abandonado sem venda no Datasys: não é venda (fora do escopo).
   // - Thalles com data fora do período do Datasys e sem venda livre do mesmo GSM/CPF: outro período.
   // - Thalles sem nenhuma venda livre do mesmo GSM/CPF no Datasys: erro "Não lançada no Datasys".
-  // - Datasys sem nenhum pacote livre do mesmo GSM/CPF no Thalles: erro "Sem pacote no Thalles".
+  // - Datasys sem nenhum pacote livre do mesmo GSM/CPF no Thalles: erro "Documentação não enviada".
   // O que tem candidato do outro lado que não pôde ser vinculado com segurança também vira erro, em
   // markMissingRecordErrors (decisão de 17/12/2026); as exceções estão descritas lá.
   function concludeUnmatched(results, allDatasysRows, ignoredDatasysRows = [], allThallesRows = [], thallesContracts = null) {
@@ -1618,13 +1619,13 @@
       } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles) && row.saleDate && sharesLinkedPackage(ds, row.saleDate)) {
         // O cliente tem pacote no Thalles na mesma data, mas ele já comprova outra venda do Datasys.
         // Dependente (pode estar no pacote da linha titular) e Fibra (conferir CPF e plano dentro do pacote) ficam
-        // pendentes; nas demais operações de plano a venda não tem pacote próprio: erro "Sem pacote no Thalles"
+        // pendentes; nas demais operações de plano a venda não tem pacote próprio: erro "Documentação não enviada"
         // (decisão do responsável, 17/12/2026: relatório conferido marcou como documentação não enviada).
         const dependent = ds.some(item => Match().isDependentPlan(item));
         if (!dependent && row.eligibleKind === "plano") {
           row.unmatchedConclusion = "sem_pacote_thalles";
           row.sharedPackageOfOtherSale = true;
-          row.errors.push("Sem pacote no Thalles: o único pacote do cliente nessa data já comprova outra venda do Datasys; esta venda não tem pacote próprio.");
+          row.errors.push("Documentação não enviada: o único pacote do cliente nessa data já comprova outra venda do Datasys; esta venda não tem pacote próprio.");
         } else {
           row.unmatchedConclusion = "pacote_vinculado_outra_venda";
         }
@@ -1639,7 +1640,7 @@
       } else if (ds.length && !th.length && !hasCandidate(ds, freeThalles)) {
         const linkedTo = ds.map(item => matchedThallesGsm.get(item.gsmKey)).find(Boolean);
         row.unmatchedConclusion = "sem_pacote_thalles";
-        row.errors.push("Sem pacote no Thalles: nenhum pacote do mesmo GSM ou CPF/CNPJ foi enviado" +
+        row.errors.push("Documentação não enviada: nenhum pacote do mesmo GSM ou CPF/CNPJ foi enviado" +
           (linkedTo ? " (o único pacote deste GSM já comprova outra venda do Datasys)" : "") + ".");
       }
       kept.push(row);
@@ -1688,7 +1689,7 @@
     // Decisão do responsável (18/12/2026): só o nome do plano conta, a numeração não ("TIM BLACK A 6.0" no Datasys e
     // "TIM Black A 9 0" no Thalles é o mesmo plano). Pacote do mesmo cliente, do mesmo tipo e com o mesmo nome de plano,
     // até 15 dias da venda e sem outra venda candidata, É o pacote da venda: a venda é vinculada a ele e auditada
-    // normalmente (antes ficava "pacote candidato" e virava "Sem pacote no Thalles"). Com vários pacotes desse cliente
+    // normalmente (antes ficava "pacote candidato" e virava "Documentação não enviada"). Com vários pacotes desse cliente
     // e plano, vale o aprovado (green), o de data mais próxima e, no empate, o mais recente; os outros ficam como
     // pacotes substituídos (evidência, não contados).
     const samePlanName = (left, right) => Boolean(clean(left) && clean(right)) && Match().samePlanIgnoringVersion(left, right);
@@ -1847,7 +1848,7 @@
   // Decisão do responsável (17/12/2026): "quando a venda não gera contrato no Thalles ou não tem a venda no Datasys,
   // é erro". Depois de todos os vínculos:
   // - venda do Datasys sem pacote próprio no Thalles (com pacote candidato do cliente que não confere, sem vínculo
-  //   seguro, produto da base ou item cujo único pacote do cliente já comprova outra venda): erro "Sem pacote no Thalles";
+  //   seguro, produto da base ou item cujo único pacote do cliente já comprova outra venda): erro "Documentação não enviada";
   // - pacote do Thalles (não cancelado nem só não aprovado) sem venda no Datasys: erro "Não lançada no Datasys";
   // - venda vinculada a pacote aprovado (green) que não traz número de contrato, com o contrato do Datasys ausente em
   //   todo o relatório Thalles: erro "Contrato não gerado no Thalles".
@@ -1889,7 +1890,7 @@
         row.missingRecordFrom = conclusion || (row.gsmMissing ? "sem_vinculo_sem_gsm" : "sem_vinculo");
         row.unmatchedConclusion = "sem_pacote_thalles";
         if (conclusion === "pacote_vinculado_outra_venda") row.sharedPackageOfOtherSale = true;
-        row.errors.push("Sem pacote no Thalles: " + detail + ".");
+        row.errors.push("Documentação não enviada: " + detail + ".");
       } else if (!ds.length && th.length && !conclusion) {
         row.missingRecordFrom = row.gsmMissing ? "sem_vinculo_sem_gsm" : "sem_vinculo";
         row.unmatchedConclusion = "nao_lancada_datasys";
