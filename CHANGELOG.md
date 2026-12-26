@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 1.11.1 — 26/12/2026
+
+- **Atualizações vêm de um repositório só do instalador** (`auditoria-vendas-Telecel`), para o código poder ficar privado sem parar a atualização automática. Nada muda na auditoria.
+
 ## 1.11.0 — 26/12/2026
 
 - **E-mail das lojas:** ao terminar a auditoria, cada loja recebe pelo Outlook do Windows um e-mail só com as vendas com erro dela: resumo por motivo, cada venda com o erro e o que fazer, e a planilha Excel anexa (com CPF, IMEI, pedido e ID do pacote). Pendente não vai; fraude (black) vai.
